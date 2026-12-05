@@ -4,7 +4,7 @@
 count-marks: 项|处|条|档|值|步|腿
 -->
 
-> **状态**：设计评审 PASS（2026-12-05）· 用户已签字（2026-12-05）· **已合并 main（`0e2f992`；worktree 746/742；main 741/746 = 4 条 CRLF + `T49-20` 已知 flake，登记 test-lifecycle §五）；t-11 + 第三轮 7 条已修（本地），main 随后快进本次提交**
+> **状态**：设计评审 PASS（2026-12-05）· 用户已签字（2026-12-05）· **已合并 main（`0e2f992`；worktree 746/742；main 741/746 = 4 条 CRLF + `T49-20` 已知 flake，登记 test-lifecycle §五）；t-11 + 第三轮 7 条已修；**已合并 main（`5e6121d`）；批 50 收口**
 > **需求**：[2026-12-05-advisor-review-fixes-requirements.md](2026-12-05-advisor-review-fixes-requirements.md)
 > **上游来源**：`G:\Code\thincoder` @ `d0081fbc` 的四份批档（见需求档 §四）。
 > **本仓基线**：批 49 提交 `a4f323b`；行号 as-of。

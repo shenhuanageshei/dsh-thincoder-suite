@@ -4,7 +4,7 @@
 count-marks: 项|处|条|档|值|步|腿
 -->
 
-> **状态**：设计评审 PASS（2026-12-05）· 用户已签字（2026-12-05）· **已合并 main（`0e2f992`；worktree 746/742；main 741/746 = 4 条 CRLF + `T49-20` 已知 flake，登记 test-lifecycle §五）；t-11 + 第三轮 7 条已修（本地），main 随后快进本次提交**
+> **状态**：设计评审 PASS（2026-12-05）· 用户已签字（2026-12-05）· **已合并 main（`0e2f992`；worktree 746/742；main 741/746 = 4 条 CRLF + `T49-20` 已知 flake，登记 test-lifecycle §五）；t-11 + 第三轮 7 条已修；**已合并 main（`5e6121d`）；批 50 收口**
 > **日期**：2026-12-05
 > **触发**：批 49 提交后，用户选择「四条」；上游 ThinCoder 已在 2026-11-25 → 2026-12-01 修复同类缺陷并发布，本仓仍有同样问题。
 > **上游来源**：`G:\Code\thincoder` @ `d0081fbc`（2026-12-03 发布）的四份批档——`docs/batches/2026-12-01-advisor-code-scope.md` · `docs/batches/2026-11-25-advisor-report-narration-strip.md` · `docs/batches/2026-11-30-advisor-review-fixes.md`（P1-4）· `docs/batches/2026-11-30-advisor-expectation-firstclass.md`。
