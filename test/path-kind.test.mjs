@@ -279,7 +279,8 @@ test("T-PK11 (AC-P3c, J8): 文档地图三态——仅 design round1 注入；�
     assert.ok(!advisorMsg({ cwd: dir, reviewType: "code" }).includes("document ownership"),
       "AC-4/V3: code round-1 用户消息不得含 document ownership（负向锚）")
     // —— 批 13（R-6 / AC-9 · AC-10 · AC-11 · 锚 V6）：判据档 `advisor.criteriaDoc` 的**三态** ——
-    // 消费点 = `loadAdvisorMd`（只被 code round-1 的 `## Review Criteria` 段调用）⇒ 本组一律走 code 面。
+    // 消费点 = `loadAdvisorMd`；批 50 起 **code 与 design round-1 都调用**（design 用设计向缺省判据），
+    // 本组三态断言仍一律走 code 面（code 的缺省判据逐字节不变）。
     const CRIT_TEXT = "# Criteria\n\nCustom rule: no silent degradation.\n"
     writeFileSync(join(dir, "criteria.md"), CRIT_TEXT)
     // 态 ① 已声明且可读 ⇒ 注入其内容，且内置判据**不再**出现（= 替换判据段内容）
@@ -302,10 +303,13 @@ test("T-PK11 (AC-P3c, J8): 文档地图三态——仅 design round1 注入；�
     const cLegacyHit = advisorMsg({ cwd: dir, reviewType: "code" })
     assert.ok(cLegacyHit.includes("Legacy chain still works."),
       "AC-11 态③：未声明 ⇒ legacy 链照旧探 .thincoder/advisor.md（US-7 零行为变更）")
-    // 设计档 §9 边界 4：判据档**只**做 code 面——design round-1 从不读它
+    // ★ 批 50 订正（设计档 N-7 已登记例外「design round1 新段」）：批 13 的「边界 4 = 判据档只做
+    //   code 面」已被批 50 的 US-3 / D7 取代——设计 round-1 现在**也要**判据（`## Review Criteria`
+    //   段走同一个 `loadAdvisorMd`，与 code 分支同形），否则设计评审员无从判「需求契合」。
+    //   断言随之**翻转**（不是删掉）：design round-1 必须注入判据档内容，而非「从不读它」。
     const cDesign = advisorMsg({ cwd: dir, criteriaDoc: "criteria.md" })
-    assert.ok(!cDesign.includes("Custom rule: no silent degradation."),
-      "边界 4：criteriaDoc 不接进 design round-1（注入点只在 code 分支）")
+    assert.ok(cDesign.includes("Custom rule: no silent degradation."),
+      "批 50：criteriaDoc 也接进 design round-1（与 code 分支同形；取代批 13 的边界 4）")
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 

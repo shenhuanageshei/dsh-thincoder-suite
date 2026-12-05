@@ -118,11 +118,16 @@ test("AC-7c: spec 的 SNAPSHOT 哨兵集合恰为四个 advisor 档（无第五�
 // 块内容**」，**不是**文件的存储形态：同一块内容无论以 CRLF 还是 LF 落地，指纹相同（故它**不**
 // 声称「源档字节不变」——那在 CRLF / LF 之间会自相矛盾）。
 
+// 批 50 后续（D-6 · N-7 同批订正，授权：docs/2026-12-05-advisor-review-fixes-design.md §3 D8
+// 与 §9 的受影响文件表；本批任务书同批点名 prompt-contract 的旧断言允许订正、不许删腿）：
+// advisor-design.md 的 git-diff 句由「禁 git diff 且禁找代码改动」改写为「只禁 git diff；允许
+// 读清单文档与上方判据」⇒ 判定块（Verdict Line 段起至档尾）归一后内容变更 ⇒ 指纹随同批更新。
+// 这不是放宽锁：块内的判定契约字面（VERDICT 行 / refused / must-fix 例外）逐字未动，块长仍 17 行。
 const BLOCK_SHA256 = {
   "advisor-round1.md": "94baf37666b29d11453093c10d4e11241a9267a262f2a5387de4badb88c3fa9c",
   "advisor-round2.md": "9f284ad0db2b2b6f7fd7b06ba8fe5f4a59bff85052a887a92e15266b56c77260",
   "advisor-round3.md": "9f284ad0db2b2b6f7fd7b06ba8fe5f4a59bff85052a887a92e15266b56c77260",
-  "advisor-design.md": "8fc2397186c8aba236c4cf65ef8a79026b1ce037ebeebd0129f79ff1f34f1bfa",
+  "advisor-design.md": "2a52c033a17f7ed663c6cebf5afcbef9da3a31a4fa2bb7f0e3d57c9af3a52352",
 }
 
 test("AC-7b(#2): 组件②——四档判定契约块**EOL 归一后**内容的 sha256 指纹", () => {

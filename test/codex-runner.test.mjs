@@ -2520,13 +2520,14 @@ test("R2 D-10: F11 类型切换 bump 代际 + 落盘（typeSwitched 写点带 ge
   const home = mkdtempSync(join(tmpdir(), "gen-f11-r2-"))
   const sid = "gen-f11-r2"
   try {
-    const agent = { session: { id: sid, header: { cwd: tmpdir() }, deriveMessages: () => [] }, options: {} }
+    const agent = { session: { id: sid, header: { cwd: tmpdir() }, deriveMessages: () => [] }, options: { provider: "test", model: "test" } }
     const state = sessionState(sid)
     state.lastReviewType = "code"
     state.advisorRound = 1
     state.lastAdvisorOutput = "code prior"
     state.advisorGeneration = 2
-    // llm 无 stream → 评审失败（完成分支不落盘）→ 只剩类型切换写点（隔离验证，同 F12 T590 手法）
+    // 批 50 #2：被拒的路由不再重置状态；本腿给合法路由，仍让 stream 失败，以继续覆盖“类型切换写点 + 落盘”。
+    // 拒绝零变更由 T50-6 覆盖（N-7 同批订正，不是弱化断言）。
     await runAdvisorReview({ llm: {} }, {
       agent, config: {}, reviewType: "design", documents: ["docs/2026-09-05-defect-remediation-design.md"],
       storPathOverride: home,

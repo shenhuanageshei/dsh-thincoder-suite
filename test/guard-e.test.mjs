@@ -914,6 +914,14 @@ test("T-E19 (AC-E19, N-1): 既有测试档零修改——测试档清单 = 下�
     //   生命周期 · 四机制集成（advisor/consult/escalate/eng_coder）· 配置白名单/合并/PUT 与设置页镜像。
     // 授权面 = **只改本清单数组与本注释**，不动本档其它任何断言（先例 = 批 27/28/29/34/36/42/46 同款）。
     "antigravity-runner.test.mjs",
+    // 批 50（advisor 评审修复包）新增档——**在其落地的同一 stage 内登记**
+    // （批 9 §七 已立此纪律：台账-历史一致闸的「T-E19 ↔ fs」等值腿会在「fs 已 +1 而本表未登记」时先红）。
+    // 理由与设计档引用：advisor-review-fixes.test.mjs = 批 50 的 T50-1…T50-20（22 条顶层用例）唯一机验锚档——
+    //   F42 代码评审范围键（同范围续跑 / 换范围新实例 / 写法归一 / 回退面隐含哨兵 / 设计轨零写点 / 类型切换 / D4 迁移）·
+    //   报告定形（叙述剥离 / 结论面逐字 / fail-open / 围栏 / raw 解析 / prior 结论面 / 宿主后缀顺序）·
+    //   设计 round1 背景与判据 + 两处措辞订正 · F41 三来源与 🔴/🟡 与原话优先 · 默认零变化 · 登记与计数。
+    //   设计档 docs/2026-12-05-advisor-review-fixes-design.md §7 / §10。台账行由实施者同批登记（docs/test-lifecycle.md §三）。
+    "advisor-review-fixes.test.mjs",
   ]
   assert.deepEqual(files, [...existing, "guard-e.test.mjs"].sort(),
     // ★ 批 10 交付代码评审 🔵#3（收尾轮）：本消息串此前自报「既有 11 档 + 批 7/8/9 各批登记档」

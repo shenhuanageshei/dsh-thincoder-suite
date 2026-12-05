@@ -15,7 +15,7 @@ count-marks: 项|处|条|档|值|步|腿
 | 批次 | 主题 | 状态 | 任务台账 |
 |---|---|---|---|
 | **49** | antigravity CLI runner | **已验收**（4 条 CRLF 已追认；第三轮 PASS；t-9 3 条已修；t-10 7 条延后） | t-1 |
-| **50** | advisor 评审修复包 | 待排 | t-2 |
+| **50** | advisor 评审修复包 | **已提交（本地，批 50 第二个 commit）** | t-2 |
 | **51** | 提示词纪律层精选 | 待排 | t-3 |
 | **52** | 规划步轻量版 | 待排（先设计） | t-4 |
 | — | lore repo_graph 交接 | 已转发（2026-12-05） | t-5 |
@@ -37,6 +37,9 @@ count-marks: 项|处|条|档|值|步|腿
 
 ### 批 50 · advisor 评审修复包
 
+- 需求：[2026-12-05-advisor-review-fixes-requirements.md](2026-12-05-advisor-review-fixes-requirements.md)（5 US / 8 N / AC-R1…AC-R5）
+- 设计：[2026-12-05-advisor-review-fixes-design.md](2026-12-05-advisor-review-fixes-design.md)（D1–D10 / T50-1…T50-20 / AC-1…AC-10 / R-50-1…R-50-5）
+
 四项（前三项是现役缺陷，不只是新特性）：
 
 1. **代码评审范围键（F42）**：现状只在类型切换/设计文档集变化时重置轮次与 prior（`lib/advisor.mjs:2142-2145`）；换 `paths` 的第二次代码评审仍被当修复轮。修法：范围键 = `paths ∪ documents` 归一排序去重；键变即新实例。
@@ -45,7 +48,7 @@ count-marks: 项|处|条|档|值|步|腿
 4. **期望一等化（F41）**：`lib/prompts/advisor-round1.md:32-34` 把期望标为 best-effort 且明说「看不见的期望不算 gap」；上游盘点三来源、报告 🟡 可见性缺口、强调转述≠原话。本仓来源①批档不存在，映射到当前任务书/设计档授权行。
 
 可选同批：F38/F40「设计评审不加料/只判核心/先自审」，纯提示词。
-完成条件：四条各有用例；`node --test` 全绿。
+完成条件：四条各有用例；设计评审 PASS；worktree `node --test` 全绿（4 条 CRLF 既存豁免）；两档登记。
 
 ### 批 51 · 提示词纪律层精选（六条）
 

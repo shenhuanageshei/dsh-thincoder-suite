@@ -128,7 +128,7 @@ End your **final reply** with one verdict line, as the **last non-empty line**:
 Important:
 - Review the design on its own merits — do NOT expect code to exist yet.
 - Read the design document fully. If a ## Project Standards section is present in the review context, it defines the project's standards — apply it.
-- Do NOT run git diff or look for code changes — there are none at this stage.
+- Do NOT run git diff — this is a design review: there are no code changes to review at this stage. Read the listed design documents and the review criteria provided in the review context; reading those files is expected, not out of scope.
 <!-- /SNAPSHOT:advisor-design.md -->
 
 ## ④ 出现点地图
