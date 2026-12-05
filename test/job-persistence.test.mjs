@@ -222,9 +222,12 @@ test("A27-3 负控 (US-1 / D27-3): 非本插件形态的文件（pwsh-* 平台 k
   }
 })
 
-test("A27-8 cwdHint 透传 (US-5 / AC-6): 四档 7 处派发点全部传会话 cwd（静态）+ pickDshHome 基座行为腿", () => {
+test("A27-8 cwdHint 透传 (US-5 / AC-6): 四档 8 处派发点全部传会话 cwd（静态）+ pickDshHome 基座行为腿", () => {
   // 静态腿：每个派发点恰一处 `cwdHint: agent.session?.header?.cwd`（与 escalate 既有
   // saveSessionState 的同款来源表达式；计数随 jobs.start 派发点两处同改——缺一即红）。
+  // ★ 批 49 计数 7 → 8：escalate 的 antigravity 写档（`runEscalateAntigravity`）新增第 8 处派发点
+  //   （advisor 2 · consult 1 · eng 2 · escalate 3）。**逐档 hints === starts 不变式原样保留**，
+  //   本行只钉四档合计——漏传一处即红。
   const HINT_RE = /cwdHint: agent\.session\?\.header\?\.cwd/g
   let total = 0
   for (const name of ["advisor.mjs", "consult.mjs", "eng.mjs", "escalate.mjs"]) {
@@ -234,7 +237,7 @@ test("A27-8 cwdHint 透传 (US-5 / AC-6): 四档 7 处派发点全部传会话 c
     assert.equal(hints, starts, name + ": 每个派发点恰传一处 cwdHint（实得 " + hints + " vs 派发点 " + starts + "）")
     total += hints
   }
-  assert.equal(total, 7, "四档 7 处派发点全部传 cwdHint（缺一即红）——实测 " + total)
+  assert.equal(total, 8, "四档 8 处派发点全部传 cwdHint（缺一即红）——实测 " + total)
   // 行为腿·收口点直喂（单元腿；经真实派发路径的腿见下一用例——批 27 分歧修复 D5）：
   // 会话 cwd（此处以假 profile 根扮演）经 jobOutcome → persistJobReport → pickDshHome
   // 的探测基座生效——正文文件落在该基座下。若透传缺失（基座退回 process.cwd()），本断言必红

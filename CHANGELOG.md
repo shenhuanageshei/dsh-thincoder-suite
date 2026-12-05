@@ -2,6 +2,60 @@
 
 本插件遵循语义化版本。完整设计文档见 [`docs/`](./docs/)，工程方法论见 [METHODOLOGY.md](./METHODOLOGY.md)。
 
+## [0.42.0] — 2026-12-05
+
+> **一句话（人话）**：这一版多了一条可选的执行通道——本机装的 antigravity CLI（`agy`）。评审与会诊让它**只读**跑（plan 模式），飞刀与 eng_coder 让它**动手写**；每次启动先探代理，代理没开就**秒级失败、不创建子进程、也不偷偷换回别的模型**。评审期间仓库被并发会话改了，默认**只告警不误杀**。不配置它时，dsh / codex 两条路一个字节都不变。
+
+**【计数行】**：`node --test` **724/724**（**基线 694 + 本批 30**：`test/antigravity-runner.test.mjs` 29 腿 + `test/codex-runner.test.mjs` 1 腿）。
+
+**一、为什么做**
+
+用户本机已装并登录 `agy` 1.5.24，希望像 codex 一样把它当作可选的评审 / 会诊 / 飞刀 / 实现通道；同时明确三条硬约束 —— 没有代理宁可启动失败（直连有封号风险）· 失败必须带原因、不能等三十分钟才知道 · 改动检查要加，但不能因并发会话同仓写就判失败。
+
+**二、你会看到什么**
+
+· 设置页多一栏「Antigravity 通道」：`executable` / `proxyUrl` / 模型 / effort / 超时 / 并发上限 / `strictReadOnly` / `agentsMdPolicy` 都能改，模型下拉来自 `agy models`。
+· 四个机制都能选 `antigravity-cli`：advisor（round1 / convergence / 会话覆盖）、consultModels 行、escalate、eng_coder。
+· 只读是结构性的（advisor/consult 固定 `--mode plan`）；写机制用默认模式。
+· 默认不读项目规则（`agentsMdPolicy: disable`）：干净临时根 + 指向项目的 `repo` 链接，**零拷贝**，退出即清理。
+· 代理不可达 ⇒ `PROXY_UNREACHABLE`：**零任务子进程**、不回落；版本 / 模型 / 超时 / CLI `status` / `denied_actions` / stderr 尾部都进诊断。
+· 评审期间仓有变化 ⇒ 告警（列文件 + 范围变化）；`strictReadOnly=true` 才判失败。
+
+**三、改了什么（技术面）**
+
+| 位置 | 改动 |
+|---|---|
+| `lib/child-process.mjs`（新） | 从 codex-adapter 抽出 `resolveExecutableFile` / `killTree`；codex 侧 import + 重新导出，行为零变 |
+| `lib/proxy-probe.mjs`（新） | 代理 URL 解析 + 凭据掩码 + 有界 TCP 探活 |
+| `lib/workspace-fingerprint.mjs`（新） | git / fs 快照、diff、范围命中与告警文本 |
+| `lib/antigravity-adapter.mjs`（新） | 预检顺序（并发→可执行→代理→版本→模型缓存→工作目录）· argv · stdin NDJSON · stream-json 解析 · envelope · 并发 · 模型发现 · 干净根 + repo 链接 |
+| `lib/advisor.mjs` / `lib/consult.mjs` | antigravity 路由 / 子会话分支 · plan 模式 · 改动检查告警（consult 在 digest 合并成一段） |
+| `lib/escalate.mjs` / `lib/eng.mjs` | antigravity 写分支；失败不合并 touched / 不簿记；eng_coder 的 checkMode / 预算 / 后台 / 簿记语义不变 |
+| `lib/config-store.mjs` / `lib/index.mjs` / `lib/client.js` | `antigravityCli` 合并 / PUT 白名单校验 / `/antigravity/models` / 设置页 Antigravity 节（proxyUrl 可编辑） |
+| `test/antigravity-runner.test.mjs`（新） | T49-1…T49-28 共 29 条腿（单元 + 四机制集成） |
+
+**四、过程与诚实清单**
+
+· **代理门在版本探测之前**：代理不可达时不仅零任务子进程，连探测子进程都不会起（T49-3 直接数 spawn）。
+· **成功/失败以 stream 的 `result` 事件为准**：非法模型时 CLI 可能 exit 0，只看退出码会把它当成功（T49-8）。
+· **不自动回落**：antigravity 失败不触发 codex 的智能回落（T49-28 断言 dsh 的 `llm.stream` 零调用）。
+· **改动检查无法归因**：分不清「评审子进程写」与「并发会话写」，因此默认只告警；`strictReadOnly` 才失败（T49-15）。
+· **shim-only 发行版 fail-closed**：只找到 `.cmd` 时判 `RUNNER_UNAVAILABLE` 并指路配 `agy.exe`，不解析 shim。
+
+**五、测试**
+
+· 全量 `node --test` **724/724**；文档闸门同步。
+· 新增 `test/antigravity-runner.test.mjs` 29 腿；T-E19 / 台账 / stage-gate 执行面基线（3→6：antigravity adapter + workspace-fingerprint + child-process）同批登记。
+
+**六、交付评审修复（批 49 修复轮）**
+
+· **模型发现也走代理硬前置**：代理不可达 / `proxyUrl` 不可解析 ⇒ `PROXY_UNREACHABLE` 且**零子进程**（此前 `agy models` 会无代理直连，正对封号风险）。
+· **effort 真正透传**：advisor 组级 `effort` 与 consultModels 行级 `effort` 都并入 runner（按 CLI 原生枚举校验；`off` ⇒ 不传）。
+· **超时 / 空闲优先级按设计**：runner 级 > 机制显式值 > 全局；escalate 的 idle 补上界 `3600000`（非法回落 `300000`）。
+· **只读 fail-closed 收紧**：`strictReadOnly=true` 且改动快照失败（无法判断）⇒ 判失败；未知 `mode` 抛错（不默认写模式）。
+· **可恢复性**：版本探测失败不再永久缓存（环境修好后可重试）；模型缓存 TTL 过期可确定性重拉；`agy models` 代理 URL 的 query 凭据（token/apikey/password）进掩码。
+· **digest 不再误报**：会诊零变化（无文件 / 无 denied / 无 warning）时不打印「工作区发生变化」。
+
 ## [0.41.2] — 2026-11-19
 
 > **一句话（人话）**：上一版把会诊修好了，但「飞刀」（escalate）还是用不了 —— 它卡在另一道闸上：代码要求平台执行一份**工具黑名单**（不许子代理再飞刀 / 再进工程模式），而新平台装不下这份名单，于是代码**宁可不干**。现在平台只提供「不能再飞刀」这条保证的另一半（本方自己的深度判据），其余降级为「尽力 + 响亮告警」。**这一版让 dsh 路线的飞刀真正能用**，不再依赖 codex。

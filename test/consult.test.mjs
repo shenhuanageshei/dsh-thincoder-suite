@@ -741,6 +741,13 @@ async function b15RobustnessChecks() {
   assert.ok(!dLong.includes("\u0000"), "§9：控制字符清洗")
   assert.equal(dLong, composeConsultDigest(synthetic), "纯函数幂等（同输入同输出）")
 
+  // 修复（🟡 #5）：changeChecks 存在但零变化（changed/denied 空、warning 为 null）时，
+  // digest 不得宣告「工作区发生变化」；有变化时才出现该段。
+  const noChangeDigest = composeConsultDigest({ ...synthetic, changeChecks: [{ model: "antigravity:m", check: { enabled: true, changed: [], scopeChanged: [], deniedActions: [], warning: null } }] })
+  assert.ok(!noChangeDigest.includes("[change check]"), "零变化不得打印 work changed 段：" + noChangeDigest.slice(0, 400))
+  const changedDigest = composeConsultDigest({ ...synthetic, changeChecks: [{ model: "antigravity:m", check: { enabled: true, changed: [{ status: "M", path: "a.js" }], scopeChanged: [], deniedActions: [], warning: null } }] })
+  assert.ok(changedDigest.includes("[change check]"), "有变化必须出现 digest 单段")
+
   // ③ 台账前向兼容（§9 升级类）：未知 ev 忽略、不报错；畸形行忽略
   const h3 = makeDeps({ subagents: sub })
   const file = join(h3.dshHome, ".thincoder", "consult-ledger.jsonl")

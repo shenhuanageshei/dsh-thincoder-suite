@@ -10,8 +10,9 @@
 #   用户层可配字段白名单：advisor.round1/convergence 组（provider/model/effort/timeoutMs/runner）、
 #   advisor.includeProjectGuide、advisor.maxOutputTokens、advisor.contextTokens（批 5）、
 #   advisor.standardsDoc、advisor.documentMapDoc（批 7）、advisor.criteriaDoc（批 13）、
-#   consultModels（整体替换）、engCoderMaxTokens、engCoderEffort、codexCli、dshBackgroundTimeoutMs、
-#   consultTimeoutMs、engTokenTtlMs（末两键 D-29 并入）、ledger（批 36 个人任务台账：开关与话术模板）。
+#   consultModels（整体替换）、engCoderMaxTokens、engCoderEffort、codexCli、antigravityCli、
+#   dshBackgroundTimeoutMs、consultTimeoutMs、engTokenTtlMs（末两键 D-29 并入）、
+#   ledger（批 36 个人任务台账：开关与话术模板）。
 #   base 专属（user 层不接受）：engineering 等。
 #   下列示例值若在 user 层被覆盖，以 user 层为准。
 - insert:

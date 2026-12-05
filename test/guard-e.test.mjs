@@ -190,6 +190,14 @@ function stateEntry(home, sid) {
   return JSON.parse(readFileSync(p, "utf8")).sessions?.[sid] ?? null
 }
 
+/** 静态切片用的源码文本：**行终止符统一为 LF**。
+ *  ★ 批 49 修复轮：本机工作树的源码是 **CRLF**（git `core.autocrlf=true`；T-PK12 的注释已登记
+ *    「本仓文件行尾混用（LF/CRLF）」），而本档两条切片右界标记**含换行**（`"\n\n/**\n * 守卫 E 预闸"`
+ *    与 `"try {\n      const target = …"`）——不归一 ⇒「边界可定位」恒红（症状：A2 / A3-D-E11）。
+ *    归一与 `normalizeExec` 的**第一步同源**（行尾风格本就不入锁；可执行行的字节与顺序仍逐字锁）。
+ *    先归一、后切片 ⇒ 右界标记仍是同一字面（T-PK8 共用），两处仍同红同绿。 */
+const lfText = (src) => src.replace(/\r\n?/g, "\n")
+
 const sliceBetween = (src, startMarker, endMarker) => {
   const i = src.indexOf(startMarker)
   assert.ok(i >= 0, "start marker present: " + startMarker)
@@ -230,8 +238,11 @@ const stripComments = (src) => src
  *    「逐行」这个前提失效）。该前提由 A2 的域自检机械守住。
  *  ★ **不归一什么**：token 间空白**不归一**（空白在 JS 里**承重**：`a+ +b` ≠ `a++b`；
  *    `return\nx` 有 ASI 语义 ⇒ 朴素空白归一 = **制造假绿逃逸面**）。**行尾风格**（LF vs CRLF）
- *    在**切片内**因此不再致红 —— 这是统一行终止符的**接受代价，明确登记**（设计档 D12-3）；
- *    整片（含右界标记本身）改成 CRLF 仍会在**边界断言**处红，因为标记文本被改写。 */
+ *    在**切片内**因此不再致红 —— 这是统一行终止符的**接受代价，明确登记**（设计档 D12-3）。
+ *    ★ **批 49 修复轮订正**：原文写「整片（含右界标记本身）改成 CRLF 仍会在边界断言处红」——该句
+ *    **以工作树为 LF 为前提**；实测本机工作树**整体 CRLF**（`core.autocrlf=true`），该前提下边界断言
+ *    **恒红**（A2 / A3-D-E11 实测症状）。现改为**读入即归一**（`lfText`，与 T-PK12 同款）⇒ 边界断言
+ *    对**行尾风格**不再敏感；右界标记的**文字或位置**被改写仍在边界断言 / 等值断言处红（语义不变）。 */
 const LINE_TERMINATORS = /\r\n?|[\u2028\u2029]/g
 const normalizeExec = (src) => stripComments(src.replace(LINE_TERMINATORS, "\n"))
   .split("\n").map((l) => l.replace(/\s+$/, "")).filter((l) => l !== "").join("\n")
@@ -796,7 +807,7 @@ test("T-E19 (AC-E19, N-1): 既有测试档零修改——测试档清单 = 下�
     //   一条**源码字节锁**——D-41 消息模型（工具结果必须是独立 tool 角色消息：走真实
     //   runAdvisorToolLoop 的两轮夹具，llm 桩只替网络那一层；断言 role/isError/source/toolCallId
     //   契约 · 无 user+tool-result 残留 · 无孤儿 tool）+ D-42 jobs owner（jobs.start 的 owner 必须是
-    //   agent/session id：ownerIdOf 三态 + 4 档 7 处一一对应的字节锁）。设计档
+    //   agent/session id：ownerIdOf 三态 + 4 档 8 处一一对应的字节锁，批 49 计数 7 → 8）。设计档
     //   docs/2026-09-25-dsh017-compat-design.md §6（机验锚 A1…A8：A1/A2 = D-41a/D-41b · A3/A4 = T13-boundary-a/b ·
 //   A5/A6 = D-42a/D-42b · A7/A8 = 登记与授权面）。台账行由同一提交登记。
     "dsh017-compat.test.mjs",
@@ -893,6 +904,16 @@ test("T-E19 (AC-E19, N-1): 既有测试档零修改——测试档清单 = 下�
     // 授权面 = **只改本清单数组与本注释**，不动本档其它任何断言（先例 = 批 27/28/29/34/36/42 同款登记行）。
     // 台账行 docs/test-lifecycle.md 由同一交付登记（批 46 的 Stage 4）。
     "advisor-envelope.test.mjs",
+    // 批 49（antigravity CLI 第四 runner · docs/2026-12-04-antigravity-runner-design.md，
+    // 设计评审 PASS 2026-12-05）新增档——**在其落地的同一 stage 内登记**
+    // （批 9 §七 纪律：T-E19 的「fs ↔ 本表」等值腿会在「fs 已 +1 而本表未登记」时先红）。
+    // 理由与设计档引用（§10 测试矩阵 / §13 AC）：
+    //   antigravity-runner.test.mjs = T49-1…T49-28 的**唯一机验锚档**：代理 URL/探活/零任务 spawn ·
+    //   版本/模型缓存 · 只读/写 argv（无 --add-dir）· stdin NDJSON · result SUCCESS/ERROR/缺失 ·
+    //   墙钟/空闲/abort · 并发 fail-fast · 改动检查三层 + strictReadOnly · agentsMdPolicy 干净根/链接
+    //   生命周期 · 四机制集成（advisor/consult/escalate/eng_coder）· 配置白名单/合并/PUT 与设置页镜像。
+    // 授权面 = **只改本清单数组与本注释**，不动本档其它任何断言（先例 = 批 27/28/29/34/36/42/46 同款）。
+    "antigravity-runner.test.mjs",
   ]
   assert.deepEqual(files, [...existing, "guard-e.test.mjs"].sort(),
     // ★ 批 10 交付代码评审 🔵#3（收尾轮）：本消息串此前自报「既有 11 档 + 批 7/8/9 各批登记档」
@@ -987,8 +1008,9 @@ const WRITE_GATE_FIXTURE = [
 ].join("\n")
 
 test("T-E17 (AC-E17, 锚 A1/A2/A7/A8): 漂移分支不读活 state · 写门禁函数体未改 · 兜底在写点之前 · 漂移绕过计振尾", () => {
-  const src = readFileSync(ADVISOR_SRC, "utf8")
-  const engSrc = readFileSync(ENG_SRC, "utf8")
+  // 批 49：源码先归一行终止符（本机工作树 CRLF）——否则含换行的右界标记恒定位失败（见 `lfText`）。
+  const src = lfText(readFileSync(ADVISOR_SRC, "utf8"))
+  const engSrc = lfText(readFileSync(ENG_SRC, "utf8"))
 
   // —— A7 + A1：签发块切片（右界 = 第一个状态写点） ——
   const issueBlock = sliceBetween(src, "if (echoOk) {", "const persisted = saveTokenRecord(")
@@ -1072,9 +1094,11 @@ test("T-E17 (AC-E17, 锚 A1/A2/A7/A8): 漂移分支不读活 state · 写门禁�
 })
 
 test("T-E18 (AC-E18, 锚 A3/A4/A5/A6/A9): 全深度拦截 · 不查 eng 模式 · 两闸独立各一 · 判定族字面只追加 · guidance 七 kind 不扩", () => {
-  const engSrc = readFileSync(ENG_SRC, "utf8")
+  // 批 49：eng/advisor 两个切片源先归一行终止符（本机工作树 CRLF；`try {\n…` 与 `/**\n * …` 两条
+  // 右界/左侧标记含换行）。indexSrc 的断言不含换行标记，保持原样。
+  const engSrc = lfText(readFileSync(ENG_SRC, "utf8"))
   const indexSrc = readFileSync(INDEX_SRC, "utf8")
-  const advisorSrc = readFileSync(ADVISOR_SRC, "utf8")
+  const advisorSrc = lfText(readFileSync(ADVISOR_SRC, "utf8"))
 
   // —— A3 / A4：预闸函数体切片（到 frozenReason 定义为止） ——
   const gateSrc = sliceBetween(engSrc, "export function makeDocFreezeGate(", "\n/** 拒绝文案（D-E5")

@@ -953,12 +953,19 @@ test("T-AP7 (AC-AP7): `grep '\\\\.abort()' lib/` 零命中 + 写点数不增 + �
   //     ★ **批 33 有意改锁**（用户裁定认可）：`advisor.mjs` 的期望值 **4 → 6**——批 33 的 app-server 腿
   //     （`runAdvisorAppServerTask`）新增两处写点（`:1920` 上游中止中继 / `:1931` 腿内预算截止）。
   //     两处均已在 `lib/abort-provenance.mjs` 档头 B 表按「**批 33 追认**」登记（不重复添加）。
+  //     ★ **批 49 有意改锁**（同族登记）：`escalate.mjs` 的期望值 **5 → 6**——批 49 的 antigravity 写档
+  //     （`runEscalateAntigravity`）在 jobs 派发分支新增一处写点（`ctrl.abort(reason)`，由 job cancel
+  //     触发；与 codex 写档同族的 cancel 中继）。两条**不变式仍原样**：裸 `.abort()` 零命中（(a) 段）与
+  //     定时器第二实参逐字未改（(c) 段）——本批只上调计数，不放宽任何一条。
   //     逐档的改锁理由写在 `budgetNote` 里，并**拼进断言消息**（改锁必须当场自证，不留无声的期望值）。
-  const budget = { "advisor.mjs": 6, "eng.mjs": 5, "escalate.mjs": 5, "consult.mjs": 3 }
+  const budget = { "advisor.mjs": 6, "eng.mjs": 5, "escalate.mjs": 6, "consult.mjs": 3 }
   const budgetNote = {
     "advisor.mjs": "（批 33 有意改锁：新增两处均在新腿 `runAdvisorAppServerTask` 内——`:1920` 上游中止中继"
       + "（形状由调用方信号决定，与 eng/escalate 的 forwardSignal 同族）、`:1931` 腿内预算截止"
       + "（带 abort-provenance 机器标记））",
+    "escalate.mjs": "（批 49 有意改锁：新增一处是 antigravity 写档 `runEscalateAntigravity` 的 jobs 派发"
+      + "分支——`ctrl.abort(reason)` 由 job cancel 触发，与 codex 写档的 cancel 中继同族；"
+      + "裸 `.abort()` 仍零命中、定时器第二实参未改）",
   }
   for (const [f, n] of Object.entries(budget)) {
     const got = (src[f].match(/\.abort\(/g) ?? []).length

@@ -274,7 +274,7 @@ node -e "const fs=require('fs');const p='<profile>/node_modules/@dsh-external/ds
 生效值 = user 层（字段级覆盖 base）⊕ base；user 层缺失或损坏则回落 base。user 层可配字段白名单：
 `advisor.round1/convergence` 组（provider/model/effort/timeoutMs/runner）、`advisor.includeProjectGuide`、`advisor.maxOutputTokens`、
 `advisor.contextTokens`、`advisor.standardsDoc`、`advisor.documentMapDoc`、`advisor.criteriaDoc`、`consultModels`（整体替换）、
-`engCoderMaxTokens`、`engCoderEffort`、`codexCli`、`dshBackgroundTimeoutMs`、`consultTimeoutMs`、`engTokenTtlMs`、
+`engCoderMaxTokens`、`engCoderEffort`、`codexCli`、`antigravityCli`、`dshBackgroundTimeoutMs`、`consultTimeoutMs`、`engTokenTtlMs`、
 `ledger`（批 36 个人任务台账：开关 / 文档清单 / 话术模板）——其余字段（`engineering` 等）
 只在 base 配。文件示例：
 
@@ -288,7 +288,7 @@ node -e "const fs=require('fs');const p='<profile>/node_modules/@dsh-external/ds
 
 设置 →「Thincoder」：
 
-- **四个 tab**（v0.32.0 起）：**常用**（当前会话视图 + 首轮/收敛轮：runner、provider、model、effort、超时）· **会诊**（会诊模型池 + 会诊看门狗）· **任务台账**（`ledger` 三键）· **高级**（评审记忆开关、输出/上下文预算、项目文档声明、eng_coder 资源、Codex runner、后台兜底、设计令牌有效期）。每项都是「**人话主标签** + 灰字技术键 + 一句『它影响什么』」；**保存**写 user 层；**恢复默认**清 user 层回落到 base。
+- **四个 tab**（v0.32.0 起）：**常用**（当前会话视图 + 首轮/收敛轮：runner、provider、model、effort、超时）· **会诊**（会诊模型池 + 会诊看门狗）· **任务台账**（`ledger` 三键）· **高级**（评审记忆开关、输出/上下文预算、项目文档声明、eng_coder 资源、Codex runner、Antigravity runner、后台兜底、设计令牌有效期）。每项都是「**人话主标签** + 灰字技术键 + 一句『它影响什么』」；**保存**写 user 层；**恢复默认**清 user 层回落到 base。
 - **个人任务台账**（批 36-补2，v0.32.0 起在「任务台账」tab）：三个控件——「开不开」下拉（开着 / 关掉）· `ledger.docPaths` 多行文本域（**一行一个路径**，行序即清单顺序，最多 8 条）· `ledger.copyTemplate` 文本域（3 行高，**边打边显示字数 / 上限**）。这三键此前**只能在设置页之外手编 `config.json`**；现在与页面其它键走**同一条保存通道**（既有 `PUT /config`，不新增写端点）与同一条恢复通道（既有「恢复默认」= 整节恢复）。user 层没有 `ledger` 时，控件显示**内置默认值**并标注「未在 user 配置中显式设置 ⇒ 当前用内置默认」；**没动过就不写盘**（不会把内置默认物化成「显式设置」）。
 - **当前会话视图**：显示生效摘要与覆盖来源，可「应用到当前会话」（优先级高于全局）或「恢复会话默认」。
 
@@ -309,11 +309,13 @@ host API 前缀 `/thincoder-suite/api`（GET/PUT/DELETE `/config`、GET/DELETE `
           - provider: provider-b
             model: strong-model-y
             effort: high                # 可选，映射 reasoningEffort
-          # 也可整行改走 codex（runner 字面量；与 provider/model 行并列，可混用）：
+          # 也可整行改走 codex / antigravity（runner 字面量；与 provider/model 行并列，可混用）：
           #   - runner: { kind: codex-cli }                  # 本地 Codex CLI 子进程（可写；advisor/consult/escalate/eng_coder）
           #   - runner: { kind: codex-app-server }           # 平台 codex provider 的 app-server 传输面（**只读定位**：advisor/consult 用；
           #                                                  # 不消费 model/effort——模型由本机 Codex 配置决定；写任务会被具名拒绝，
           #                                                  # 详见 docs/2026-10-14-codex-app-server-design.md）
+          #   - runner: { kind: antigravity-cli, model: gemini-4-neon-high }   # 本机 agy（批 49）：advisor/consult 只读 plan，
+          #                                                  # escalate/eng_coder 写模式；无代理则拒绝启动（PROXY_UNREACHABLE）
         # advisor 评审路由（不配置则跟随当前会话模型）——按轮次分层：
         advisor:
           round1:                      # 首次全量评审（建议旗舰组）
@@ -341,6 +343,18 @@ host API 前缀 `/thincoder-suite/api`（GET/PUT/DELETE `/config`、GET/DELETE `
           budgetCapMs: 540000          # 同步执行预算上限——超过则派后台 job（缺省 540s，须低于平台 maxWallMs）
           maxConcurrent: 8             # 全局 codex 并发上限（fail-fast 不排队；缺省 8）
           idleTimeoutMs: 300000        # 写任务假死判定（事件流静默窗口；缺省 300s）
+        # antigravity CLI runner 全局节（批 49；只有选了 antigravity-cli 的行/后端才需要）
+        antigravityCli:
+          executable: agy                # 必须解析到 agy.exe（.cmd shim 会被拒绝）
+          proxyUrl: http://127.0.0.1:7897 # 代理硬前置：探不到就秒失败，零任务子进程、不回落
+          proxyProbeTimeoutMs: 1500      # 代理探活超时（200..3000ms）
+          model: gemini-4-neon-high      # 默认模型（来自 agy models；可选）
+          effort: high                   # off|low|medium|high|xhigh|max（off ⇒ 不传）
+          defaultTimeoutMs: 600000       # 默认预算（advisor/consult 缺省 600s）
+          idleTimeoutMs: 300000          # 写路径假死判定（只读路径恒关；0 = 关）
+          maxConcurrent: 8               # 全局并发上限（fail-fast 不排队；缺省 8）
+          strictReadOnly: false          # true ⇒ 只读评审期间仓变化按失败处理（默认只告警）
+          agentsMdPolicy: disable        # 默认不读项目规则（干净根 + repo 链接；零拷贝）
         # 可选：其余开关
         engineering: false             # 所有会话默认进工程模式（默认 false）
         engTokenTtlMs: 604800000       # design token 有效期（合法 600000..2592000000 = 10min..30d；缺省 7d）
@@ -373,7 +387,7 @@ host API 前缀 `/thincoder-suite/api`（GET/PUT/DELETE `/config`、GET/DELETE `
 字段说明要点：
 
 - **provider / model 成对解析**：会话覆盖 ⊕ 全局组 → 旧字段 `advisor.provider/model`（仅首轮，兼容迁移）→ 主代理路由；**禁止跨层混搭**。两组都没配则评审跟随当前会话模型。
-- **runner（可选，逐行/逐组）**：**人话**——`dsh`（缺省，走当前会话模型）· `codex-cli`（在本机起 codex 子进程，**能写**）· **`codex-app-server`**（走平台自带 codex 的 app-server 传输面，**只读**，用于会诊/评审；**不消费 model/effort**）。`kind` 闭集 = 上述三者（批 33）。后两者是 codex 的两条通道；`codex-app-server` 走平台自带 `codex` provider 的 app-server 传输面，**只读定位**（无人值守对审批一律拒绝）⇒ 只用于 advisor / consult，eng_coder / escalate 配到它会被**具名拒绝**；该通道**不消费 `model`/`effort`**（模型由本机 Codex 配置决定，配了只会出现在展示标签并如实告知）。设计与边界见 [docs/2026-10-14-codex-app-server-design.md](docs/2026-10-14-codex-app-server-design.md)。
+- **runner（可选，逐行/逐组）**：**人话**——`dsh`（缺省，走当前会话模型）· `codex-cli`（在本机起 codex 子进程，**能写**）· **`codex-app-server`**（走平台自带 codex 的 app-server 传输面，**只读**，用于会诊/评审；**不消费 model/effort**）· **`antigravity-cli`**（批 49：本机 `agy`；advisor/consult 固定 `--mode plan` 只读，escalate/eng_coder 用写模式；**代理是硬前置**，不可达 ⇒ `PROXY_UNREACHABLE`、零任务子进程、不回落；默认不读项目规则）。`kind` 闭集 = 上述四者（批 33 增 app-server / 批 49 增 antigravity-cli）。后两者是 codex 的两条通道；`codex-app-server` 走平台自带 `codex` provider 的 app-server 传输面，**只读定位**（无人值守对审批一律拒绝）⇒ 只用于 advisor / consult，eng_coder / escalate 配到它会被**具名拒绝**；该通道**不消费 `model`/`effort`**（模型由本机 Codex 配置决定，配了只会出现在展示标签并如实告知）。设计与边界见 [docs/2026-10-14-codex-app-server-design.md](docs/2026-10-14-codex-app-server-design.md)。
 - **effort**：`off|low|medium|high|max`，映射 `reasoningEffort`；非法值忽略并警告；不传就用适配器默认。
 - **timeoutMs**：单轮评审硬预算（绝对截止，到点即中止，不依赖数据块到达）；合法 1000~3600000。
 - **includeProjectGuide**：评审是否注入 `AGENTS.md`（默认 false——评审独立于项目记忆，需求与验收标准请显式传 `documents=[...]`）。

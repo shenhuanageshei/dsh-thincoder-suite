@@ -135,12 +135,15 @@ test("T-SG4 (AC-11 / 锚 N5): 每个成功交付返回点各调一次 stageGateN
   // §2.5 执行信封；原写「eng.mjs」系 D48-5 抽模块前的落点）。「门纯解析、不得 spawn」的原始语义仍成立：
   // stageGateNote 函数体切片的四标识符禁用检查（T-SG6）原样保留。
   // 批 40 再换基线 2 → 3：新增的 lib/system-proxy.mjs 用 execFileSync 起 reg.exe（Windows 系统代理
-  // 读取——`codexCli.proxyMode=inherit` 的系统代理兜底）是**第三处**有意执行面。故执行面只存在于
-  // runHostStageChecks、codex 适配器、lib/system-proxy.mjs 三处。新基线 = 3；再新增执行面
-  // （计数 > 3）仍会红（锁的判别力不降，只随设计变更换基线）。
+  // 读取——`codexCli.proxyMode=inherit` 的系统代理兜底）是**第三处**有意执行面。
+  // 批 49 再换基线 3 → 6：antigravity runner 的三处有意执行面——lib/antigravity-adapter.mjs
+  // （agy 子进程 + --version/models 探测）· lib/workspace-fingerprint.mjs（git status 只读快照）·
+  // lib/child-process.mjs（killTree 的 taskkill 回落：未注入 spawn 时用真 spawn，与 codex 原实现
+  // 逐字同义；抽模块不改行为）。新基线 = 6；再新增执行面（计数 > 6）仍会红（锁的判别力不降，
+  // 只随设计变更换基线）。
   const hits = readdirSync(LIB_DIR).filter((f) => f.endsWith(".mjs"))
     .reduce((n, f) => n + (readFileSync(join(LIB_DIR, f), "utf8").match(/child_process/g) ?? []).length, 0)
-  assert.equal(hits, 3, "`lib/**` 的子进程调用点计数 = 3（codex 适配器 + lib/host-check.mjs 宿主验收 D48-2 + lib/system-proxy.mjs 系统代理读取，批 40 新基线）——实测 " + hits)
+  assert.equal(hits, 6, "`lib/**` 的子进程调用点计数 = 6（codex 适配器 + lib/host-check.mjs 宿主验收 D48-2 + lib/system-proxy.mjs 系统代理读取 + lib/antigravity-adapter.mjs + lib/workspace-fingerprint.mjs + lib/child-process.mjs，批 49 新基线）——实测 " + hits)
 })
 
 // ————————————— ③ 端到端：横幅前置 + 报告正文一字不改 + 失败路径反向 —————————————

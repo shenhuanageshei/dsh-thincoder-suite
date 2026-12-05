@@ -49,11 +49,11 @@ test("#1 llm 工具结果消息: advisor 构造独立 tool 角色消息（消息
   assertLock("ps1-llm-tool-result-msg")
 })
 
-test("#2 jobs.start owner (derived, 与 D-42b 两处同改): 四档 jobs.start 处数 === ownerIdOf(agent) 处数（= 7），零处直传 Agent 对象", () => {
+test("#2 jobs.start owner (derived, 与 D-42b 两处同改): 四档 jobs.start 处数 === ownerIdOf(agent) 处数（= 8），零处直传 Agent 对象", () => {
   assertLock("ps2-jobs-start-owner")
 })
 
-test("#3 jobs 输出契约 (derived, 与 D-46-static 两处同改): run 形参收 handle（4 档合计 7、零处无参），jobOutcome 被四处派发调用", () => {
+test("#3 jobs 输出契约 (derived, 与 D-46-static 两处同改): run 形参收 handle（4 档合计 8、零处无参），jobOutcome 被四处派发调用", () => {
   assertLock("ps3-jobs-output-contract")
 })
 

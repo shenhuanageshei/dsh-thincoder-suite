@@ -125,7 +125,7 @@ test("D-42a 契约腿: ownerIdOf —— agent.id 优先、回落 session.id、�
   }
 })
 
-test("D-42b 静态锁: 4 档 7 处 jobs.start 一律 ownerIdOf(agent)，零处直传 Agent 对象", () => {
+test("D-42b 静态锁: 4 档 8 处 jobs.start 一律 ownerIdOf(agent)，零处直传 Agent 对象", () => {
   const files = ["advisor.mjs", "consult.mjs", "eng.mjs", "escalate.mjs"]
   let starts = 0
   let owners = 0
@@ -142,14 +142,17 @@ test("D-42b 静态锁: 4 档 7 处 jobs.start 一律 ownerIdOf(agent)，零处�
   }
   // 登记值（D-42）：0.1.7 之前 7 处写法一致、全部在 0.1.7 下抛 session "[object Object]" has no
   // live agent。新增派发点必须同批更新本锁（数字变了就是提醒）。
-  assert.equal(starts, 7, "jobs.start 落点总数 = 7（登记值）")
-  assert.equal(owners, 7)
+  // ★ 批 49 同上调 7 → 8：escalate 的 antigravity 写档（`runEscalateAntigravity`）新增第 8 处派发点
+  //   （advisor 2 · consult 1 · eng 2 · escalate 3）。**一一对应不变式原样保留**：逐档 ownerIdOf(agent)
+  //   数仍必须等于该档 jobs.start 数（循环内断言），本行只钉四档合计。
+  assert.equal(starts, 8, "jobs.start 落点总数 = 8（登记值）")
+  assert.equal(owners, 8)
 })
 
 // ═══════════════ D-46（0.1.7 作业输出契约）· D-44（指纹基座） ═══════════════
 //
 // 本批新增腿（设计档 §6.1 锚 A1/A2/A3/A4）。D-46 的四条腿全部走**真实入口**
-// （`runEscalate` 的 dsh 后台派发 = 4 档 7 处 jobs.start 之一），只桩掉网络与平台服务——
+// （`runEscalate` 的 dsh 后台派发 = 4 档 8 处 jobs.start 之一），只桩掉网络与平台服务——
 // 纯静态锁挡不住「形状对但接线错」（append 了、但 append 的不是正文），行为腿挡不住
 // 「换个地方又写回 run: ()」⇒ 两条腿都给。
 //
@@ -290,10 +293,11 @@ test("D-44b（锚 A3 反向腿）: 缺基座行为与改动前逐字一致——
   }
 })
 
-// ————————————— D-46 静态锁（设计锚 A5 / AC-4）：7 处 jobs.start 的 run 形参必须全是 handle 形 —————————————
-// 行为腿（D-46a 的 runArgs 断言）只覆盖**被走到的那一处**；这条锁覆盖**全部 7 处**：任何一处被改回无参
-// `run: () =>` ⇒ 该档 handle 数 < jobs.start 数 ⇒ 当场红（US-4「改回旧契约即红灯」对 7/7 成立）。
-test("D-46-static (锚 A5 / AC-4): 4 档 jobs.start 与 run: (handle) 一一对应（合计 7），零处无参 run", () => {
+// ————————————— D-46 静态锁（设计锚 A5 / AC-4）：8 处 jobs.start 的 run 形参必须全是 handle 形 —————————————
+// 行为腿（D-46a 的 runArgs 断言）只覆盖**被走到的那一处**；这条锁覆盖**全部 8 处**：任何一处被改回无参
+// `run: () =>` ⇒ 该档 handle 数 < jobs.start 数 ⇒ 当场红（US-4「改回旧契约即红灯」对 8/8 成立）。
+// ★ 批 49 计数 7 → 8（escalate 的 antigravity 写档新增第 8 处派发点）；**逐档 h === s 不变式原样保留**。
+test("D-46-static (锚 A5 / AC-4): 4 档 jobs.start 与 run: (handle) 一一对应（合计 8），零处无参 run", () => {
   const files = ["advisor", "consult", "eng", "escalate"]
   let starts = 0, handles = 0, bare = 0
   for (const name of files) {
@@ -305,8 +309,8 @@ test("D-46-static (锚 A5 / AC-4): 4 档 jobs.start 与 run: (handle) 一一对�
     assert.equal(h, s, name + ".mjs 的 run: (handle) 数必须等于 jobs.start 数（实得 " + h + " vs " + s + "）")
     starts += s; handles += h; bare += z
   }
-  assert.equal(starts, 7, "4 档 jobs.start 合计 = 7（登记值；新增派发点必须同批更新本锁）")
-  assert.equal(handles, 7, "run: (handle) 合计 = 7（登记值）")
+  assert.equal(starts, 8, "4 档 jobs.start 合计 = 8（登记值；新增派发点必须同批更新本锁）")
+  assert.equal(handles, 8, "run: (handle) 合计 = 8（登记值）")
   assert.equal(bare, 0)
 })
 // ═══════════════ 批 26 · A26-1/A26-2（D-45 落盘）⊕ A26-5（搭车① 墙钟文案） ═══════════════

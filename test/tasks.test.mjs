@@ -1123,9 +1123,13 @@ function loadClientBundle(opts = {}) {
  *   `exports.apply = apply;` 之前注入一行导出，**不改 `lib/client.js` 一个字节**。
  *   `ledgerCard()` 在每次 `ThincoderPage` 渲染时都会被调用（tab 内容先全部构建），把
  *   `activeTab` 预置为 `"ledger"` 后它的产物才进入返回树 ⇒ 能读到「已填 N / 8」那一行。
- * ★ 预置槽位（顺序 = `ThincoderPage` 顶部 hook 段，as-of 2026-10-19）：
- *   `0 = view` · `5 = draft` · `9 = activeTab`；其余槽走各自初值。锁定这个顺序是本腿的前提，
+ * ★ 预置槽位（顺序 = `ThincoderPage` 顶部 hook 段，as-of 2026-12-05）：
+ *   `0 = view` · `7 = draft` · `11 = activeTab`；其余槽走各自初值。锁定这个顺序是本腿的前提，
  *   页面的 hook 段一改就该重核本夹具。
+ *   ★ 批 49 重核（2026-12-05）：antigravity 模型目录在 hook 段 5/6 插了两个 `useState`
+ *     （`antigravityModels` / `antigravityLoading`），原 `5 = draft` / `9 = activeTab` **整体后移 2 位**。
+ *     不重核的症状正是 T-9h 红：slot 5 被塞成 draft、slot 9 被塞成 "ledger" ⇒ draft 仍是 null
+ *     ⇒ 页面停在「正在初始化表单…」。**断言与渲染面零改动**，只重核夹具的槽位契约。
  * @param {object} effective 全局 effective 层（`{ledger:{mode,docPaths,copyTemplate}}`）
  * @returns {string} 渲染出的**整页文本**（含台账卡片的「已填 N / 8」行）
  */
@@ -1168,8 +1172,8 @@ function renderSettingsLedger(effective) {
   assert.ok(probe && typeof probe.ThincoderPage === "function", "设置页探针导出成功（注入点存在）")
   const layer = effective && typeof effective === "object" ? effective : {}
   store[0] = { base: {}, user: {}, effective: layer }
-  store[5] = probe.effectiveToDraft(layer)
-  store[9] = "ledger"
+  store[7] = probe.effectiveToDraft(layer)   // 批 49：5 → 7（antigravity 两个目录 hook 插在 5/6）
+  store[11] = "ledger"                       // 批 49：9 → 11（同上）
   idx = 0
   return treeText(probe.ThincoderPage({ api: {}, sessions: null, useSessions: null })).join("\n")
 }

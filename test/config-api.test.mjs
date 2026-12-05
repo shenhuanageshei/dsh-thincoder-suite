@@ -412,6 +412,8 @@ test("U3a: validateGlobalUserConfig rejects invalid values with field errors", (
   }
 })
 
+
+
 test("U3b: provider existence checked when registry is available; skipped with a note when not", () => {
   const cfg = { advisor: { round1: { provider: "nope-provider", model: "m" } } }
   const withRegistry = validateGlobalUserConfig(cfg, ["acme", "beta-labs"])
@@ -470,6 +472,25 @@ test("U3c: valid payload validates ok and returns sanitized whitelist payload；
     engCoderMaxTokens: 65536,
     engCoderEffort: "low",
   })
+  // 批 49 修复（🟡 #2）：consult CLI runner 行同时带 provider/model ⇒ 忽略并 warn（notes）；
+  // sanitize 仍按 §4.9 丢弃 provider/model（标签以 runner 为准），但不再静默丢弃。
+  const cliRow = validateGlobalUserConfig({
+    consultModels: [
+      { runner: { kind: "antigravity-cli", model: "m" }, provider: "p", model: "m2" },
+      { runner: "codex-cli", provider: "p", model: "m3" },
+    ],
+  }, undefined)
+  assert.equal(cliRow.ok, true, JSON.stringify(cliRow.errors))
+  assert.equal(cliRow.notes.filter((n) => n.includes("provider/model")).length, 2, JSON.stringify(cliRow.notes))
+  assert.ok(cliRow.notes.some((n) => n.includes("consultModels[0]")), JSON.stringify(cliRow.notes))
+  assert.deepEqual(cliRow.sanitized.consultModels, [
+    { runner: { kind: "antigravity-cli", model: "m" } },
+    { runner: { kind: "codex-cli" } },
+  ])
+  const dshRow = validateGlobalUserConfig({ consultModels: [{ provider: "p", model: "m" }] }, undefined)
+  assert.equal(dshRow.ok, true)
+  assert.ok(!(dshRow.notes ?? []).some((n) => n.includes("provider/model")), JSON.stringify(dshRow.notes))
+
   // 空组净化：空字符串字段不进 payload（= 不覆盖 base）
   const v2 = validateGlobalUserConfig({ advisor: { convergence: { provider: "", effort: "low" } } }, undefined)
   assert.equal(v2.ok, false) // provider "" 仍报必填
@@ -775,7 +796,7 @@ test("U3c2 (D10-10 / AC-D5 / 锚 M6): 设置页可产出的顶层键 ⊆ 服务�
 
 // ————————————— U3c2b 白名单散文面三轴锁（批 14 / FR-2 · 锚 A3 + A4 · AC-4…AC-7） —————————————
 //
-// 主题：**「插件自己的契约」与「它对外声称的契约」的一致性**。权威面 = 三轴 9/8/5 = 22 名（批 36 起），
+// 主题：**「插件自己的契约」与「它对外声称的契约」的一致性**。权威面 = 三轴 10/8/5 = 23 名（批 49 起），
 // 分别从 `lib/index.mjs`（topAllowed / GROUP_KEYS+advisor 子键）与 `lib/config-store.mjs`
 // （GROUP_FIELDS）的**源码字面**解析；散文面 = 各档的**用户层白名单段**。要求**双向**：
 // 散文 ⊄ 权威（多写）与权威 ⊄ 散文（漂了没人知）都必红。
@@ -859,7 +880,7 @@ function groupFieldNames(segment) {
   return out
 }
 
-test("U3c2b (批 14 / FR-2 / 锚 A3+A4): 白名单散文面与权威面三轴一致（9/8/5 = 22 名，逐文件各一条 + 先钉基数 + 双向）", () => {
+test("U3c2b (批 14 / FR-2 / 锚 A3+A4): 白名单散文面与权威面三轴一致（10/8/5 = 23 名，逐文件各一条 + 先钉基数 + 双向）", () => {
   // —— ⓪ 权威面（源码字面；缺任一 ⇒ 断言落地即红）——
   const indexSrc = readFileSync(join(PLUGIN_DIR, "lib", "index.mjs"), "utf8")
   const storeSrc = readFileSync(join(PLUGIN_DIR, "lib", "config-store.mjs"), "utf8")
@@ -869,12 +890,12 @@ test("U3c2b (批 14 / FR-2 / 锚 A3+A4): 白名单散文面与权威面三轴一
   const ADV_SUB = lit(indexSrc, /\[\.\.\.GROUP_KEYS, ([^\]]*)\]/, "index.mjs 的 advisor 子键清单")
   const GROUP_FORM = lit(storeSrc, /const GROUP_FIELDS = \[([^\]]*)\]/, "config-store.mjs 的 GROUP_FIELDS")
   // ★ 先钉基数（A4）：不钉基数 ⇒ 解析器空转即恒真
-  assert.equal(TOP.length, 9, "权威面轴①（顶层）必须是 9 名，实测 " + TOP.length + " " + JSON.stringify(TOP))
+  assert.equal(TOP.length, 10, "权威面轴①（顶层）必须是 10 名，实测 " + TOP.length + " " + JSON.stringify(TOP))
   assert.equal(ADV_SUB.length, 6, "权威面轴②（advisor 子键，组键 round1/convergence 另归组轴）必须是 6 名，实测 " + ADV_SUB.length + " " + JSON.stringify(ADV_SUB))
   assert.equal(GROUP_FORM.length, 5, "权威面轴③（组**表单字段**）必须是 5 名，实测 " + GROUP_FORM.length + " " + JSON.stringify(GROUP_FORM))
   assert.equal(GROUPS.length, 2, "权威面组键（round1/convergence）必须是 2 名，实测 " + JSON.stringify(GROUPS))
-  assert.equal(TOP.length + ADV_SUB.length + GROUPS.length + GROUP_FORM.length, 22,
-    "三轴合计 = 9 + (2+6) + 5 = 22（`topAllowed` ×9 · advisor 子键 ×8 · 组字段 ×5；批 36 把 ledger 并入顶层白名单 ⇒ 21 → 22）")
+  assert.equal(TOP.length + ADV_SUB.length + GROUPS.length + GROUP_FORM.length, 23,
+    "三轴合计 = 10 + (2+6) + 5 = 23（`topAllowed` ×10 · advisor 子键 ×8 · 组字段 ×5；批 49 把 antigravityCli 并入顶层白名单 ⇒ 22 → 23）")
   const allNames = new Set([...TOP, ...ADV_SUB, ...GROUPS, ...GROUP_FORM])
 
   const ymlSrc = readFileSync(join(PLUGIN_DIR, "cordis.patch.yml"), "utf8")

@@ -148,7 +148,10 @@ test("T-PK8 (锚 B4, AC-P10): eng.mjs 仍持有 isProductCode 绑定；子问题
   // 其中 `isProductCode(target)` 行要求 eng.mjs **文件内**仍有可解析的 isProductCode 绑定。
   // ★ 共用终点标记（glm 的 N1 / 设计档 §9 边界-5）：本档下方 srcSlice 的右界标记与 guard-e 的 A2
   //   **是同一个字面** `"\n\n/**\n * 守卫 E 预闸"` ⇒ **标记一动，两处同红**（本档锚 B4 + guard-e 的 A2 边界断言）。
-  const engSrc = readFileSync(join(LIB_DIR, "eng.mjs"), "utf8")
+  // ★ 批 49 修复轮：与 T-PK12 同款——**先归一行终止符再切片**。本机工作树的源码是 CRLF（git
+  //   `core.autocrlf=true`；T-PK12 注释已登记「本仓文件行尾混用（LF/CRLF）」），而右界标记含两个连续
+  //   换行 —— 不归一 ⇒「切片终点可定位」恒红。归一只动行尾风格，不动可执行行内容（断言仍是内容级）。
+  const engSrc = readFileSync(join(LIB_DIR, "eng.mjs"), "utf8").replace(/\r\n?/g, "\n")
   // ★ 批 10（D-36）：切片起点由 `makeWriteGate(getConfigDefault) {` 改为**不带签名**的
   //   `makeWriteGate(`——该函数新增了**可选**第二参 `storPathOverride`（测试缝，向后兼容）。
   //   锚断言的是**函数体内**的绑定与调用行，签名不参与锚（写死签名会让合法扩参时定位失败）。

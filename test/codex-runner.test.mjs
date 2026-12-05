@@ -5563,7 +5563,7 @@ test("批 21 A3 (静态锁): 两处 background 的 schema 描述面同批在位�
     "escalate 的透传点是三态 `args?.background`（A3 的调用点面；`=== true` 形态零残留）")
 })
 
-test("批 21 AC-6 / A4 (静态锁): codex 路径的判定仍是 `=== true`（两机制三处）而 dsh 路径是三态（A1/A2）", () => {
+test("批 21 AC-6 / A4 (静态锁): codex 路径的判定仍是 `=== true`（codex 两处 + antigravity 一处）而 dsh 路径是三态（A1/A2）", () => {
   // AC-6 的层标是 **T2（静态谓词 / 逐字可查）**——本批唯一的静止面断言。判据 = 「codex 路径零漂移」：
   // 本批只动 dsh 路径，codex 的 `=== true` 必须逐字仍在（否则 `background` 省略会把**按预算判定**
   // 的 codex 路径也一并翻转 ⇒ 与 P-2 的既有现实脱钩）。
@@ -5573,8 +5573,9 @@ test("批 21 AC-6 / A4 (静态锁): codex 路径的判定仍是 `=== true`（两
     "eng 的 codex 派发判定未被翻转（A4：仍是 `=== true`）")
   assert.equal(escSrc.split("const background = p.background === true").length - 1, 1,
     "escalate 的 codex 判定未被翻转（A4）")
-  assert.equal(escSrc.split("background: background === true,").length - 1, 2,
-    "两处 codex 透传（首次 + followup）都未被翻转（A4）")
+  // 批 49：antigravity 写分支同样按 `=== true` 透传（第三处）；原两处 codex 透传（首次 + followup）仍是逐字 `=== true`。
+  assert.equal(escSrc.split("background: background === true,").length - 1, 3,
+    "两处 codex 透传（首次 + followup）+ 一处 antigravity 透传，全部仍是 `=== true`（A4）")
   // 对照（同一条锁的另一半，防「两处一起改了就都看不出」）：dsh 路径必须是三态形态
   assert.equal(engSrc.split("if (args?.background !== false) {").length - 1, 1, "eng 的 dsh 判定是三态（A1）")
   assert.equal(escSrc.split("if (background !== false) {").length - 1, 1, "escalate 的 dsh 判定是三态（A2）")
@@ -5876,4 +5877,29 @@ test("批 40 T-P4 系统代理: 诊断可见（失败信封带 proxy= 且**居�
   assert.ok(!envEnvProxy.diagnostics.includes("proxy=none") && !envEnvProxy.diagnostics.includes("proxy=system"),
     "⑥ 不得误报 none / system: " + JSON.stringify(envEnvProxy.diagnostics))
   assert.equal(readsEnvProxy, 0, "⑥ 用户环境优先 ⇒ 零读取注册表")
+})
+
+// ————————————— 批 49（D1/D6）：antigravity-cli 进 runner 闭集 —— 字段校验与丢弃面 ——
+
+test("批49 runner: antigravity-cli kind 接受；codex 专属字段丢弃 + warn；effort 原生枚举 / 越界拒绝", () => {
+  assert.equal(normalizeRunnerValue("antigravity-cli").runner.kind, "antigravity-cli", "字符串简写接受新 kind")
+  const r = normalizeRunnerValue({
+    kind: "antigravity-cli", model: "gemini-4-neon-high", effort: "xhigh",
+    timeoutMs: 600000, idleTimeoutMs: 0,
+    executable: "codex-ignored", sandbox: "read-only", proxy: "none", agentsMd: "disable",
+  })
+  assert.equal(r.ok, true)
+  assert.equal(r.runner.model, "gemini-4-neon-high")
+  assert.equal(r.runner.effort, "xhigh")
+  assert.equal(r.runner.timeoutMs, 600000)
+  assert.equal(r.runner.idleTimeoutMs, 0, "idle 0 = 关（合法）")
+  for (const f of ["executable", "sandbox", "proxy", "agentsMd"]) {
+    assert.equal(r.runner[f], undefined, "antigravity 行不得保留 codex 专属字段 " + f)
+  }
+  assert.ok(r.warnings.some((w) => w.includes("codex 专属字段")), "丢弃必须如实 warn: " + r.warnings.join("|"))
+  // 字段级校验（与 codex 同一条纪律：不因通道不同而放宽）
+  assert.equal(normalizeRunnerValue({ kind: "antigravity-cli", effort: "ultra" }).ok, false, "effort 必须是原生枚举")
+  assert.equal(normalizeRunnerValue({ kind: "antigravity-cli", timeoutMs: 5 }).ok, false)
+  assert.equal(normalizeRunnerValue({ kind: "antigravity-cli", idleTimeoutMs: 1 }).ok, false, "idle 非 0 时下限 15000")
+  assert.ok(CODEX_RUNNER_VALUE_HINT.includes("antigravity-cli"), "合法集提示串同批同步")
 })
