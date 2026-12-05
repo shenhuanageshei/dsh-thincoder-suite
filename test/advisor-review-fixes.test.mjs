@@ -9,7 +9,7 @@ import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { fileURLToPath } from "node:url"
 import { dirname, join, resolve } from "node:path"
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs"
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import {
   runAdvisorReview, codeReviewScopeKey, IMPLICIT_CODE_SCOPE, stripProcessNarration,
@@ -184,9 +184,14 @@ test("T50-3: scope-key normalization (relative/absolute, order, duplicates, trai
   assert.equal(ordered, plain, "顺序/重复项/尾分隔符不影响键")
   assert.ok(a.includes("lib/advisor.mjs") && a.endsWith("\n--\n"),
     "归一值用 / 分隔、paths 与 documents 两面以 -- 分隔: " + JSON.stringify(a))
-  if (process.platform === "win32") {
-    assert.equal(codeReviewScopeKey(["LIB/Advisor.MJS"], null, cwd),
-      codeReviewScopeKey(["lib/advisor.mjs"], null, cwd), "win32 路径大小写不敏感 ⇒ 同键")
+  // 平台**可注入**（§4.1 / 第三轮评审 #4）：显式传 "win32" ⇒ 折叠在**所有宿主 OS** 上都被断言。
+  // 旧形态读硬编码 process.platform 并按宿主跳过 —— 非 Windows 上删掉折叠逻辑不会有腿转红。
+  assert.equal(codeReviewScopeKey(["LIB/Advisor.MJS"], null, cwd, "win32"),
+    codeReviewScopeKey(["lib/advisor.mjs"], null, cwd, "win32"), "win32 路径大小写不敏感 ⇒ 同键（平台注入）")
+  // 默认值 = process.platform（§4.1：默认行为零变化）：非 win32 宿主上大小写仍敏感。
+  if (process.platform !== "win32") {
+    assert.notEqual(codeReviewScopeKey(["LIB/Advisor.MJS"], null, cwd),
+      codeReviewScopeKey(["lib/advisor.mjs"], null, cwd), "非 win32 默认不折叠（缺省平台 = process.platform）")
   }
   // documents 面同样归一（与消息面同一实参）
   assert.equal(
@@ -202,8 +207,14 @@ test("T50-4: fallback surface shares <implicit>; explicit surface never shares i
   assert.equal(codeReviewScopeKey([], [], cwd), null, "两面皆空 ⇒ null")
   assert.equal(codeReviewScopeKey(null, undefined, cwd), null, "非数组守卫（不抛 TypeError）")
   assert.equal(codeReviewScopeKey("lib/a.mjs", { x: 1 }, cwd), null, "传字符串/对象 ⇒ 退化为空面")
-  assert.notEqual(codeReviewScopeKey(["package.json"], [], cwd), IMPLICIT_CODE_SCOPE,
-    "显式面永不与隐含键共实例")
+  // 第三轮评审 #5：旧断言「归一键原文 != 裸哨兵」是恒真式（序列化键永不可能等于裸哨兵），
+  // 证明不了「两面不共实例」。真正可红的面 = **落盘摘要**（D3/D5：lastCodeScopeKey 存
+  // sha256(键 ?? 哨兵)）：显式面的摘要必须 != 隐含面的摘要 sha256Hex(IMPLICIT_CODE_SCOPE)
+  // ——把显式面也哈希成哨兵、或把落盘形态改回原文，这条都会红。
+  assert.notEqual(persistedScopeKey(["package.json"], [], cwd), sha256Hex(IMPLICIT_CODE_SCOPE),
+    "显式面落盘摘要 != 隐含面落盘摘要（两面不共实例，D3/D5 哈希形态）")
+  assert.equal(persistedScopeKey([], [], cwd), sha256Hex(IMPLICIT_CODE_SCOPE),
+    "对照：回退面落盘摘要 = sha256Hex(IMPLICIT_CODE_SCOPE)")
 
   const sid = newSid("t50-4"); const home = mkHome()
   try {
@@ -319,6 +330,25 @@ test("T50-7: narration + tool lines + conclusion table ⇒ report starts at the 
       assert.ok(!r.out.includes("I'll start"), "端到端：返回文本不含过程流水")
       assert.ok(!sessionState(sid).lastAdvisorOutput.includes("I'll start"), "prior 也不含过程流水")
     } finally { cleanSid(sid); rmHome(home) }
+    // 第三轮评审 #6 / 设计档 §5「宿主前缀例外」：路由/配置告警走 warnPrefix **前缀**拼接
+    // （报告因此以宿主文本 "⚠️" 开头）；但**模型正文**仍必须以结论面开头 —— 剥离只作用正文。
+    // 夹具 = 一条非法组配置（route.warnings 非空、路由照旧可用；N-1 行为零变化，前缀形态不动）。
+    const sidW = newSid("t50-7w"); const homeW = mkHome()
+    try {
+      const warned = await runCode(sidW, homeW, {
+        paths: ["package.json"], llm: reviewLlm(withBlank),
+        config: { advisor: { round1: { effort: "b50-not-an-effort" } } },
+      })
+      assert.ok(warned.out.startsWith("⚠️ [thincoder-suite] advisor configuration warnings:"),
+        "夹具前置：本腿必须真的产出宿主告警前缀: " + JSON.stringify(warned.out.slice(0, 100)))
+      const bodyStart = warned.out.indexOf("\n\n") + 2
+      assert.ok(bodyStart > 1, "告警前缀以空行收尾")
+      assert.equal(warned.out.slice(bodyStart)[0], "|",
+        "有告警时**模型正文**仍以结论面开头（⚠️ 是宿主前缀，不属模型流水）: "
+        + JSON.stringify(warned.out.slice(bodyStart, bodyStart + 60)))
+      assert.ok(!warned.out.slice(bodyStart).includes("I'll start"),
+        "告警不改变剥离：正文仍无过程流水")
+    } finally { cleanSid(sidW); rmHome(homeW) }
   })()
 })
 
@@ -436,7 +466,12 @@ const HISTORY = [
   { role: "user", content: [{ type: "text", text: "B50-HIST-USER-3: 最后补设计背景" }] },
 ]
 
-/** design round-1 用户消息（与 path-kind 档同形的夹具；cwd 缺省 = 仓库根）。 */
+/**
+ * design round-1 用户消息（与 path-kind 档同形的夹具；cwd 缺省 = 仓库根）。
+ * includeProjectGuide 缺省 false（评审独立，§3.5）；要覆盖 **guideRoot 分支**必须显式传 true
+ * （cwd = 仓库根 ⇒ AGENTS.md 命中）——T50-15b 的 guide 臂即此形态（第三轮评审 #2：旧注释说
+ * 「仓库根 ⇒ guideRoot 分支」，但默认值让两臂都走 else，该分支的句子因此没有机器腿）。
+ */
 function designMsg(overrides = {}) {
   return buildAdvisorUserMessage({
     cwd: overrides.cwd ?? PLUGIN_DIR, history: [], state: { advisorRound: 0 },
@@ -454,7 +489,7 @@ test("T50-13: design round 1 carries the recent-turns conversation background", 
   // 段序：文档清单 → 背景 → 判据 → Instructions（§4.3）
   const iDocs = msg.indexOf("## Documents to Review")
   const iBg = msg.indexOf("## Conversation Background")
-  const iCrit = msg.indexOf("## Review Criteria")
+  const iCrit = msg.indexOf("## Review Criteria (project)")
   const iIns = msg.indexOf("## Instructions")
   assert.ok(iDocs > 0 && iBg > iDocs && iCrit > iBg && iIns > iCrit,
     "位次：文档清单 → 背景 → 判据 → Instructions")
@@ -468,7 +503,10 @@ test("T50-14: design round 1 carries the criteria document (same three states as
   try {
     writeFileSync(join(dir, "criteria.md"), "# Criteria\n\nB50-CRITERIA-CONTENT: no silent degradation.\n")
     const declared = designMsg({ cwd: dir, criteriaDoc: "criteria.md" })
-    assert.ok(declared.includes("## Review Criteria"), "判据段在场")
+    assert.ok(declared.includes("## Review Criteria (project)"),
+      "判据段标题 = ## Review Criteria (project)（与系统提示 advisor-design.md 的 ## Review Criteria 区分）")
+    assert.ok(!/^## Review Criteria$/m.test(declared),
+      "设计消息不得出现与系统提示同名的裸标题 ## Review Criteria（评审员会读错以哪份为准）")
     assert.ok(declared.includes("B50-CRITERIA-CONTENT"), "判据档内容被注入")
     // 态 ②：声明但不可读 ⇒ 与 code 分支同口径的响亮降级句（不是静默）；回落**设计向**缺省判据
     const unreadable = designMsg({ cwd: dir, criteriaDoc: "nope.md" })
@@ -484,6 +522,21 @@ test("T50-14: design round 1 carries the criteria document (same three states as
     // 对照：code 面的缺省判据逐字节不变（本批只切 design 面的缺省值）
     const codeBuiltin = designMsg({ reviewType: "code", documents: [], paths: [], cwd: dir })
     assert.ok(codeBuiltin.includes("Review the code changes, focusing on:"), "对照：code 面判据零变化")
+    // 批 50 评审修复 #2（D7）：design round 1 用 { allowLegacy: false } **跳过** legacy 探测。
+    // 仓里仍留着上游遗留判据档时，设计消息不得注入代码向正文，必须回落设计向缺省判据；
+    // code 分支的 legacy 链逐字节不变（对照腿）。
+    const legacyDir = join(dir, "legacy")
+    mkdirSync(join(legacyDir, ".thincoder"), { recursive: true })
+    writeFileSync(join(legacyDir, ".thincoder", "advisor.md"),
+      "# Legacy\n\nB50-LEGACY-CODE-ORIENTED: Review the code changes, focusing on correctness.\n")
+    const designLegacy = designMsg({ cwd: legacyDir })
+    assert.ok(!designLegacy.includes("B50-LEGACY-CODE-ORIENTED"),
+      "design round-1 不得注入 legacy .thincoder/advisor.md（代码向判据污染设计评审）")
+    assert.ok(designLegacy.includes("Review the design documents, focusing on:"),
+      "design round-1 回落设计向缺省判据（legacy 不参与）")
+    const codeLegacy = designMsg({ reviewType: "code", documents: [], paths: [], cwd: legacyDir })
+    assert.ok(codeLegacy.includes("B50-LEGACY-CODE-ORIENTED"),
+      "对照：code 分支 legacy 链逐字节不变（仍读 .thincoder/advisor.md）")
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -502,13 +555,24 @@ test("T50-15a: design round-1 instructions no longer contain 'scope (appropriate
 test("T50-15b: design round-1 git-diff sentence forbids only git diff and permits reading docs/criteria", () => {
   const dir = mkdtempSync(join(tmpdir(), "b50-msg-"))
   try {
-    // 无 AGENTS.md 的 cwd ⇒ 无 Project Guide 分支（else 分支）；仓库根 ⇒ guideRoot 分支
-    for (const [where, msg] of [["no-guide", designMsg({ cwd: dir })], ["guide", designMsg()]]) {
+    // 无 AGENTS.md 的 cwd ⇒ 无 Project Guide 分支（else 分支）；仓库根 + includeProjectGuide=true
+    // ⇒ guideRoot 分支。★ 第三轮评审 #2：designMsg() 写死 includeProjectGuide:false，旧「guide」
+    // 臂其实也走 else —— guideRoot 那份 git-diff 句因此没有任何机器腿（改回旧句仍绿）。
+    const guideMsg = designMsg({ includeProjectGuide: true })
+    assert.ok(guideMsg.includes("## Project Guide (AGENTS.md)"),
+      "guide 臂必须真的走 guideRoot 分支（否则它只是 else 分支的第二份拷贝）")
+    assert.ok(!designMsg({ cwd: dir }).includes("## Project Guide (AGENTS.md)"),
+      "对照：no-guide 臂不注入 Project Guide（否则两臂不可区分）")
+    for (const [where, msg] of [["no-guide", designMsg({ cwd: dir })], ["guide", guideMsg]]) {
       assert.ok(!msg.includes("or look for code changes"), where + ": 旧句「or look for code changes」零残留")
       assert.ok(msg.includes("Do NOT run git diff"), where + ": 仍然禁止 git diff")
       assert.ok(msg.includes("and the criteria above"), where + ": 明确允许读上方判据")
       assert.ok(msg.includes("reading those files is expected"), where + ": 读清单文档不是越界")
     }
+    // guideRoot 分支的编号位次 = 4（3 已被 requirement-fit 占用）——只认这一份句子：
+    // 把 guideRoot 分支改回「or look for code changes」或改回旧编号 ⇒ 本行红（第三轮评审 #2 的腿）。
+    assert.ok(guideMsg.includes("\n4. Do NOT run git diff — this is a design review: there are no code changes at this stage. Read only the documents listed above (and the criteria above); reading those files is expected, not out of scope."),
+      "guideRoot 分支的第二份 git-diff 句逐字为「只禁 git diff」句（位次 4）")
     // D-6（批 50 后续 · 同 D8 意图）：两处**系统提示词**（design 档 + Verdict 契约快照）里的同一句
     // 也必须只禁 git diff、允许读清单文档与上方判据——消息面与系统面不得一个允许一个禁止。
     for (const name of ["advisor-design.md", "verdict-contract.md"]) {
@@ -592,6 +656,8 @@ test("T50-19: default behaviour unchanged where batch 50 does not apply", async 
     })
     assert.ok(codeMsg.includes("## Review Scope"), "code 消息仍走既有形状")
     assert.ok(codeMsg.includes("## Review Criteria"), "code 消息的判据段不变")
+    assert.ok(!codeMsg.includes("## Review Criteria (project)"),
+      "code 消息不得出现 design 面标题（标题只切设计面）")
     assert.ok(!codeMsg.includes("scope (appropriate?)"), "设计期的 scope 检查项从未进过 code 消息")
     assert.ok(!codeMsg.includes("## Conversation Background"), "空背景仍不输出该段")
   } finally { cleanSid(sid); rmHome(home) }

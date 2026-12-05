@@ -4,7 +4,7 @@
 count-marks: 项|处|条|档|值|步|腿
 -->
 
-> **状态**：设计初稿（2026-12-05）· 设计评审 PASS（2026-12-05）· 用户已签字（2026-12-05）· **已提交（本地，2026-12-05；worktree 自测 22/22 绿，全量 746/742，4 条既存 CRLF 豁免）**
+> **状态**：设计评审 PASS（2026-12-05）· 用户已签字（2026-12-05）· **已合并 main（`0e2f992`；worktree 746/742；main 741/746 = 4 条 CRLF + `T49-20` 已知 flake，登记 test-lifecycle §五）；t-11 + 第三轮 7 条已修（本地），main 随后快进本次提交**
 > **需求**：[2026-12-05-advisor-review-fixes-requirements.md](2026-12-05-advisor-review-fixes-requirements.md)
 > **上游来源**：`G:\Code\thincoder` @ `d0081fbc` 的四份批档（见需求档 §四）。
 > **本仓基线**：批 49 提交 `a4f323b`；行号 as-of。
@@ -105,8 +105,8 @@ flowchart TD
 | **D3** | 状态字段 `lastCodeScopeKey` 进会话状态视图白名单；**存 `sha256Hex(scopeKey)`，不存原始路径**；键变 ⇒ `advisorRound=0 / lastAdvisorOutput=null / advisorGeneration+1 / 落盘`；类型切换照旧合并同一 `needReset` | 与设计轨 `lastDesignDocKey` 同一条纪律；单一重置谓词避免两处各重置；AC-20 不绑路径 | 另立第二条重置分支（双写漂移） |
 | **D4** | 旧状态无 `lastCodeScopeKey` 但有 prior ⇒ 视为首次/迁移，重置一次再写键；无 prior 不重置；**排除**本次请求会被收敛上限拒绝的路径（不改 cap 文案读到的 prior），且仅 `lastReviewType === "code"` 的链触发迁移 | 防止批 50 前遗留 prior 跨范围串台；新会话零副作用；既有 cap/retry 测试不被误伤 | 无键一律不重置（遗留 prior 串台）；在 cap 拒绝前也重置（改掉旧断言读取的 prior） |
 | **D5** | `stripProcessNarration` 按行扫描；围栏内不参与；块首行（首行或上一行空）命中锚点：`^\s*\|`、`^\s*(?:\*\*)?VERDICT\s*:`（宿主失败以 `Advisor:` 开头 ⇒ completed=false，不进剥离）；锚点在第 i 行且 i>0 ⇒ 自第 i 行起；i=0/无锚点 ⇒ 原样 | 闭集可机判；无锚点 fail-open 不丢结论；缩进表也可锚（比上游 col0 更稳） | 启发式「哪句像叙述」（切错丢结论）；按 col0 判（缩进表漏锚） |
-| **D6** | 剥离在 `finalize` 内：**raw 原文**先做 VERDICT/批准码/阻塞行判定；剥离后的文本用于 `appendCitationReport`、prior、返回；宿主在定形后追加的失败/结算后缀不再剥离 | 签发不能受剥离影响；prior 只要结论面；宿主后缀不是模型流水 | 先剥离再解析（可能切掉批准码/VERDICT） |
-| **D7** | 设计 round1 在文档清单之后、Instructions 之前插入 `## Conversation Background (recent turns)`（既有 `extractConversationBackground(history)`，最近 3 轮）与 `## Review Criteria`（`criteriaDoc` 存在时 `loadAdvisorMd`；缺失时用**设计向缺省判据**，不回落到代码向 `DEFAULT_CRITERIA`） | 复用既有提取/加载，不新增存储；避免“设计评审请审代码”的自相矛盾 | 新写一套背景提取；缺失时沿用代码向缺省（评审员被误导） |
+| **D6** | 剥离在 `finalize` 内：**raw 原文**先做 VERDICT/批准码/阻塞行判定；剥离后的文本用于 `appendCitationReport`、prior、返回；宿主在定形后追加的失败/结算后缀不再剥离；**宿主路由/配置告警 `warnPrefix` 是前缀例外**（不属模型流水，T50-7 折入断言） | 签发不能受剥离影响；prior 只要结论面；宿主后缀不是模型流水 | 先剥离再解析（可能切掉批准码/VERDICT） |
+| **D7** | 设计 round1 在文档清单之后、Instructions 之前插入 `## Conversation Background (recent turns)`（既有 `extractConversationBackground(history)`，最近 3 轮）与 `## Review Criteria (project)`（`criteriaDoc` 存在时 `loadAdvisorMd`；缺失时用**设计向缺省判据**，不回落到代码向 `DEFAULT_CRITERIA`；**legacy `.thincoder/advisor.md` 只对 code 面探测，design 面跳过**） | 复用既有提取/加载，不新增存储；避免“设计评审请审代码”的自相矛盾；避免 legacy 代码向判据污染设计评审 | 新写一套背景提取；缺失时沿用代码向缺省（评审员被误导） |
 | **D8** | design 分支删 `scope (appropriate?)`；`Do NOT run git diff or look for code changes` 改为「不要跑 git diff；这是设计评审，只读清单文档与上方判据」。**D-6（后续）**：同一句也住在 `lib/prompts/advisor-design.md` 的 Important 段与 `lib/prompts/verdict-contract.md` §③ 的 design 快照里，同批订正；`test/prompt-contract.test.mjs` 的 design 判定块指纹随之可见更新（N-7 允许的既有断言订正，判定字面零改）。**系统提示 `advisor-design.md:14` 的 Scope 维度保留**：消息面的 `scope (appropriate?)` 是“只审清单”的误导项；系统面的 Scope 是设计评审的正当维度，两者不是同一句，保留并在此登记理由 | 上游 P1-4；消除「只读清单」与「读判据」的自相矛盾 | 保留原文（评审员被禁止读判据）；连系统 Scope 维度一起删（丢失正当维度） |
 | **D9** | F41 改写 `advisor-round1.md` 需求契合段：三来源盘点、可见未做到=🔴、全盘过无可见=🟡 可见性缺口、优先最早原话、转述≠原话；本仓无批档，来源① = 当前任务书/设计档授权行 | 上游 F41 定案 + 本仓事实映射；不引入第二套判据 | 只加一句「注意期望」（退回尽力而为） |
 | **D10** | 新增 `test/advisor-review-fixes.test.mjs` **22 腿**；登记 test-lifecycle + T-E19；不改既有断言（除已登记订正项） | 四条各有正常/边界/负控；可变异自证 | 塞进既有档（计数与归属混乱） |
@@ -115,10 +115,10 @@ flowchart TD
 
 ## §4 数据合同
 
-### 4.1 `codeReviewScopeKey(paths, documents, cwd)`
+### 4.1 `codeReviewScopeKey(paths, documents, cwd, platform = process.platform)`
 
 - 入参：`paths` 可空数组；`documents` 可空数组；`cwd` 绝对基座。
-- 归一：`Array.isArray` 守卫 → 非空字符串 trim → `path.resolve(cwd, p)` → 分隔符 `/` → 剥尾 `/` → win32 `toLowerCase` → 去重 → 排序。
+- 归一：`Array.isArray` 守卫 → 非空字符串 trim → `path.resolve(cwd, p)` → 分隔符 `/` → 剥尾 `/` → `platform === "win32"` 时 `toLowerCase` → 去重 → 排序。`platform` 可注入（测试传 `"win32"` 强制折叠；默认 `process.platform`）。
 - 序列化：`paths.join("\n") + "\n--\n" + documents.join("\n")`；两边都空 ⇒ `null`。
 - 调用方：代码轨 `documents` 取 `opts.documents`（与消息面同一实参）；只传显式 `opts.paths`；回退面不入键；**显式 `paths: []` 与未传同义**（均走回退面）；回退且无 documents ⇒ 键 = `<implicit>`（常量）。
 - 存储：`state.lastCodeScopeKey = sha256Hex(scopeKey)`（string|null），随会话状态视图落盘；会话镜像只存哈希，不存原始路径（AC-20）；`<implicit>` 也哈希。
@@ -140,7 +140,7 @@ flowchart TD
 在 `## Documents to Review`（或无文档提示）之后追加：
 
 - `## Conversation Background (recent turns)` + `extractConversationBackground(history)`（非空才加）。
-- `## Review Criteria` + `loadAdvisorMd(cwd, criteriaDoc, DESIGN_DEFAULT_CRITERIA)`；`criteriaDoc` 缺失时用设计向缺省判据（不是代码向 `DEFAULT_CRITERIA`）。
+- `## Review Criteria (project)` + `loadAdvisorMd(cwd, criteriaDoc, DESIGN_DEFAULT_CRITERIA, { allowLegacy: false })`；`criteriaDoc` 缺失时用设计向缺省判据（不是代码向 `DEFAULT_CRITERIA`），legacy `.thincoder/advisor.md` 不参与 design 面。
 - 不新增 requirement-fit 附加判据；设计分支只补背景 + 判据（US-3 最小面）。
 - 删除检查项里的 `scope (appropriate?)`；`Do NOT run git diff` 句改为只禁 git diff，允许读文档/判据。
 
@@ -156,6 +156,8 @@ flowchart TD
 
 **宿主后缀（剥离之后追加，不进 strip、不进 prior）**：changeCheck/`denied_actions` 告警、ABORTED `"Advisor: interrupted."` + 死亡溯源、批准码/令牌文案、结算/失败后缀。各后缀的位置在 finalize 返回前、`appendCitationReport` 之后；T50-12 用这批真实后缀。
 
+**宿主前缀例外**：路由/配置告警 `warnPrefix` 是 finalize 返回前的**前缀**拼接（有告警时报告以 `⚠️` 开头），不属模型流水，剥离只作用模型正文；T50-7 补折入断言（有告警时正文仍以结论面开头）。
+
 **范围键状态**：`lastReviewType` / `lastDesignDocKey` / `lastCodeScopeKey` / `advisorRound` / `lastAdvisorOutput` / `advisorGeneration`；类型切换与任一链键变化合并为单一 `needReset`，各动作只执行一次并落盘。
 
 ---
@@ -167,6 +169,7 @@ flowchart TD
 - 无显式范围、回退面 `_touchedFiles` 变化 ⇒ 仍 `<implicit>` 同实例（收敛不丢）；显式范围与回退面不共实例。
 - 设计轨无 `lastCodeScopeKey` 写点；切回 code 时若范围键变化照常重置。
 - 旧状态无 `lastCodeScopeKey` 但有 prior ⇒ 首次迁移重置一次；仅 `lastReviewType === "code"` 触发；本次请求若会被收敛上限拒绝则不迁移（D4）。
+- **macOS 边界**：范围键大小写折叠只在 win32 生效；macOS 默认 APFS 大小写不敏感，同一文件两种写法可能开两个实例（登记边界，本批不修）。
 - 剥离：无锚点/锚点在首行/整篇围栏内 ⇒ 原样；缩进结论表可锚；**叙述末句后紧贴结论表（无空行）不剥离**（块首判据的 fail-open，T50-7 覆盖有/无空行两种）；批准码若在锚点之前会被剥离，但签发早已在 raw 上完成，宿主 token 文案随后追加。
 - **被拒的发起一律零变更**（2026-12-05 代码评审核对 #2）：无范围、路由/配置失败、三振、
   非法文档这些纯拒绝路径必须在任何重置/键写/落盘**之前**返回——尤其不能因为一次空实参 code 调用
@@ -174,7 +177,7 @@ flowchart TD
   （组键 = 本次若被接受会用的轮次）。**唯一例外 = cap 拒绝**（D4 既有语义：键照写、迁移不触发，
   故 cap 分支仍在重置/键写之后）。机检：T50-6 折入腿。
 - 设计评审 `documents` 空/非法仍走既有拒绝（本批不改）。
-- 背景为空 ⇒ 不加该段（不输出空标题）；判据档缺失 ⇒ 沿用同一 `loadAdvisorMd` 降级机制（响亮句/legacy 链不变），但缺省判据**按面切换**：design ⇒ `DESIGN_DEFAULT_CRITERIA`（设计向），code ⇒ `DEFAULT_CRITERIA`（逐字节不变）。
+- 背景为空 ⇒ 不加该段（不输出空标题）；判据档缺失 ⇒ 沿用同一 `loadAdvisorMd` 降级机制（响亮句不变；legacy 链**只在 code 面**不变——design 面按 D7 跳过，见 §4.3），但缺省判据**按面切换**：design ⇒ `DESIGN_DEFAULT_CRITERIA`（设计向），code ⇒ `DEFAULT_CRITERIA`（逐字节不变）。
 - 既有 4 条 CRLF 失败与本批无关，不动。
 
 ---
@@ -196,7 +199,7 @@ flowchart TD
 | T50-11 | unit | raw 解析 + prior 存结论面 | 签发/撤销读 raw；prior 不含叙述；长叙述 + 无表格 + VERDICT 仍存 prior（修复 #1 折入） | 先剥后解析 ⇒ 红 |
 | T50-12 | unit | 宿主失败/结算后缀 | 后缀在剥离后追加、不再被剥 | 后缀先于剥离 ⇒ 红 |
 | T50-13 | unit | design 消息背景 | 含最近 3 轮段 | 删背景 ⇒ 红 |
-| T50-14 | unit | design 消息判据 | 含 `## Review Criteria` 与 `criteriaDoc` 内容 | 删判据 ⇒ 红 |
+| T50-14 | unit | design 消息判据 | 含 `## Review Criteria (project)` 与 `criteriaDoc` 内容；legacy `.thincoder/advisor.md` 不参与 | 删判据/legacy 注入 ⇒ 红 |
 | T50-15a | unit | design 消息措辞：删 scope (appropriate?) | 检查项不含该词 | 保留 ⇒ 红 |
 | T50-15b | unit | design 消息 + 两处系统提示词的 git diff 句 | 只禁 git diff，允许读文档/判据（消息面与系统面一致） | 改回旧句 ⇒ 红 |
 | T50-16 | prompt | F41 三来源 | 提示词含三来源与顺序 | 删来源 ⇒ 红 |
@@ -238,6 +241,8 @@ flowchart TD
 | `lib/prompts/advisor-design.md` | D-6（后续）：Important 段 git diff 句只禁 git diff |
 | `lib/prompts/verdict-contract.md` | D-6（后续）：§③ design 快照随同句订正（双向锁组件①） |
 | `test/prompt-contract.test.mjs` | D-6（后续）：design 判定块指纹 `BLOCK_SHA256` 同批可见更新（N-7 订正，不删腿） |
+| `test/path-kind.test.mjs` | T-PK11 既有断言同批订正（design round1 也消费 loadAdvisorMd；N-7 授权） |
+| `test/codex-runner.test.mjs` | R2 D-10 夹具随「被拒发起零变更」改写（合法路由 + 失败 stream；断言不变） |
 | `docs/test-lifecycle.md` | 新档登记与用例数 |
 | `test/guard-e.test.mjs` | T-E19 登记 |
 | `docs/README.md` | 批 50 两档登记 |

@@ -4,7 +4,7 @@
 count-marks: 项|处|条|档|值|步|腿
 -->
 
-> **状态**：需求初稿（2026-12-05）· 设计档已写（2026-12-05）· 设计评审 PASS（2026-12-05）· 用户已签字（2026-12-05）· **已提交（本地，2026-12-05；worktree 自测 22/22 绿，全量 746/742，4 条既存 CRLF 豁免）**
+> **状态**：设计评审 PASS（2026-12-05）· 用户已签字（2026-12-05）· **已合并 main（`0e2f992`；worktree 746/742；main 741/746 = 4 条 CRLF + `T49-20` 已知 flake，登记 test-lifecycle §五）；t-11 + 第三轮 7 条已修（本地），main 随后快进本次提交**
 > **日期**：2026-12-05
 > **触发**：批 49 提交后，用户选择「四条」；上游 ThinCoder 已在 2026-11-25 → 2026-12-01 修复同类缺陷并发布，本仓仍有同样问题。
 > **上游来源**：`G:\Code\thincoder` @ `d0081fbc`（2026-12-03 发布）的四份批档——`docs/batches/2026-12-01-advisor-code-scope.md` · `docs/batches/2026-11-25-advisor-report-narration-strip.md` · `docs/batches/2026-11-30-advisor-review-fixes.md`（P1-4）· `docs/batches/2026-11-30-advisor-expectation-firstclass.md`。
@@ -46,7 +46,7 @@ count-marks: 项|处|条|档|值|步|腿
 
 作为读报告的人，我需要：
 
-- 报告**第一个非空白字符**属于结论面（结论表表头 `|` 或判词行 `VERDICT:` 或宿主不完整前缀），过程流水不再拼进 report。
+- 报告**第一个非空白字符**属于结论面（结论表表头 `|` 或判词行 `VERDICT:` 或宿主不完整前缀），过程流水不再拼进 report；**无空行紧贴结论表的 fail-open 形态**按设计 D5/T50-7 原样保留（显式例外）。
 - 剥离后**不丢结论**：结论表行、VERDICT 行、批准码（若在结论面之后）逐字仍在；无锚点时原样返回，绝不切空。
 - 剥离发生在 report 被确定之前（进入 prior / 返回主会话之前），不是在 digest 注入处裁剪；宿主在定形后追加的失败/结算后缀不再被剥离。
 - 设计评审的签发判定仍读原始报告（VERDICT/批准码），不被剥离影响。
@@ -58,7 +58,7 @@ count-marks: 项|处|条|档|值|步|腿
 作为设计评审员，我需要在 round 1 看到：
 
 - `## Conversation Background (recent turns)`：最近 3 次用户—助手往返（沿用既有提取器，不新增存储）。
-- `## Review Criteria`：判据档（沿用 `criteriaDoc` 配置；缺失时用**设计向缺省判据**，不是代码向 `DEFAULT_CRITERIA` 的 “Review the code changes”）。
+- `## Review Criteria (project)`：判据档（沿用 `criteriaDoc` 配置；缺失时用**设计向缺省判据**，不是代码向 `DEFAULT_CRITERIA` 的 “Review the code changes”；legacy `.thincoder/advisor.md` 只对 code 面探测，设计面跳过——标题带 `(project)` 以与系统提示的同名 `## Review Criteria` 段区分）。
 - 设计分支不再写 `scope (appropriate?)`；`Do NOT run git diff` 的措辞与自己读文档/判据的许可不矛盾。
 - 仍然只审给定的文档清单；不扫 git diff、不越界读无关文件。
 
