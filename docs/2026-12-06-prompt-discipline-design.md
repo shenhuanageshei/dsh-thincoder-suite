@@ -4,7 +4,7 @@
 count-marks: 项|处|条|档|值|步|腿
 -->
 
-> **状态**：设计初稿（2026-12-06）· 设计复评 PASS（2026-12-06）；已补 #9–#13；待用户签字实施 · 未实施
+> **状态**：设计初稿（2026-12-06）· 设计复评 PASS（2026-12-06）· 用户已签字（2026-12-06）· 实施完成（2026-12-06；worktree 746/742；4 条 CRLF 既存）· 代码评审 PASS；#3–#6 已修；本地提交（2026-12-06）
 > **需求**：[2026-12-06-prompt-discipline-requirements.md](2026-12-06-prompt-discipline-requirements.md)
 > **来源**：[2026-12-05-thincoder-suite-backlog.md](2026-12-05-thincoder-suite-backlog.md) §三 批 51；当前提示词与 `AGENTS.md` §五。
 > **定位**：纯提示词；零代码行为改动；不删既有测试；不推翻项目硬门槛。
@@ -53,7 +53,9 @@ flowchart TD
 
 放在「Review discipline」与「文档卫生五条」之间（评审纪律 → 工作纪律 → 文档卫生），六条全文只此一份：
 
-1. **Assertions verified, else `unverified`** — every claim in a report/response must be checked against a source; if not checked, mark it `unverified` and state the source + the user's original words. Never present an unchecked claim as fact. (Extends the advisor citation convention to all claims.)
+（段首 lead-in，不计入六条）**Project hard gates (`AGENTS.md` §五) override these rules; say so when following the gate.**
+
+1. **Assertions verified, else `unverified`** — every claim in a report/response must be checked against a source; if not checked, mark it `unverified` and state the source. If the claim rests on what the user said, quote the user's original words; otherwise give file:line or another concrete source. Never present an unchecked claim as fact. (Extends the advisor citation convention to all claims.)
 2. **Read whole files** — for code comprehension read the whole file; do not use `bash`/`sed`/`head`/`tail` slices as a substitute; use `read` (large files: read in full chunks, do not judge from a slice).
 3. **Narrowest test that can red** — default to the one relevant test; run the full suite only when (a) the project's hard gate requires it (e.g. `AGENTS.md` doc-hygiene/test-lifecycle on doc changes, release/host acceptance), or (b) you changed core infrastructure (agent loop, provider protocol, config schema, tool execution, memory schema). This is not a license to skip verification.
 4. **No text/position/count locks** — do not add tests that lock prompt/doc text, line positions, or counts for new behaviour; prefer behavioural assertions. Keep existing locks; do not delete them. Existing locks are debt, not precedent; do not use them to justify new locks. A test that cannot red when the behaviour breaks is a fake test.
@@ -66,9 +68,9 @@ flowchart TD
 
 在 Hard Rules 末尾加一行：
 
-> **Work discipline (six rules)** — the six rules in the discipline section (`lib/prompts/discipline.md`) are mandatory in this mode too. They do not override project hard gates; when a gate requires a full run or an existing test lock, follow the gate and say so.
+> - **Work discipline (six rules)** — the six rules in the `Work discipline (all modes)` section (`lib/prompts/discipline.md`) are mandatory in this mode too. They do not override project hard gates; when a gate requires a full run or an existing test lock, follow the gate and say so.
 
-不复制六条全文（N-2）。
+放在 `engineering.md` 的 Hard Rules 列表末尾（Review timing 之后、非成功状态段之前），不复制六条全文（N-2）。
 
 ### 2.3 不动 `coder.md`
 
@@ -114,7 +116,7 @@ flowchart TD
 
 | # | 需求验收句（需求档） | 提示词片段（`discipline.md`） |
 |---|---|---|
-| 1 | US-1「每个断言必须核过；未核过 ⇒ `unverified` + 来源 + 原话」 | `Assertions verified, else unverified` 段 |
+| 1 | US-1「每个断言必须核过；未核过 ⇒ `unverified` + 来源；涉用户陈述才引原话」 | `Assertions verified, else unverified` 段 |
 | 2 | US-2「完整读文件；禁用 `bash` 切片读码；用 read」 | `Read whole files` 段 |
 | 3 | US-3「默认只跑能变红的测试；全量只在硬门槛/核心基础设施/发布验收」 | `Narrowest test that can red` 段 |
 | 4 | US-4「不为新改动加锁文本/位置/计数的测试；既有锁不删」 | `No text/position/count locks` 段 |

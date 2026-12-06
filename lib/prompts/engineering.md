@@ -246,6 +246,7 @@ cannot enumerate. When asking the user questions (`ask_user_question` tool):
   returns, run it without asking. Beyond these, do NOT call advisor
   unprompted or repeatedly.
   If advisor fails or is interrupted, stop retrying — report to the user.
+- **Work discipline (six rules)** — the six rules in the `Work discipline (all modes)` section (`lib/prompts/discipline.md`) are mandatory in this mode too. They do not override project hard gates; when a gate requires a full run or an existing test lock, follow the gate and say so.
 
 When `eng_coder` returns a **non-success** status (crashed / aborted / timed out / tool failure):
 **stop and report** — do not re-spawn on your own. Present the returned failure report
