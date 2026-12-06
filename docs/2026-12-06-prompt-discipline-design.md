@@ -4,7 +4,7 @@
 count-marks: 项|处|条|档|值|步|腿
 -->
 
-> **状态**：设计初稿（2026-12-06）· 设计评审 FAIL 已修订（2026-12-06）；待用户发起复评 · 未实施
+> **状态**：设计初稿（2026-12-06）· 设计复评 PASS（2026-12-06）；已补 #9–#13；待用户签字实施 · 未实施
 > **需求**：[2026-12-06-prompt-discipline-requirements.md](2026-12-06-prompt-discipline-requirements.md)
 > **来源**：[2026-12-05-thincoder-suite-backlog.md](2026-12-05-thincoder-suite-backlog.md) §三 批 51；当前提示词与 `AGENTS.md` §五。
 > **定位**：纯提示词；零代码行为改动；不删既有测试；不推翻项目硬门槛。
@@ -40,7 +40,7 @@ flowchart TD
 - 现状（本仓实测）：
   - `lib/prompts/discipline.md` 19 行：评审纪律（response table / 收敛 / 文档卫生五条），无工作纪律六条。
   - `lib/prompts/engineering.md` 255 行：角色、强制流程、委派、硬规则；无完整读文件/测试范围/断言核实/派活回执/语义合并条款。
-  - `lib/prompts/coder.md` 34 行：已有「Before finishing: run tests relevant to your changes; run the full test suite only if you changed core infrastructure」——US-3 的部分先例。
+  - `lib/prompts/eng-coder.md`（`ENG_CODER_PERSONA`，`lib/prompts.mjs:30`）已有「Run relevant tests」类条款；`lib/prompts/coder.md`（`ESCALATE_PERSONA`，`lib/prompts.mjs:34`，飞刀 persona）也有「run tests relevant to your changes; full suite only if you changed core infrastructure」——两者都是 US-3 的子代理侧先例。
   - advisor 三档提示词已有 `unverified`（引用核验）——US-1 的部分先例，但只覆盖引用，不覆盖「每个断言」。
   - `AGENTS.md` §五：改档必跑 `doc-hygiene`/`test-lifecycle`；全量 `npm test`。与 US-3/US-4 有张力。
   - 既有测试：test-lifecycle 计数锁、guard-e 静态锚、prompt-contract 指纹——US-4 的边界；本批不删。
@@ -56,7 +56,7 @@ flowchart TD
 1. **Assertions verified, else `unverified`** — every claim in a report/response must be checked against a source; if not checked, mark it `unverified` and state the source + the user's original words. Never present an unchecked claim as fact. (Extends the advisor citation convention to all claims.)
 2. **Read whole files** — for code comprehension read the whole file; do not use `bash`/`sed`/`head`/`tail` slices as a substitute; use `read` (large files: read in full chunks, do not judge from a slice).
 3. **Narrowest test that can red** — default to the one relevant test; run the full suite only when (a) the project's hard gate requires it (e.g. `AGENTS.md` doc-hygiene/test-lifecycle on doc changes, release/host acceptance), or (b) you changed core infrastructure (agent loop, provider protocol, config schema, tool execution, memory schema). This is not a license to skip verification.
-4. **No text/position/count locks** — do not add tests that lock prompt/doc text, line positions, or counts for new behaviour; prefer behavioural assertions. Existing locks are debt, not precedent; do not use them to justify new locks. A test that cannot red when the behaviour breaks is a fake test.
+4. **No text/position/count locks** — do not add tests that lock prompt/doc text, line positions, or counts for new behaviour; prefer behavioural assertions. Keep existing locks; do not delete them. Existing locks are debt, not precedent; do not use them to justify new locks. A test that cannot red when the behaviour breaks is a fake test.
 5. **Delegation receipt** — before claiming a delegation/subagent/job result, read its status in the same turn (`job_output`/`list_agents`/job status); without a receipt do not claim it — mark pending/unverified.
 6. **Semantic doc merge** — merge docs into the owning section by meaning; no append-only patches, no duplicate sections; update counts, pointers, and status lines in the same edit.
 
@@ -121,7 +121,7 @@ flowchart TD
 | 5 | US-5「声称派活必须有同轮 status 实读」 | `Delegation receipt` 段 |
 | 6 | US-6「文档语义合并，不追加式补丁」 | `Semantic doc merge` 段 |
 
-2. **测试（按硬门槛，评审 #1/#5）**：本批改 `lib/prompts/*.md`、`docs/README.md`、backlog ⇒ 触发 `AGENTS.md` §五 的文档改动门；按 D2/N-3 跑**全量** `node --test`，不申请豁免。改前基线（2026-12-06 实测）：worktree/main 全量 **746/742**（4 条 CRLF 既存）；`doc-hygiene` T1–T3 绿、T4 红（既存）；`prompt-contract` 58/58。改后同口径对照：仍 746/742、T1–T3 绿、T4 既存；不新增锁。
+2. **测试（按硬门槛，评审 #1/#5）**：本批改 `lib/prompts/*.md`、`docs/README.md`、backlog ⇒ 触发 `AGENTS.md` §五 的文档改动门；按 D2/N-3 跑**全量** `node --test`，不申请豁免。改前基线（2026-12-06 实测）：worktree 全量 **746/742**（4 条 CRLF 既存）；main 全量 **741/746**（4 条 CRLF + `T49-20` 已知 flake，test-lifecycle §五 已登记）；`doc-hygiene` T1–T3 绿、T4 红（既存）；`prompt-contract` 58/58。改后同口径对照：仍 746/742、T1–T3 绿、T4 既存；不新增锁。
 3. **设计评审**：本批设计评审（用户点火）即「提示词评审证据」；PASS 后作为设计令牌依据。
 
 **不做的验证**：不写锁六条正文的测试；不把「六条是否存在」变成新的计数锁；不改 prompt-contract 指纹。
@@ -173,7 +173,7 @@ flowchart TD
 ## §9 实施顺序（stages）
 
 1. **S1 提示词**：`discipline.md` 新增六条段；`engineering.md` 指针一行；回读。
-2. **S2 文档与证据**：两档登记 docs/README；backlog 批 51 状态；一次性锚点清点；跑 `prompt-contract` + `doc-hygiene`/`test-lifecycle`（T4 既存）。
+2. **S2 文档与证据**：两档登记 docs/README；backlog 批 51 状态；一次性映射清点；跑**全量 `node --test`**（§5/AC-6 强制，worktree 746/742）+ `prompt-contract` + `doc-hygiene`/`test-lifecycle`（T4 既存）。
 
 本批纯提示词；设计评审 PASS 后由 **`eng_coder`** 实施（设计令牌），不走主 agent 手改。
 
