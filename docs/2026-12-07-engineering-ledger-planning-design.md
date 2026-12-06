@@ -4,7 +4,7 @@
 count-marks: 项|处|条|档|值|步|腿
 -->
 
-> **状态**：设计初稿（2026-12-07）· 待用户发起设计评审 · 未实施
+> **状态**：设计初稿（2026-12-07）· 设计评审 FAIL 已修订（2026-12-07）· 待用户发起复评 · 未实施
 > **需求**：[2026-12-07-engineering-ledger-planning-requirements.md](2026-12-07-engineering-ledger-planning-requirements.md)
 > **来源**：backlog 批 52（上游 `plan_next` 约 740 行，不照搬）+ 用户 2026-12-06 裁定（v1 + 预留 v2 缝；升级防漂移 + 吸收任务台账）。
 > **基线**：`e05f0f0`（批 49 t-10 已合并）。
@@ -228,6 +228,25 @@ v1 的“触发”只影响 `signal` 行，不新开调度；便签本身在工�
 设计评审 PASS 后由 `eng_coder` 实施（设计令牌）。
 
 ---
+
+## §13 复评修订（2026-12-07，按 a 全修；本节覆盖前述冲突句）
+
+1. **#1 预算（🔴）**：保持**同一条 FR-3 单条 `systemPrompt.context`** 通道。标准模式整串 ≤ **512**（逐字不变）；工程模式 = 原 512 部分 + 规划便签（≤1200，含分隔符），总 ≤ **1712**；工程模式下原 512 部分为空串时，贡献 = 便签本身；标准模式空串语义不变。防漂移设计档 §5 FR-3 后置条件与腿 A-6 已同批改为分模式断言，该档列入 §8 受影响文件。
+2. **#2 非目标**：防漂移档非目标 1 已加交叉引用——本批便签是 `readTasksView` 单一台账的**投影**，不是第二份 tracking；依据用户 2026-12-06 裁定。
+3. **#3 下限**：新增 `PLANNING_CARD_MIN_LINES = 4`；丢行止于“第 3 行尾部”，或把 1+2 合并为不可拆行；T52-6 断言 ≥4 且 ≤8。
+4. **#4 截断**：`check` ≤ **140** 字符、标题 ≤ **80**，超限加 `…`；T52-6 覆盖超长 check 仍 ≤1200 且保留完成线。
+5. **#5 signal**：v1 只使用**有来源**的字段——`lastReview`（会话状态 `advisorRound/lastAdvisorOutput`）、`lastDelivery`（既有交付状态）、`compaction`（既有压缩标记）、`interval`（既有轮次）；无来源 ⇒ **省略该行，不造数**。`errors`（连续错误 2 次）在 v1 **不启用**（本仓无已证实的错误计数），仅列为 v2 触发设计。“别做”行只有 `signal` 存在时才出。
+6. **#6 v2 缝**：`buildPlanningCard` 保持**同步纯函数**；`planningCall` 是 async，必须在渲染路径**之外**异步预计算（结果落会话状态），便签同步读缓存。v2 启用需加“预计算 + 缓存 + 触发调度”三处改造；不声称零重构。
+7. **#7 软门**：在 `lib/index.mjs` 的 `eng_coder` 执行体返回分支实现（注册点 `:1393` 之后）；回执为现有字符串 + 既有 stages 结构，**不改 stages**；`ws` 取该会话的 agent cwd/工作区；解析失败 ⇒ 跳过（fail-open），不阻断派发。警告追加在回执末尾，T52-9 断言“含警告且仍成功”。
+8. **#8 当前项选择**：本会话 owner 的在做/已接手指账项，多条时取**最近 claim 的 id**，并列按 id 序；无则“先 task_add 登记”。T52-1 覆盖。
+9. **#9 测试断言**：T52-7/8/13 改为**行为/段落断言**——标准模式输出不含任何 `[规划]` 行；工程模式输出以原任务摘要段开头、只在尾部多出便签；不做整串快照（N-7）。
+10. **#10 测试文件**：`test/tasks.test.mjs` 与 `test/anti-drift.test.mjs` **纳入**（分别折入台账作用域、FR-3 分模式注入断言），不留“若需”。
+11. **#11 登记锚**：不用未定义的 T-E19；登记锚 = `docs/test-lifecycle.md` 新档行 + `test/guard-e.test.mjs` 的既有计数格。
+12. **#12 内容口径**：需求固定“**四类必需（当前/下一步/卡住/完成线）+ 别做可选（有 signal 才出）**”；便签 4–8 行含可选行。
+13. **#13 as-of**：实施前按实读重核 `task_list view=board`/`task_claim`/`kind=decision` 与 `readTasksView` 四分区；基线仍为 `e05f0f0`，实现后更新 as-of。
+14. **多会话（用户 2026-12-07 追加）**：`buildPlanningCard({ tasksView, sessionId, signal, planningCall })`；当前/下一步/完成线只看**本会话 owner**；其他会话 claimable 进“待接手”行，**不自动 claim**；决策项为工作区级、可列；软门只看本会话；团队黑板 `team/<队名>/tasks.md` 是另一套账，便签**不读、不混、不同步**；并发写由台账 rev fail-closed 处理。新增 T52-15（双会话作用域）与 T52-16（团队黑板边界）。
+15. **测试矩阵**：T52-1…T52-16（原 14 条 + 双会话 + 团队边界），T52-6 加最小行/超长 check，T52-7/8/13 改行为断言；全量实施实测。
+16. **受影响文件**：`lib/prompts/engineering.md`、`lib/planning-card.mjs`（新）、`lib/index.mjs`、`test/planning-card.test.mjs`（新）、`test/tasks.test.mjs`、`test/anti-drift.test.mjs`、`docs/test-lifecycle.md`、`test/guard-e.test.mjs`、`docs/README.md`、backlog、本档、需求档、**`docs/2026-10-14-anti-drift-design.md`**（§5/A-6/非目标 1）。
 
 ## §12 与既有文档的关系
 
