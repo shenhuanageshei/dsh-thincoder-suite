@@ -6,6 +6,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, mkdirSync, utimesSync } from "node:fs"
+import * as fsp from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, dirname } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -17,6 +18,7 @@ import {
   parseAntigravityModels, discoverAntigravityModels, getCachedAntigravityModels,
   prepareAntigravityWorkspace, cleanupAntigravityWorkspace, sweepStaleAntigravityRoots,
   antigravityRowLabel, _resetAntigravityCachesForTests, ANTIGRAVITY_MODEL_CACHE_TTL_MS,
+  normalizeAntigravityRepoPath,
 } from "../lib/antigravity-adapter.mjs"
 import { parseProxyUrl, probeProxy, maskProxyUrl } from "../lib/proxy-probe.mjs"
 import { snapshotWorkspace, diffWorkspace, scopeChangedPaths, formatChangeWarning, _walkFsForTests, _parseGitStatusZForTests } from "../lib/workspace-fingerprint.mjs"
@@ -27,7 +29,7 @@ import { runEscalate, clearCodexThread, resolveEscalateAntigravityIdleMs } from 
 import { runEngCoder } from "../lib/eng.mjs"
 import { sessionState, dropSession } from "../lib/state.mjs"
 import { mergeGlobalConfig } from "../lib/config-store.mjs"
-import { validateGlobalUserConfig } from "../lib/index.mjs"
+import { validateGlobalUserConfig, resolveAntigravityModelsExecutable, resolveCodexModelsExecutable } from "../lib/index.mjs"
 import { randomUUID } from "node:crypto"
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -243,7 +245,7 @@ test("T49-4 版本探测失败 ⇒ RUNNER_UNAVAILABLE、零任务 spawn", async 
 
 // ————————————— T49-5：只读/写 argv —————————————
 
-test("T49-5 只读 argv 含 --mode plan；写 argv 不含 --mode；两种模式都无 --add-dir", () => {
+test("T49-5 只读 argv 含 --mode plan；写 argv 不含 --mode；两种模式都无 --add-dir", async () => {
   const ro = buildAntigravityArgs({ mode: "plan", model: "gemini-4-neon-high", effort: "high", timeoutMs: 123456 })
   assert.deepEqual(ro, ["-p=", "--input-format", "stream-json", "--output-format", "stream-json", "--mode", "plan", "--model", "gemini-4-neon-high", "--effort", "high", "--print-timeout", "124s"])
   const wr = buildAntigravityArgs({ mode: "write", model: null, effort: "off", timeoutMs: 600000 })
@@ -255,6 +257,22 @@ test("T49-5 只读 argv 含 --mode plan；写 argv 不含 --mode；两种模式�
   for (const bad of [undefined, null, "readonly", "PLAN", "accept-edits", "write "]) {
     assert.throws(() => buildAntigravityArgs({ mode: bad }), /mode 必须是 plan\|write/, "未知 mode 必须抛：" + JSON.stringify(bad))
   }
+
+  // 第四轮修复（🔵 #5）：入口单点裁决——未知 mode 返回固定 INVALID_MODE、**零子进程**；
+  // 旧实现把任何非 "write" 静默当 "plan"（写机制漏传 ⇒ 只读成功，eng 还会合并 touched）。
+  _resetAntigravityCachesForTests()
+  const exe = fakeExe()
+  try {
+    const sp = makeSpawn(() => ({}))
+    const env = await runAntigravityTask(baseDeps(sp.spawn), {
+      taskText: "x", cwd: exe.dir, mode: "readonly", timeoutMs: 5000,
+      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: exe.file } },
+    })
+    assert.equal(env.ok, false)
+    assert.equal(env.code, "INVALID_MODE", "未知 mode 必须给固定错误码：" + env.code)
+    assert.ok(String(env.userMessage).includes("plan|write"), env.userMessage)
+    assert.equal(sp.calls.length, 0, "未知 mode ⇒ 零子进程（含版本探测）")
+  } finally { rmTmp(exe.dir) }
 })
 
 // ————————————— T49-6：stdin NDJSON —————————————
@@ -508,6 +526,26 @@ test("T49-14 改动检查：git/fs 快照 diff + scope + denied_actions 三层�
     assert.equal(asyncSnap.ok, true)
     assert.equal(asyncSnap.kind, "fs")
 
+    // 第四轮修复（🔵 #7）：fs 兜底也必须全异步——注入只带异步 readdir/stat 的缝（同步方法
+    // 一旦被调用就抛），断言异步面真的被走到；源码级锁保证不再出现 readdirSync/statSync。
+    let fakeReaddir = 0
+    let fakeStat = 0
+    const boomSync = () => { throw new Error("sync fs API must not be called") }
+    const fakeFs = {
+      async readdir(dir, options) { fakeReaddir += 1; return fsp.readdir(dir, options) },
+      async stat(p) { fakeStat += 1; return fsp.stat(p) },
+      readdirSync: boomSync,
+      statSync: boomSync,
+    }
+    const asyncFsSnap = await snapshotWorkspace({
+      platform: "linux", execFile: async () => { throw new Error("no git") }, fs: fakeFs,
+    }, { cwd })
+    assert.equal(asyncFsSnap.ok, true)
+    assert.equal(asyncFsSnap.kind, "fs")
+    assert.ok(fakeReaddir > 0 && fakeStat > 0, "fs 兜底必须走注入的异步 readdir/stat（" + fakeReaddir + "/" + fakeStat + "）")
+    const fpSrc = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "lib", "workspace-fingerprint.mjs"), "utf8")
+    assert.ok(!/readdirSync|statSync/.test(fpSrc), "fs 兜底源码不得出现 readdirSync/statSync（全异步）")
+
     // 修复（🔵 #10）：partial 只在「确实存在第 maxFiles+1 个候选」时置位（旧实现 >= 判据 off-by-one）
     const row = (i) => " M f" + i + ".js\0"
     const exact = _parseGitStatusZForTests(Array.from({ length: 3 }, (_, i) => row(i)).join(""), 3)
@@ -522,14 +560,22 @@ test("T49-14 改动检查：git/fs 快照 diff + scope + denied_actions 三层�
       writeFileSync(join(partialRoot, "a.txt"), "1")
       writeFileSync(join(partialRoot, "b.txt"), "2")
       mkdirSync(join(partialRoot, "empty"))
-      const exactFs = _walkFsForTests(partialRoot, 2)
+      const exactFs = await _walkFsForTests(partialRoot, 2)
       assert.equal(Object.keys(exactFs.files).length, 2)
       assert.equal(exactFs.partial, false, "恰好收满 maxFiles、只剩空目录时不得误标 partial")
       writeFileSync(join(partialRoot, "c.txt"), "3")
-      const overFs = _walkFsForTests(partialRoot, 2)
+      const overFs = await _walkFsForTests(partialRoot, 2)
       assert.equal(Object.keys(overFs.files).length, 2)
       assert.equal(overFs.partial, true, "第 maxFiles+1 个文件出现才标 partial")
     } finally { rmTmp(partialRoot) }
+
+    // 第四轮修复（🔵 #8）：任一侧 partial ⇒ 不可判定的 diff 不得产出伪 A/D（负控）。
+    const dp = diffWorkspace(
+      { files: { "keep.js": { status: "M", size: 1, mtimeMs: 1 } }, partial: true },
+      { files: { "keep.js": { status: "M", size: 1, mtimeMs: 1 }, "ghost.js": { status: "file", size: 1, mtimeMs: 1 } }, partial: false },
+    )
+    assert.equal(dp.partial, true)
+    assert.equal(dp.changed.length, 0, "任一侧 partial ⇒ changed 不可判定（不得产伪 A/D）")
   } finally { rmTmp(cwd) }
 })
 
@@ -581,6 +627,27 @@ test("T49-15 strictReadOnly=false 只告警；=true 判失败且文本保留", a
   assert.equal(strictSnap.code, "STRICT_READ_ONLY")
   assert.ok(String(strictSnap.userMessage).includes("strictReadOnly"), strictSnap.userMessage)
   assert.ok(String(strictSnap.diagnostics).includes("snapshot failure"), strictSnap.diagnostics)
+
+  // 第四轮修复（🔵 #8）：partial 快照（任一侧被截断）⇒ 增删不可判定——不产出伪 A/D；
+  // 非 strict 只告警，strict 走「无法判断 ⇒ fail-closed」（不是把伪 A/D 当失败证据）。
+  const runPartial = async (strictFlag) => {
+    const sp = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : { events: successEvents("review body") }))
+    const partialSnap = () => ({ ok: true, kind: "fs", files: { "a.js": { status: "file", size: 1, mtimeMs: 1 } }, partial: true })
+    return runAntigravityTask(baseDeps(sp.spawn, { snapshotWorkspace: partialSnap }), {
+      taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000, changeCheck: true,
+      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy", strictReadOnly: strictFlag } },
+    })
+  }
+  const lenientPartial = await runPartial(false)
+  assert.equal(lenientPartial.ok, true, "非 strict：partial 快照仅告警、不判失败")
+  assert.equal(lenientPartial.changeCheck.partial, true)
+  assert.equal(lenientPartial.changeCheck.changed.length, 0, "partial ⇒ 不得产出可判定的 changed（伪 A/D）")
+  assert.ok(String(lenientPartial.changeCheck.warning).includes("截断"), lenientPartial.changeCheck.warning)
+  const strictPartial = await runPartial(true)
+  assert.equal(strictPartial.ok, false, "strict + partial 必须走 cannot-determine/fail-closed")
+  assert.equal(strictPartial.code, "STRICT_READ_ONLY")
+  assert.ok(String(strictPartial.userMessage).includes("strictReadOnly"), strictPartial.userMessage)
+  assert.ok(String(strictPartial.diagnostics).includes("partial"), strictPartial.diagnostics)
 })
 
 // ————————————— T49-16：缓存模型校验 —————————————
@@ -913,10 +980,13 @@ test("T49-21 escalate antigravity 写模式：成功合并 touched / 失败不�
   const sidOk = "ag-esc-ok-" + randomUUID()
   const sidBad = "ag-esc-bad-" + randomUUID()
   try {
-    const spOk = makeSpawn((args) => versionOk(args) || { events: successEvents("done\nTouched files: a.js") })
+    const spOk = makeSpawn((args) => versionOk(args) || { events: successEvents("done\nTouched files: a.js, ./repo/lib/b.js") })
     const out = await runEscalate(mkDeps(sidOk, cwd, spOk), "do the work")
     assert.ok(out.includes("post-op report"), out.slice(0, 200))
     assert.ok(sessionState(sidOk).touchedFiles.includes("a.js"), "成功必须合并 touched")
+    // 第四轮修复（🔵 #6）：escalate 的 touched 归一必须覆盖 ./repo/ 形态（旧实现只剥 repo/）。
+    assert.ok(sessionState(sidOk).touchedFiles.includes("lib/b.js"), "./repo/ 必须归一成项目根相对：" + JSON.stringify(sessionState(sidOk).touchedFiles))
+    assert.ok(!sessionState(sidOk).touchedFiles.some((p) => String(p).includes("repo/")), "不得把 repo/ 形态留在 touched 里")
     const task = taskCallOf(spOk)
     assert.ok(!task.args.includes("--mode"), "escalate 是写模式（不传 --mode）")
     clearCodexThread(sidOk)
@@ -1051,7 +1121,7 @@ test("T49-22 eng_coder antigravity 分支：写模式 + checkMode subagent + 簿
   }
   const token = generateDesignToken(config)
   state.designToken = token
-  const sp = makeSpawn((args) => versionOk(args) || { events: successEvents("implemented\nTouched files: lib/a.js") })
+  const sp = makeSpawn((args) => versionOk(args) || { events: successEvents("implemented\nTouched files: repo/lib/a.js, ./repo/lib/b.js") })
   const deps = {
     ctx: { get: () => null },
     agent: { session: { id: sid, header: { cwd }, deriveMessages: () => [] }, options: {} },
@@ -1066,8 +1136,24 @@ test("T49-22 eng_coder antigravity 分支：写模式 + checkMode subagent + 簿
     assert.ok(out.includes("eng_coder delivery (antigravity-cli)"), out.slice(0, 300))
     const task = taskCallOf(sp)
     assert.ok(task.stdinWrites.join("").includes("Self-check:"), "antigravity 写路径缺省 checkMode=subagent（任务书出现 Self-check）")
-    assert.ok(state.touchedFiles.includes("lib/a.js"), "交付簿记必须合并 touched")
+    assert.ok(state.touchedFiles.includes("lib/a.js"), "repo/ 形态必须归一后合并（交付簿记）")
+    assert.ok(state.touchedFiles.includes("lib/b.js"), "./repo/ 形态必须归一后合并：" + JSON.stringify(state.touchedFiles))
+    assert.ok(!state.touchedFiles.some((p) => String(p).includes("repo/")), "不得把 repo/ 形态留在 touched 里")
     assert.ok(!task.args.includes("--mode"), "eng_coder 是写模式（不传 --mode）")
+    // 第四轮修复（🔵 #6）：共享 helper 的完整形态表（相对前缀 + disabled 下的绝对路径）。
+    assert.equal(normalizeAntigravityRepoPath("repo/lib/a.js"), "lib/a.js")
+    assert.equal(normalizeAntigravityRepoPath("./repo/lib/a.js"), "lib/a.js")
+    assert.equal(normalizeAntigravityRepoPath("repo\\lib\\a.js"), "lib/a.js")
+    assert.equal(normalizeAntigravityRepoPath("./lib/a.js"), "lib/a.js")
+    assert.equal(normalizeAntigravityRepoPath(join(cwd, "lib", "a.js"), { cwd, disabled: true }), "lib/a.js",
+      "disabled 下项目根内的绝对路径必须转相对")
+    const tempRepro = join(tmpdir(), "thincoder-antigravity-x", "repo", "lib", "a.js")
+    assert.equal(normalizeAntigravityRepoPath(tempRepro, { cwd, disabled: true }), "lib/a.js",
+      "干净根视角的绝对路径必须取 repo/ 之后的部分")
+    const respectAbs = normalizeAntigravityRepoPath(join(cwd, "lib", "a.js"), { cwd, disabled: false })
+    assert.notEqual(respectAbs, "lib/a.js", "respect 模式不做绝对路径换算")
+    assert.ok(String(respectAbs).includes("lib/a.js"))
+    assert.equal(normalizeAntigravityRepoPath(null), null, "非字符串原样返回")
   } finally {
     state.designToken = null
     dropSession(sid); rmTmp(cwd)
@@ -1130,4 +1216,27 @@ test("T49-24 配置面：antigravityCli 白名单/合并/PUT 校验 + 设置页�
   assert.ok(!emptyMt.some((e) => e.includes("engCoderMaxTokens")), "空 maxTokens 不得被当成非法值：" + JSON.stringify(emptyMt))
   const withMt = validateDraft({ advisor: {}, consultModels: [], engCoderMaxTokens: "65536", antigravityCli: { proxyUrl: "ftp://not-http" } })
   assert.ok(withMt.some((e) => e.includes("antigravityCli.proxyUrl")), "maxTokens 非空时同一校验仍在（两侧同口径）：" + JSON.stringify(withMt))
+
+  // 第四轮修复（🔵 #9）：/antigravity/models 的 ?executable= 走**白名单**——只接受等于生效配置
+  // 或能解析成真实存在的可执行文件；其余回落生效值并 warn。HTTP 入参不得原样交给 spawn。
+  const exe = fakeExe()
+  try {
+    const same = resolveAntigravityModelsExecutable("agy", "agy")
+    assert.equal(same.executable, "agy", "等于生效配置 ⇒ 接受")
+    assert.equal(same.warning, null)
+    const real = resolveAntigravityModelsExecutable(exe.file, "agy")
+    assert.equal(real.executable, exe.file, "解析到真实可执行文件 ⇒ 接受覆盖")
+    assert.equal(real.warning, null)
+    const bogus = resolveAntigravityModelsExecutable(join(exe.dir, "nope.exe"), "agy")
+    assert.equal(bogus.executable, "agy", "无法解析 ⇒ 回落生效值")
+    assert.ok(String(bogus.warning).includes("antigravity") && String(bogus.warning).includes("回落"), bogus.warning)
+    const bare = resolveAntigravityModelsExecutable("not-a-real-executable-xyz", "agy")
+    assert.equal(bare.executable, "agy", "裸名解析不到真实文件 ⇒ 回落")
+    assert.ok(String(bare.warning).includes("not-a-real-executable-xyz"), bare.warning)
+    // codex 端点同口径（对齐，避免两处漂移）
+    assert.equal(resolveCodexModelsExecutable("codex", "codex").executable, "codex")
+    const codexBogus = resolveCodexModelsExecutable(join(exe.dir, "nope", "codex.exe"), "codex")
+    assert.equal(codexBogus.executable, "codex")
+    assert.ok(String(codexBogus.warning).includes("codex"))
+  } finally { rmTmp(exe.dir) }
 })

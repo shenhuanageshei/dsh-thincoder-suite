@@ -249,7 +249,8 @@ stdin：一行 NDJSON，然后立即 end：
   ok: boolean,
   code: "OK" | "RUNNER_UNAVAILABLE" | "PROXY_UNREACHABLE" | "MODEL_INVALID"
       | "PROCESS_ERROR" | "NO_OUTPUT" | "PROTOCOL_ERROR" | "TIMEOUT"
-      | "ABORTED" | "STRICT_READ_ONLY" | "CLEANUP_FAILED" | "CONCURRENCY_LIMIT",
+      | "ABORTED" | "STRICT_READ_ONLY" | "CLEANUP_FAILED" | "CONCURRENCY_LIMIT"
+      | "INVALID_MODE",
   text: string,                    // 成功时的最终答复（advisor 评审全文）
   conversationId: string | null,   // agy 会话 id（v1 不续轮，仅诊断）
   threadId: null,                  // 与 codex envelope 同形占位
@@ -272,11 +273,12 @@ stdin：一行 NDJSON，然后立即 end：
 | `PROXY_UNREACHABLE` | 代理不可达，按安全策略拒绝启动 | 起代理 / 改 `antigravityCli.proxyUrl` / 换 runner |
 | `RUNNER_UNAVAILABLE` | antigravity runner 不可用 | 检查 executable / 版本（≥1.5） |
 | `MODEL_INVALID` | 模型不在缓存目录 | 刷新模型 / 改 `model` |
+| `INVALID_MODE` | mode 不是 `plan`/`write`（漏传 / 拼错 / `readonly`） | 传 `plan`（只读）或 `write`（写）；未知值 fail-closed、零子进程 |
 | `PROCESS_ERROR` | CLI 返回 ERROR | 看 `error` 文本（常见：模型、鉴权、网络） |
 | `PROTOCOL_ERROR` | 输出无法解析 | 看 stdout/stderr 尾部；确认版本 |
 | `TIMEOUT` | 超时，进程树已终止 | 调大超时 / 缩小任务 / 看最后事件 |
 | `ABORTED` | 已取消 | 无 |
-| `STRICT_READ_ONLY` | strictReadOnly：评审期间仓变化，或快照失败无法判断（**宿主侧判定，非 CLI 错误**——CLI 可以已成功；不复用 `PROCESS_ERROR`） | 复核并发会话改动 / 关掉 strictReadOnly / 重跑 |
+| `STRICT_READ_ONLY` | strictReadOnly：评审期间仓变化，或快照失败/被截断（partial）无法判断（**宿主侧判定，非 CLI 错误**——CLI 可以已成功；不复用 `PROCESS_ERROR`） | 复核并发会话改动 / 关掉 strictReadOnly / 重跑 |
 | `CLEANUP_FAILED` | 进程终止/清理失败 | 检查残留进程 |
 | `CONCURRENCY_LIMIT` | 并发上限 | 等任务完成 / 调大 `maxConcurrent` |
 
@@ -285,6 +287,9 @@ stdin：一行 NDJSON，然后立即 end：
 `agy models`：stdout 每行 `<id>\t<display>`；stderr 的 `Fetching...` 不算错误。
 缓存：模块级 Map（key=executable），TTL 5 分钟；`/antigravity/models` 可 `?refresh=1` 强刷。
 失败时返回 `{ ok:false, code, error }`（与端点 / 设置页消费的键一致），设置页显示错误但不影响其他 runner。
+`?executable=` 覆盖走**白名单**：只接受与生效配置相等、或经 `resolveAntigravityExecutable` 解析到
+**真实存在**的可执行文件；否则回落到生效值并 warn（不静默、不把任意 HTTP 字符串交给 spawn）。
+`/codex/models` 同口径（判定逻辑单点，两处各留一个 resolver）。
 代理不可达 ⇒ `code:"PROXY_UNREACHABLE"` 且**零子进程**（与任务路径同一条代理硬前置）；
 `proxyUrl` 不可解析在配置解析阶段就 warn + 回落默认（§4.1），不会以「每次调用才失败」的形态进入模型发现。
 
@@ -343,6 +348,9 @@ stateDiagram-v2
 
 ### 5.2 预检（顺序固定）
 
+入口第一步是 **mode 单点裁决**：只接受闭集 `plan|write`；未知值 ⇒ `INVALID_MODE`（固定错误码、
+零子进程；**不默认 plan、不默认 write**）。`buildAntigravityArgs` 保留第二道防线（不可达时仍 fail-closed）。
+
 1. **并发准入**：活跃数 ≥ maxConcurrent ⇒ `CONCURRENCY_LIMIT`（fail-fast，不 spawn）。
 2. **可执行解析**：`resolveExecutableFile`；必须落到 `agy.exe`；`.cmd` ⇒ `RUNNER_UNAVAILABLE`（提示配 exe 路径）。
 3. **代理探活**：`parseProxyUrl(proxyUrl)` → `net.connect(host, port)`，`proxyProbeTimeoutMs`；失败 ⇒ `PROXY_UNREACHABLE`。此前只有并发准入与路径解析，**均无子进程**。
@@ -356,7 +364,8 @@ stateDiagram-v2
 
 - 调用 adapter：`mode:"plan"`、`idleTimeoutMs:0`、`changeCheck:true`。
 - 成功：text = result.response；若 `denied_actions` 非空或 `changeCheck.changed` ⇒ 在返回文本**末尾**追加告警（不进 prior、不进设计令牌判定）。
-- `strictReadOnly` 且 `changeCheck.changed` ⇒ 按失败处理（不签令牌、不写 prior、不推进轮次）。
+- `strictReadOnly` 且（`changeCheck.changed` 非空，或快照 `partial`/失败而无法判断）⇒ 按失败处理
+  （不签令牌、不写 prior、不推进轮次）。
 - 失败：走既有失败分支（人话 + 机械事实），不 finalize、不签发、不结算。
 - 用户中止（`ABORTED`）是例外：返回 `"Advisor: interrupted."` + 死亡溯源后缀（与 dsh 路径同形；
   结算归 `interrupted`、不计振），不渲染成 `"review failed (... ABORTED)"`。
@@ -459,9 +468,10 @@ probeProxy({host, port, timeoutMs}) -> Promise<{ok, error?}>
 | git 仓 | `git status --porcelain=v1 -z --untracked-files=all`；对脏/未跟踪档补 `stat(size,mtime)` | 5s 超时；脏档上限 2000 |
 | 非 git | 遍历 cwd，跳过 `.git`/`node_modules`，记 `path -> {size, mtimeMs}` | 上限 5000 档；超限标 `partial` |
 
-两路快照读取都用**异步** `execFile`（同一 5s 超时），避免 consult 并行子会话里多次同步
-git 阻塞宿主事件循环；`partial` 只在**确实存在第 maxFiles+1 个候选**时置位（恰好收满
-maxFiles 不算截断）。
+两路快照读取都用**异步** I/O：git 腿用异步 `execFile`（同一 5s 超时），非 git 腿用
+`fs.promises` 的 `readdir`/`stat`（可经 `deps.fs` 注入；**源码不留任何** `readdirSync`/`statSync`），
+避免 consult 并行子会话里同步遍历阻塞宿主事件循环。`partial` 只在**确实存在第 maxFiles+1 个
+候选**时置位（恰好收满 maxFiles 不算截断）。
 
 ### 8.2 对比与分层
 
@@ -469,7 +479,10 @@ maxFiles 不算截断）。
 - `scopeChanged`：变化文件落在评审范围（`paths` ∪ `documents` 解析后的路径/目录）内。
 - `deniedActions`：result 事件里的 `denied_actions`（plan 模式被拦的动作）。
 - 默认：任何一层命中都只**告警**，不判失败。
-- `strictReadOnly=true`：`changed` 非空 ⇒ 该次评审失败（不签令牌/不写 prior/不推进）。
+- **partial（任一侧快照被截断）⇒ 增删不可判定**：`diff` 不产出 `changed`（被截掉的路径会被误判成
+  `A`/`D`），只标 `partial`；默认告警「无法完整判断」。
+- `strictReadOnly=true`：`changed` 非空，或 `partial`/快照失败导致**无法判断** ⇒ 该次评审失败
+  （不签令牌/不写 prior/不推进——`partial` 不得被当作「无变化」放行）。
 - 归因说明：无法区分评审子进程写与并发会话写；因此默认只告警（用户裁定）。
 
 ### 8.3 告警文本
@@ -626,7 +639,7 @@ maxFiles 不算截断）。
 | **R-49-9** | CLI 版本漂移（stream-json 字段） | `--version` 下限 1.5；解析失败报 PROTOCOL_ERROR 并带原始行 |
 | **R-49-10** | 干净根祖先目录也可能有规则文件（如用户主目录） | 实测干净根下未加载主目录规则（UNKNOWN）；不同版本可能变化，预检可扫描祖先并告警 |
 | **R-49-11** | 干净根/链接残留与误删风险 | 清理顺序固定：先删链接再删目录；崩溃残留由启动清扫处理；绝不递归删链接目标；干净根无项目副本，磁盘风险仅来自代理在根内写的草稿 |
-| **R-49-12** | disable 下路径多一层 `repo/` | 提示语统一用 `repo/`；写机制的 touched files 由宿主按真实项目根归一（去掉 `repo/` 前缀） |
+| **R-49-12** | disable 下路径多一层 `repo/` | 提示语统一用 `repo/`；写机制的 touched files 由宿主按真实项目根归一——单点 helper `normalizeAntigravityRepoPath` 覆盖 `repo/` · `./repo/` · `repo\` · 前导 `./` 与（disable 下）项目根内的绝对路径；respect 模式不做绝对路径换算 |
 | **R-49-13** | shim-only 发行版（只有 .cmd、无 agy.exe） | 明确 fail-closed：RUNNER_UNAVAILABLE + 指引配绝对路径；不解析 shim（E19 本机有 exe） |
 | **R-49-14** | 设置页 `proxyUrl` 镜像仍是前缀校验 | 后端/运行时已用 `parseProxyUrl`；UI 同源为后续项（见 §4.10） |
 
