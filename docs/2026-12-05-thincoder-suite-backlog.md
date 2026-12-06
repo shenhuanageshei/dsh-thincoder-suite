@@ -17,7 +17,7 @@ count-marks: 项|处|条|档|值|步|腿
 | **49** | antigravity CLI runner | **已验收**（4 条 CRLF 已追认；第三轮 PASS；t-9 3 条已修；t-10 已合并 main；第四轮 9 条新发现转 t-12） | t-1 |
 | **50** | advisor 评审修复包 | **已合并 main（`5e6121d`）；批 50 收口** | t-2 |
 | **51** | 提示词纪律层精选 | **已合并 main（`db3a035`）；批 51 收口** | t-3 |
-| **52** | 规划步轻量版 | 待排（先设计） | t-4 |
+| **52** | 规划步轻量版 | **设计完成，待用户发起设计评审** | t-4 |
 | — | lore repo_graph 交接 | 已转发（2026-12-05） | t-5 |
 | — | doc_check 评估 | 可选 | t-6 |
 
@@ -68,7 +68,10 @@ count-marks: 项|处|条|档|值|步|腿
 
 ### 批 52 · 规划步轻量版（先设计）
 
-上游 `plan_next` 约 740 行（11-27→12-01，8 批）；不照搬。轻量版 = 确定性触发（开局/评审结论/设计席交付/压缩后/连错/每 N 轮）+ 有界注入（4–8 行，≤1200 字符），零工具调用；是否加 `plan_next` 记录工具先设计。
+- 需求：[2026-12-07-engineering-ledger-planning-requirements.md](2026-12-07-engineering-ledger-planning-requirements.md)（5 US / 8 N / AC-R1…R5）
+- 设计：[2026-12-07-engineering-ledger-planning-design.md](2026-12-07-engineering-ledger-planning-design.md)（v1 便签/FR-3/软门；T52-1…T52-14 / AC-1…AC-7 / R-52-1…R-52-5 / S1–S3）
+
+上游 `plan_next` 约 740 行（11-27→12-01，8 批）；不照搬。轻量版 = 确定性触发（开局/评审结论/设计席交付/压缩后/连错/每 N 轮）+ 有界注入（4–8 行，≤1200 字符），零工具调用；是否加 `plan_next` 记录工具先设计。**2026-12-06 用户裁定：升级现有防漂移 + 吸收任务台账；v1 + 预留 v2 缝。**
 完成条件：设计档 + 设计评审 PASS；触发面/上限/注入缝写清。
 
 ### lore · repo_graph 交接
