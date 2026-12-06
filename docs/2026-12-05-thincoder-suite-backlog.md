@@ -16,7 +16,7 @@ count-marks: 项|处|条|档|值|步|腿
 |---|---|---|---|
 | **49** | antigravity CLI runner | **已验收**（4 条 CRLF 已追认；第三轮 PASS；t-9 3 条已修；t-10 7 条延后） | t-1 |
 | **50** | advisor 评审修复包 | **已合并 main（`5e6121d`）；批 50 收口** | t-2 |
-| **51** | 提示词纪律层精选 | 待排 | t-3 |
+| **51** | 提示词纪律层精选 | **设计评审 FAIL 已修订**；待用户发起复评 | t-3 |
 | **52** | 规划步轻量版 | 待排（先设计） | t-4 |
 | — | lore repo_graph 交接 | 已转发（2026-12-05） | t-5 |
 | — | doc_check 评估 | 可选 | t-6 |
@@ -51,6 +51,9 @@ count-marks: 项|处|条|档|值|步|腿
 完成条件：四条各有用例；设计评审 PASS；worktree `node --test` 全绿（4 条 CRLF 既存豁免）；两档登记。
 
 ### 批 51 · 提示词纪律层精选（六条）
+
+- 需求：[2026-12-06-prompt-discipline-requirements.md](2026-12-06-prompt-discipline-requirements.md)（7 US / 6 N / AC-R1…AC-R5）
+- 设计：[2026-12-06-prompt-discipline-design.md](2026-12-06-prompt-discipline-design.md)（D1–D7 / AC-1…AC-7 / R-51-1…R-51-5 / S1–S2）
 
 放进 `lib/prompts/discipline.md` / `engineering.md`（纯提示词，无代码）：
 
