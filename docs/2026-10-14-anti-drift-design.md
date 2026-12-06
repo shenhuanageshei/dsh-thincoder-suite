@@ -264,7 +264,7 @@ flowchart TD
 ```text
 renderAntiDriftLine():                       # FR-3（宿主每步调用；纯函数、无副作用、不抛）
   前置: config.antiDrift.inject === true; agent 由注册闭包捕获
-  后置: 整串 ≤512 字符；无活跃目标 ∧ 无欠账 ⇒ ""
+  后置: 标准模式整串 ≤512；工程模式 ≤1712（512 + 便签 ≤1200）；无活跃目标 ∧ 无欠账 ⇒ ""（工程模式空串时贡献 = 便签）
         同输入 ⇒ 逐字节同输出（无时间戳/百分比/步数）；异常 ⇒ "" + onError 一次
   1. goal = ctx.goals.get(agent)                      # 宿主服务，可 undefined
   2. crit = criteriaStore.readBound(goal?.id)         # 损坏 ⇒ undefined（不抛）
@@ -524,7 +524,7 @@ sequenceDiagram
 - [x] **C3** FR-1 `goal_criteria` 工具（**含 pending 待绑槽**）+ `goal-criteria.json` 原子写 + **`create_goal` 成功后的槽提升**（`tools/post-execute`）+ complete/blocked 后清理（依赖：C1）
 - [x] **C4** FR-2 `goal_verify` 工具 + 校验 + **落章**（advisor PASS 同置位）（依赖：C3）
 - [x] **C5** FR-1/FR-2 门——`tools/pre-execute` **独立注册**（依赖：C3/C4）。★ **实施轮订正**：原写「`create_goal` 须有可绑判据 **∨ 已有 bound**」——**bound 旁路已删**（陈旧绑定漏洞），现为**唯一条件「有 pending 槽」**；完成门侧为「有 passed 证据 ∨ advisor 落章」，**旧目标（无记录）只判落章域**。以 FR-1/§6 伪代码为准。
-- [x] **C6** FR-3 注入行（渲染体纯函数 + 512 上限 + 空串语义 + 探测降级）（依赖：C3/C4）
+- [x] **C6** FR-3 注入行（渲染体纯函数 + 分模式上限（标准 512 / 工程 1712）+ 空串语义 + 探测降级）（依赖：C3/C4）
 - [x] **C7** FR-4 推回监听器（**P1 = 活跃目标缺判据**；caps 1/2/3 + eng 禁用 + 默认 OFF + 全包 try + 惰性回合比较）（依赖：C2）。★ **实施轮订正**：原写「绝对上限 **6**」——实为 **Σ族 + 1 = 7**（诚实句占第 Σ+1 条，不占族预算）；`caps` **无 `total` 子键**。以 FR-4 记账块为准。
 - [x] **C8** FR-6 接管摘要（`agent/created` + source 白名单 + inject + 闩 + 全包 try）（依赖：C3）
 - [x] **C9** FR-7 台账写门（team-link 侧，默认 OFF）（依赖：C1）——**⇒ 已交付（2026-10-16）**。落地面 = `dsh-team-link` 仓：① 门函数 `lib/index.js:6247 ledgerTransitionGate({kind, task, body, fileText})`，插在 `team_link_team_append` 的 `file="tasks"` 分支**内部、既有「任务号必须已登记」校验之后、`seq` 分配与追加之前**；② 规则①（`kind === "done"` ⇒ 同 `t-<n>` 须先有 `claim` 行）+ 规则②（`kind === "retract"` ⇒ 正文须含指向**本文件里真实存在、且属于同一任务**的行指针 `t-<n>` / `#<seq>`），两者失败均**拒且零写入**并含 `Nothing was written`；③ **键仪式三处同批**：`PolicyConfig` 嵌套 `antiDrift.ledgerTransitionGate`（`:1271-1273`，`z.boolean().default(false)`）+ `DEFAULT_POLICY`（`:1111`）+ **`normalizePolicy` 归一视图** `antiDriftView`（`:1132` / `:1330`，`:1328` 注释点名的正是 2026-10-15 那次「死开关」事故）；④ 读开关走**嵌套键路径**且**每写现读**（`:7481 gateOn = policy.get()?.antiDrift?.ledgerTransitionGate === true`）；⑤ 键集同批升 **十键 → 十一键**（`host-half.test.mjs:7603 U19_POLICY_KEYS` 11 项 · `README.md:1163`「十一项」）；⑥ **A-7 腿 15 条**落 `host-half.test.mjs:2929-3003`（4 型：规则①/②正反相 · 默认 OFF 零回归 · 可读可写与 zod 拒非法值）+ 变异自证 5 处；⑦ 两仓 README 均写明「**开门 = 两侧各设一次**」（team-link `README.md:895`/`:1176` · suite `README.md:325`/`:336-337`）。**实测**：`node host-half.test.mjs` ⇒ **ALL PASS · assertion total 1722 (failed: 0)**。**评审**：`advisor(type=code)` 逐条核到 6 条验收清单全绿 ⇒ **VERDICT: PASS**（2026-10-16）。
@@ -554,7 +554,7 @@ sequenceDiagram
 - [ ] **V4** 默认安装（**A-13**）：注入 **ON** / 完成门 **ON** / 推回 **OFF** / 台账门 **OFF**；`anti_drift_config` 能翻转**且本会话即时生效**（不需要重启——见 §5 FR-8 生效语义）并能读回
 - [ ] **V5** 工程模式会话即使 `pushback:true` 也零推回；且工程模式禁写 `anti_drift_config`（A-5）
 - [ ] **V6** 未 `claim` 的任务写 `done` 被拒且零写入；`claim → done` 通过（A-7，team-link 仓）
-- [ ] **V7** 注入行不含时间戳/百分比且 ≤512 字符；`section` 哈希不变（A-6 负控）
+- [ ] **V7** 注入行不含时间戳/百分比；标准模式 ≤512、工程模式 ≤1712；`section` 哈希不变（A-6 负控）
 - [ ] **V8** 跨回合不泄漏：第 N 回合改产品代码 → 第 N+1 回合直接 `complete` 仍被拒（A-10）
 - [ ] **V9** 会话域封顶：连续多回合耗尽 caps ⇒ 会话累计诚实句恰 ≤3，其后整机静默 + warn 一行（A-11）
 - [ ] **V10** 探测降级：人为缺一个宿主面 ⇒ 该面关 + warn 恰一行，且**注入行仍在**（A-12）

@@ -4,7 +4,7 @@
 count-marks: 项|处|条|档|值|步|腿
 -->
 
-> **状态**：设计初稿（2026-12-07）· 设计评审 FAIL 已修订（2026-12-07）· 待用户发起复评 · 未实施
+> **状态**：设计初稿（2026-12-07）· 设计复评 PASS；#5/#8/#14/#15/#16 已补；待用户签字实施 · 未实施
 > **需求**：[2026-12-07-engineering-ledger-planning-requirements.md](2026-12-07-engineering-ledger-planning-requirements.md)
 > **来源**：backlog 批 52（上游 `plan_next` 约 740 行，不照搬）+ 用户 2026-12-06 裁定（v1 + 预留 v2 缝；升级防漂移 + 吸收任务台账）。
 > **基线**：`e05f0f0`（批 49 t-10 已合并）。
@@ -79,9 +79,10 @@ export function buildPlanningCard({ tasksView, signal = null, planningCall = nul
   2. `下一步：<下一个待办>` 或 `下一步：没有待办`；
   3. `卡住/待决策：<blocked/decision 列表>` 或 `卡住/待决策：无`；
   4. `完成线：<当前项 check>`（无 check ⇒ `完成线：未写 check（先补）`）；
-  5. `别做：<signal 的未闭合提醒>`（可选）；
-  6. `台账 rev <n>；active <n> / blocked <n> / decisions <n>`（可选）。
-- 超限丢行顺序：6 → 5 → 3 的尾部 → 2（**保留 1 和 4**）。
+  5. `待接手：<其他会话 claimable 列表>`（可选；只列不 claim）；
+  6. `别做：<signal 的未闭合提醒>`（可选）；
+  7. `台账 rev <n>；active <n> / blocked <n> / decisions <n>`（可选）。
+- 1–4 是必需行（当前/下一步/卡住/完成线），5–7 可选；超限丢行顺序 **7 → 6 → 5**，1–4 永不丢，必要时截断 check/标题；最终 4–8 行、≤1200。
 - 纯函数、零 IO、零 LLM；v1 永不调用 `planningCall`（即使传入也仅在 v2 开关下使用）。
 
 ### 2.3 FR-3 注入面
@@ -135,7 +136,7 @@ export function buildPlanningCard({ tasksView, signal = null, planningCall = nul
 | 触发 | v1 行为 | 数据 |
 |---|---|---|
 | 每步/开局 | 便签按台账实时刷新 | `readTasksView` |
-| 评审 PASS/FAIL | `signal.lastReview` 写入“别做/当前”行 | 会话状态 `advisorRound/lastAdvisorOutput`（只读） |
+| 评审 PASS/FAIL | FAIL ⇒ 写“别做：先处理评审未闭合项”；PASS ⇒ 省略该行 | 会话状态 `advisorRound/lastAdvisorOutput`（只读） |
 | eng 交付 | `signal.lastDelivery` 更新 | 既有交付状态（只读） |
 | 压缩后 | `signal.trigger="compaction"` | 既有会话状态 |
 | 连续错误 2 次 | `signal.trigger="errors"` | 既有错误计数 |
@@ -167,15 +168,17 @@ v1 的“触发”只影响 `signal` 行，不新开调度；便签本身在工�
 | T52-3 | unit | 有 decision/blocked | 卡住/待决策行列出 |
 | T52-4 | unit | 无在做任务 | 当前行提示 task_add；仍 4–8 行 |
 | T52-5 | unit | 台账畸形/空 | 4 行兜底、不抛 |
-| T52-6 | unit | 超长标题/多决策 | ≤8 行、≤1200 字符；保留当前与完成线 |
-| T52-7 | unit | 标准模式 | 注入行逐字不变（便签不拼） |
-| T52-8 | unit | 工程模式 | 注入行 = 原行 + 便签；单条 context |
+| T52-6 | unit | 超长标题/多决策/超长 check | ≥4 且 ≤8 行、≤1200；check ≤140、标题 ≤80；保留当前与完成线 |
+| T52-7 | unit | 标准模式 | 输出不含任何 `[规划]` 行（行为/段落断言） |
+| T52-8 | unit | 工程模式 | 以原任务摘要段开头、只在尾部多出便签；单条 context |
 | T52-9 | unit | 无在做任务派 eng_coder | 回执含警告、不拒绝 |
 | T52-10 | unit | 有在做任务派 eng_coder | 零警告 |
 | T52-11 | unit | v1 传 planningCall | 不被调用（spy 0 次） |
 | T52-12 | unit | 便签纯函数 | 调用前后 tasksView/状态不变 |
-| T52-13 | integration | FR-3 单通道 | 标准模式既有行不变；工程模式只多便签 |
-| T52-14 | meta | 登记与计数 | 新档/计数/test-lifecycle/T-E19 同步 |
+| T52-13 | integration | FR-3 单通道 | 标准模式不含 `[规划]`；工程模式只多便签（行为断言） |
+| T52-14 | meta | 登记与计数 | 新档/计数/test-lifecycle 新档行 + guard-e 计数格同步 |
+| T52-15 | unit | 双会话作用域 | A 的在做不显示为 B 的当前；claimable 进“待接手”；不自动接手 |
+| T52-16 | unit | 团队黑板边界 | 便签只读 `task_*`；不读/不混 `team/<队名>/tasks.md` |
 
 ---
 
@@ -186,9 +189,9 @@ v1 的“触发”只影响 `signal` 行，不新开调度；便签本身在工�
 | `lib/prompts/engineering.md` | 替换 `:207` 的 todo 指令为 Task ledger discipline 小节 |
 | `lib/planning-card.mjs`（新） | `buildPlanningCard` + 上限常量；纯函数 |
 | `lib/index.mjs` | FR-3 注入行追加便签（工程模式）；eng_coder 软门警告 |
-| `test/planning-card.test.mjs`（新） | T52-1…T52-14 |
-| `test/tasks.test.mjs` / `test/anti-drift.test.mjs` | 若需折入 FR-3/台账既有断言（实施实测） |
-| `docs/test-lifecycle.md` / `test/guard-e.test.mjs` | 新档登记与 T-E19 计数 |
+| `test/planning-card.test.mjs`（新） | T52-1…T52-16 |
+| `test/tasks.test.mjs` / `test/anti-drift.test.mjs` | 纳入：台账作用域断言 / FR-3 分模式注入断言 |
+| `docs/test-lifecycle.md` / `test/guard-e.test.mjs` | 新档登记；登记锚 = test-lifecycle 新档行 + guard-e 计数格 |
 | `docs/README.md` / backlog | 批 52 两档登记与状态 |
 
 不改：`lib/tasks.mjs` 的读函数（复用 `readTasksView`）、`lib/anti-drift.mjs` 的开工接管、工具 schema、标准模式注入行、eng_coder 授权/令牌语义。
@@ -233,12 +236,12 @@ v1 的“触发”只影响 `signal` 行，不新开调度；便签本身在工�
 
 1. **#1 预算（🔴）**：保持**同一条 FR-3 单条 `systemPrompt.context`** 通道。标准模式整串 ≤ **512**（逐字不变）；工程模式 = 原 512 部分 + 规划便签（≤1200，含分隔符），总 ≤ **1712**；工程模式下原 512 部分为空串时，贡献 = 便签本身；标准模式空串语义不变。防漂移设计档 §5 FR-3 后置条件与腿 A-6 已同批改为分模式断言，该档列入 §8 受影响文件。
 2. **#2 非目标**：防漂移档非目标 1 已加交叉引用——本批便签是 `readTasksView` 单一台账的**投影**，不是第二份 tracking；依据用户 2026-12-06 裁定。
-3. **#3 下限**：新增 `PLANNING_CARD_MIN_LINES = 4`；丢行止于“第 3 行尾部”，或把 1+2 合并为不可拆行；T52-6 断言 ≥4 且 ≤8。
+3. **#3 下限**：新增 `PLANNING_CARD_MIN_LINES = 4`；1–4 必需行永不丢；超限只丢可选 7→6→5；T52-6 断言 ≥4 且 ≤8。
 4. **#4 截断**：`check` ≤ **140** 字符、标题 ≤ **80**，超限加 `…`；T52-6 覆盖超长 check 仍 ≤1200 且保留完成线。
-5. **#5 signal**：v1 只使用**有来源**的字段——`lastReview`（会话状态 `advisorRound/lastAdvisorOutput`）、`lastDelivery`（既有交付状态）、`compaction`（既有压缩标记）、`interval`（既有轮次）；无来源 ⇒ **省略该行，不造数**。`errors`（连续错误 2 次）在 v1 **不启用**（本仓无已证实的错误计数），仅列为 v2 触发设计。“别做”行只有 `signal` 存在时才出。
+5. **#5 signal**：v1 只使用**有来源**的字段——`lastReview`（会话状态 `advisorRound/lastAdvisorOutput`）、`lastDelivery`（既有交付状态）、`compaction`（既有压缩标记）、`interval`（既有轮次）；无来源 ⇒ **省略该行，不造数**。`errors`（连续错误 2 次）在 v1 **不启用**（本仓无已证实的错误计数），仅列为 v2 触发设计。“别做”行只有 `signal` 存在时才出：`lastReview = "FAIL"` ⇒ 固定写“先处理评审未闭合项”；`lastReview = "PASS"` ⇒ **省略该行**（不写无信息句）；`lastDelivery` 只在失败/未闭合时出。
 6. **#6 v2 缝**：`buildPlanningCard` 保持**同步纯函数**；`planningCall` 是 async，必须在渲染路径**之外**异步预计算（结果落会话状态），便签同步读缓存。v2 启用需加“预计算 + 缓存 + 触发调度”三处改造；不声称零重构。
 7. **#7 软门**：在 `lib/index.mjs` 的 `eng_coder` 执行体返回分支实现（注册点 `:1393` 之后）；回执为现有字符串 + 既有 stages 结构，**不改 stages**；`ws` 取该会话的 agent cwd/工作区；解析失败 ⇒ 跳过（fail-open），不阻断派发。警告追加在回执末尾，T52-9 断言“含警告且仍成功”。
-8. **#8 当前项选择**：本会话 owner 的在做/已接手指账项，多条时取**最近 claim 的 id**，并列按 id 序；无则“先 task_add 登记”。T52-1 覆盖。
+8. **#8 当前项选择**：本会话 owner 的在做/已接手指账项，多条时取最近 claim 的 id；**台账目前没有 claim 时间戳（只有 createdAt/doneAt），不可派生 ⇒ 确定性兜底按 id 升序**；若未来补 claim timestamp 再改用“最近 claim”。无则“先 task_add 登记”。T52-1 覆盖。
 9. **#9 测试断言**：T52-7/8/13 改为**行为/段落断言**——标准模式输出不含任何 `[规划]` 行；工程模式输出以原任务摘要段开头、只在尾部多出便签；不做整串快照（N-7）。
 10. **#10 测试文件**：`test/tasks.test.mjs` 与 `test/anti-drift.test.mjs` **纳入**（分别折入台账作用域、FR-3 分模式注入断言），不留“若需”。
 11. **#11 登记锚**：不用未定义的 T-E19；登记锚 = `docs/test-lifecycle.md` 新档行 + `test/guard-e.test.mjs` 的既有计数格。
