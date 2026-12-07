@@ -7,6 +7,10 @@
 // 六个独立顶层用例（T49-21 / T49-23 / 简写标签 / codex 线程槽 / budgetCap / idle 值域），
 // 并新增「诊断尾部配额」「NO_OUTPUT」「CLEANUP_FAILED」三条顶层腿 ⇒ 顶层用例 29 → 37
 // （台账 docs/test-lifecycle.md：§三 的计数格与 §六 的 t-16 行同批更新）。
+// ★ t-19（2026-12-08，t-18 代码评审修复）：T49-21 余下的三条腿再拆成 T49-21a/b/c（成功合并 /
+// 失败不合并 / jobs 落盘），T49-22 的形态表与 respect 端到端各拆为独立顶层用例（T49-22b/c），
+// 并新增「代理 env 逐键一致」一条（#6）⇒ 顶层用例 37 → 42（台账 docs/test-lifecycle.md：
+// §三 的计数格同批更新；T-E19 档清单面不变——t-19 无新增档，只拆用例 + 一条新腿）。
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
@@ -506,6 +510,50 @@ test("T49-7 result SUCCESS ⇒ text / usage / conversationId / numTurns", async 
   assert.equal(envNoExit.code, "OK", "result 后的短宽限必须结算：" + envNoExit.code + " " + envNoExit.diagnostics)
 })
 
+// ★ t-19 #6（t-18 代码评审 🔵 #6）：代理门判定与运行时 env 必须**逐键一致**——只覆写大写的
+// HTTPS_PROXY/HTTP_PROXY/NO_PROXY 挡不住宿主残留的小写形态与 ALL_PROXY/all_proxy（POSIX 的
+// Node 生态可能优先采用它们）⇒ 预检 URL 与实际运行 URL 可能不同（设计档 §6.1 的核心承诺）。
+// 任务路径与模型发现路径必须走同一条 env 构造。
+test("T49 代理 env：ALL_PROXY/all_proxy 清除 + 大小写形态同 URL（任务与模型发现两条路径）", async () => {
+  _resetAntigravityCachesForTests()
+  const proxyUrl = "http://127.0.0.1:7897"
+  const hostile = {
+    PATH: "",
+    ALL_PROXY: "socks5://10.9.9.9:1080", all_proxy: "socks5://10.9.9.9:1080",
+    https_proxy: "http://old:9999", http_proxy: "http://old:9999", no_proxy: "*",
+  }
+  const assertProxyEnv = (childEnv, label) => {
+    for (const key of ["ALL_PROXY", "all_proxy"]) {
+      assert.ok(!(key in childEnv), label + "：子进程 env 必须删除 " + key + "（否则运行时可能绕过代理门）")
+    }
+    for (const key of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"]) {
+      assert.equal(childEnv[key], proxyUrl, label + "：" + key + " 必须与预检探活同一 URL")
+    }
+    for (const key of ["NO_PROXY", "no_proxy"]) {
+      assert.equal(childEnv[key], "localhost,127.0.0.1,::1", label + "：" + key + " 必须是同一 no-proxy 集合")
+    }
+  }
+  const sp = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : { events: successEvents("ok") }))
+  const env = await runAntigravityTask(baseDeps(sp.spawn, { env: hostile }), {
+    taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+  })
+  assert.equal(env.code, "OK", env.diagnostics)
+  assertProxyEnv(sp.calls.find((c) => c.args.includes("--input-format")).options.env, "任务路径")
+
+  // 模型发现（agy models）与任务同一条构造 —— 旧实现只有大写覆写，本腿对小写/ALL_PROXY 必红。
+  _resetAntigravityCachesForTests()
+  const spModels = makeSpawn(() => ({ events: [{ data: "m1\tModel One\n" }] }))
+  const found = await discoverAntigravityModels(
+    { spawn: spModels.spawn, platform: "linux", env: hostile, probeProxy: okProxy, config: {} },
+    { executable: "agy", refresh: true },
+  )
+  assert.equal(found.ok, true, JSON.stringify(found))
+  const modelsCall = spModels.calls.find((c) => c.args.includes("models"))
+  assert.ok(modelsCall, "模型发现子进程必须存在")
+  assertProxyEnv(modelsCall.options.env, "模型发现路径")
+})
+
 // ————————————— T49-8：result ERROR（exit 0） —————————————
 
 test("T49-8 result ERROR + exit 0 ⇒ PROCESS_ERROR（exit code 不参与成功判定）", async () => {
@@ -573,6 +621,12 @@ test("T49-10 墙钟超时 ⇒ kill + TIMEOUT + 最后事件", { timeout: 30000 }
   const taskCall = sp.calls.filter((c) => c.args.includes("--input-format"))[0]
   assert.ok(taskCall, "任务子进程存在")
   assert.ok(env.diagnostics.includes("timeoutMs=80"), env.diagnostics)
+  // ★ t-19 #4（t-18 代码评审 🔵 #4）：标题承诺的「最后事件」此前**没有任何断言**——§5.5 要求
+  //   超时诊断含最后事件与部分文本；尾部配额或 partial-text 回退被改坏时旧腿仍全绿。
+  //   最后一条 CLI 事件（step_update 的 text_delta）必须能从部分文本或诊断尾部读到。
+  const lastEventVisible = String(env.diagnostics ?? "") + "\n" + String(env.text ?? "")
+  assert.ok(lastEventVisible.includes("last-event"),
+    "超时必须保留最后一条 CLI 事件（部分文本或诊断尾部）：" + lastEventVisible.slice(-260))
   // ★ t-15 #5（US-7 / 设计档 §4.7）：TIMEOUT 人话必须带**可操作建议**（旧实现只写现象）。
   assert.ok(String(env.userMessage).includes("调大超时"), "TIMEOUT 建议缺「调大超时」：" + env.userMessage)
   assert.ok(String(env.userMessage).includes("缩小任务") && String(env.userMessage).includes("最后事件"),
@@ -697,6 +751,18 @@ test("T49 诊断尾部配额：长 stderr + 墙钟超时 ⇒ stdoutTail= 与 tim
     "设计档 §4.5：init.cwd 必须在头部预算下**完整**可见（旧实现被 denied_actions/usage 挤出）：" + diag.slice(0, 400))
   assert.ok(diag.includes("permission_mode=plan"),
     "设计档 §4.5：permission_mode 必须在头部预算下可见（旧实现被挤出）：" + diag.slice(0, 400))
+  // ★ t-19 #2（t-18 代码评审 🟡 #2）：同一拉满夹具下 §7.2 的**固定标量**（proxy/model/effort/
+  //   cwd）也必须**完整**可见——旧实现把它们排在 denied_actions(≤500)+usage(≤500) **之后** ⇒ 被
+  //   DIAG_HEAD_MAX=1200 从尾部切掉（§7.2 的「固定字段」于是取决于变长段的长度）。
+  //   断言取**完整值**而非字段名：字段名即使值被切掉也仍然出现（假腿），值才是有判别力的形态。
+  //   变异自证：把 fixedParts 与 varParts 的拼装顺序对调 ⇒ cwd 的值被截断 ⇒ 最后一条断言必红。
+  const quotaTask = sp.calls.find((c) => c.args.includes("--input-format"))
+  assert.ok(quotaTask, "配额夹具的任务子进程必须存在")
+  assert.ok(diag.includes("proxy=http://127.0.0.1:7897"), "§7.2 固定字段 proxy 必须完整存活：" + diag.slice(0, 500))
+  assert.ok(diag.includes("model=default"), "§7.2 固定字段 model 必须完整存活：" + diag.slice(0, 500))
+  assert.ok(diag.includes("effort=default"), "§7.2 固定字段 effort 必须完整存活：" + diag.slice(0, 500))
+  assert.ok(diag.includes("cwd=" + quotaTask.options.cwd),
+    "§7.2 固定字段 cwd 必须完整存活（旧实现被 denied_actions/usage 从尾部切掉）：" + diag.slice(0, 500))
 })
 
 // ————————————— T49-12：abort —————————————
@@ -1498,7 +1564,7 @@ function escalateAgDeps(sid, cwd, sp) {
   }
 }
 
-test("T49-21 escalate antigravity 写模式：成功合并 touched / 失败不合并 / 落盘按路径分叉", async () => {
+test("T49-21a escalate antigravity 写模式：成功合并 touched（同步路径只写内存）", async () => {
   _resetAntigravityCachesForTests()
   const cwd = mkTmp("thincoder-ag-esc-")
   // ★ t-17 #4：落盘语义与 codex 同源——同步路径只写内存（advisor 的 F12 写点兜底），
@@ -1507,8 +1573,6 @@ test("T49-21 escalate antigravity 写模式：成功合并 touched / 失败不�
   const savedHome = process.env.DSH_HOME
   process.env.DSH_HOME = dshHome
   const sidOk = "ag-esc-ok-" + randomUUID()
-  const sidBad = "ag-esc-bad-" + randomUUID()
-  const sidJob = "ag-esc-job-" + randomUUID()
   try {
     const spOk = makeSpawn((args) => versionOk(args) || { events: successEvents("done\nTouched files: a.js, ./repo/lib/b.js") })
     const out = await runEscalate(escalateAgDeps(sidOk, cwd, spOk), "do the work")
@@ -1521,12 +1585,38 @@ test("T49-21 escalate antigravity 写模式：成功合并 touched / 失败不�
     assert.ok(!task.args.includes("--mode"), "escalate 是写模式（不传 --mode）")
     // t-17 #4：同步路径**不得**即刻落盘（旧实现无条件 saveSessionState ⇒ 与 codex 同步分支不对称）。
     assert.equal(loadSessionState(sidOk, dshHome), null, "同步路径只写内存态，落盘交 advisor 下一次 finalize")
+  } finally {
+    clearCodexThread(sidOk); dropSession(sidOk)
+    rmTmp(cwd); rmTmp(dshHome)
+    if (savedHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = savedHome
+  }
+})
 
-    const spBad = makeSpawn((args) => versionOk(args) || { events: [{ data: JSON.stringify({ event: "result", status: "ERROR", error: "fail" }) + "\n" }] })
+test("T49-21b escalate antigravity 失败：不合并 touched（失败信封不改写台账）", async () => {
+  _resetAntigravityCachesForTests()
+  const cwd = mkTmp("thincoder-ag-esc-")
+  const sidBad = "ag-esc-bad-" + randomUUID()
+  try {
+    // ★ t-19 #7：失败夹具**自带**一份可合并的 touched 声明（ERROR 信封的 response）——旧用例把这条
+    //   腿挂在另一个会话（sidOk）的 touched 上，对空数组恒真（假腿）。现在「失败仍合并」必红。
+    const spBad = makeSpawn((args) => versionOk(args) || {
+      events: [{ data: JSON.stringify({ event: "result", status: "ERROR", error: "fail", response: "Touched files: bad.js" }) + "\n" }],
+    })
     const outBad = await runEscalate(escalateAgDeps(sidBad, cwd, spBad), "do the work")
     assert.ok(outBad.includes("antigravity-cli PROCESS_ERROR"), outBad.slice(0, 200))
-    assert.ok(!(sessionState(sidBad).touchedFiles ?? []).includes("a.js"), "失败不得合并 touched")
+    assert.deepEqual(sessionState(sidBad).touchedFiles ?? [], [], "失败不得合并 touched（含夹具里的 bad.js 形态）")
+  } finally { clearCodexThread(sidBad); dropSession(sidBad); rmTmp(cwd) }
+})
 
+test("T49-21c escalate antigravity jobs：完成回调自查落盘（盘面带 touched）", async () => {
+  _resetAntigravityCachesForTests()
+  const cwd = mkTmp("thincoder-ag-esc-")
+  const dshHome = mkTmp("thincoder-ag-home-")
+  const savedHome = process.env.DSH_HOME
+  process.env.DSH_HOME = dshHome
+  const sidJob = "ag-esc-job-" + randomUUID()
+  try {
     // jobs 路径：后台完成晚于工具返回 ⇒ 完成回调必须自查落盘（盘面可见 touched）。
     const spJob = makeSpawn((args) => versionOk(args) || { events: successEvents("bg done\nTouched files: bg.js") })
     const jobDeps = escalateAgDeps(sidJob, cwd, spJob)
@@ -1545,8 +1635,7 @@ test("T49-21 escalate antigravity 写模式：成功合并 touched / 失败不�
     assert.ok(persistedJob, "jobs 路径必须在完成回调落盘（advisor F12 不会再跑）")
     assert.ok((persistedJob.touchedFiles ?? []).includes("bg.js"), "jobs 路径落盘必须带 touched：" + JSON.stringify(persistedJob.touchedFiles))
   } finally {
-    clearCodexThread(sidOk); clearCodexThread(sidBad); clearCodexThread(sidJob)
-    dropSession(sidOk); dropSession(sidBad); dropSession(sidJob)
+    clearCodexThread(sidJob); dropSession(sidJob)
     rmTmp(cwd); rmTmp(dshHome)
     if (savedHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = savedHome
@@ -1776,6 +1865,12 @@ test("T49 CLEANUP_FAILED：killTree 失败保住原失败码；清理失败 ⇒ 
     // t-17 #3：§4.7 的「可操作建议」必须进人话（旧实现只描述现象）。
     assert.ok(String(envOk.userMessage).includes("检查残留进程"), "清理失败人话必须给建议：" + envOk.userMessage)
     assert.ok(String(envOk.diagnostics).length <= 4000, "诊断仍须 ≤4000")
+    // ★ t-19 #3（t-18 代码评审 🟡 #3）：t-18 的原缺陷是「成功 + 清理失败 ⇒ 信封丢」，而此前只断言
+    //   ok/code/userMessage/诊断长度 ⇒ 把改码**改回「新建信封」时本腿仍全绿**（变异不可红）。
+    //   successEvents 夹具带 conversation_id=conv-1 与 usage，这里锁住原信封负载仍在。
+    assert.equal(envOk.text, "done", "清理失败不得丢原信封正文（旧缺陷即信封被重建）：" + JSON.stringify(envOk.text))
+    assert.equal(envOk.conversationId, "conv-1", "清理失败不得丢原信封 conversationId")
+    assert.deepEqual(envOk.usage, { input_tokens: 3 }, "清理失败不得丢原信封 usage")
     // ★ t-18 #1（t-17 代码评审 🟡 #1）：成功结算 + 清理失败时，清理原因**不是**诊断的全部——
     //   §7.2 / US-7 的固定字段必须仍在（旧实现 base="" ⇒ 只剩清理原因，且随后的
     //   `if (!env.diagnostics) …` 已不补 ⇒ 这条最常见的形态上固定字段全部缺席）。
@@ -1788,7 +1883,7 @@ test("T49 CLEANUP_FAILED：killTree 失败保住原失败码；清理失败 ⇒ 
   } finally { if (leakedRoot) rmTmp(leakedRoot) }
 })
 
-test("T49-22 eng_coder antigravity 分支：写模式 + checkMode subagent + 簿记一次", async () => {
+test("T49-22a eng_coder antigravity：写模式 + checkMode subagent + 簿记合并一次", async () => {
   _resetAntigravityCachesForTests()
   const sid = "ag-eng-" + randomUUID()
   const cwd = mkTmp("thincoder-ag-eng-")
@@ -1819,6 +1914,17 @@ test("T49-22 eng_coder antigravity 分支：写模式 + checkMode subagent + 簿
     assert.ok(state.touchedFiles.includes("lib/b.js"), "./repo/ 形态必须归一后合并：" + JSON.stringify(state.touchedFiles))
     assert.ok(!state.touchedFiles.some((p) => String(p).includes("repo/")), "不得把 repo/ 形态留在 touched 里")
     assert.ok(!task.args.includes("--mode"), "eng_coder 是写模式（不传 --mode）")
+  } finally {
+    state.designToken = null
+    dropSession(sid); rmTmp(cwd)
+  }
+})
+
+// ★ t-19 #7（t-18 代码评审 🔵 #7）：T49-22 的「形态表」与「respect 端到端」继续按批 42 先例拆成
+// 独立顶层用例（旧形态一条红 ⇒ 后面的腿不执行，「删实现即红」对它们不可达）。
+test("T49-22b normalizeAntigravityRepoPath 形态表：disable 归一 / respect 只剥前导 ./", () => {
+  const cwd = mkTmp("thincoder-ag-eng-")
+  try {
     // 第四轮修复（🔵 #6）：共享 helper 的完整形态表（相对前缀 + disabled 下的绝对路径）。
     assert.equal(normalizeAntigravityRepoPath("repo/lib/a.js"), "lib/a.js")
     assert.equal(normalizeAntigravityRepoPath("./repo/lib/a.js"), "lib/a.js")
@@ -1841,34 +1947,38 @@ test("T49-22 eng_coder antigravity 分支：写模式 + checkMode subagent + 簿
       "respect 模式只剥前导 ./，保留 repo/ 子目录名")
     assert.equal(normalizeAntigravityRepoPath("repo/lib/a.js", { cwd, disabled: true }), "lib/a.js",
       "disable 模式仍剥 repo/ 前缀（负控：门控不能把 disable 一起关掉）")
+  } finally { rmTmp(cwd) }
+})
 
-    // ★ t-16 #4 端到端：respect 模式跑一次 eng_coder，touched 的 repo/ 子目录路径必须原样合并。
-    const sidRespect = "ag-eng-respect-" + randomUUID()
-    const stateRespect = sessionState(sidRespect)
-    const configRespect = {
-      engTokenTtlMs: 600000,
-      codexCli: { engCoderRunner: "antigravity-cli", budgetCapMs: 60000 },
-      antigravityCli: { executable: "agy", agentsMdPolicy: "respect" },
-    }
-    const tokenRespect = generateDesignToken(configRespect)
-    stateRespect.designToken = tokenRespect
-    const spRespect = makeSpawn((args) => versionOk(args) || { events: successEvents("implemented\nTouched files: repo/lib/c.js") })
-    try {
-      const outRespect = await runEngCoder({
-        ctx: { get: () => null },
-        agent: { session: { id: sidRespect, header: { cwd }, deriveMessages: () => [] }, options: {} },
-        config: configRespect, state: stateRespect, signal: undefined, configDefaultEngineering: true,
-        spawn: spRespect.spawn, platform: "linux", env: { PATH: "" }, probeProxy: okProxy,
-      }, { task: "implement it", designToken: tokenRespect })
-      assert.ok(String(outRespect).includes("eng_coder delivery (antigravity-cli)"), String(outRespect).slice(0, 300))
-      assert.ok((stateRespect.touchedFiles ?? []).includes("repo/lib/c.js"),
-        "respect 模式必须保留真实 repo/ 子目录路径：" + JSON.stringify(stateRespect.touchedFiles))
-      assert.ok(!(stateRespect.touchedFiles ?? []).includes("lib/c.js"),
-        "respect 模式不得把 repo/ 前缀归一掉")
-    } finally { stateRespect.designToken = null; dropSession(sidRespect) }
+test("T49-22c eng_coder respect 模式端到端：touched 的 repo/ 子目录路径原样合并", async () => {
+  _resetAntigravityCachesForTests()
+  const cwd = mkTmp("thincoder-ag-eng-")
+  // ★ t-16 #4 端到端：respect 模式跑一次 eng_coder，touched 的 repo/ 子目录路径必须原样合并。
+  const sidRespect = "ag-eng-respect-" + randomUUID()
+  const stateRespect = sessionState(sidRespect)
+  const configRespect = {
+    engTokenTtlMs: 600000,
+    codexCli: { engCoderRunner: "antigravity-cli", budgetCapMs: 60000 },
+    antigravityCli: { executable: "agy", agentsMdPolicy: "respect" },
+  }
+  const tokenRespect = generateDesignToken(configRespect)
+  stateRespect.designToken = tokenRespect
+  const spRespect = makeSpawn((args) => versionOk(args) || { events: successEvents("implemented\nTouched files: repo/lib/c.js") })
+  try {
+    const outRespect = await runEngCoder({
+      ctx: { get: () => null },
+      agent: { session: { id: sidRespect, header: { cwd }, deriveMessages: () => [] }, options: {} },
+      config: configRespect, state: stateRespect, signal: undefined, configDefaultEngineering: true,
+      spawn: spRespect.spawn, platform: "linux", env: { PATH: "" }, probeProxy: okProxy,
+    }, { task: "implement it", designToken: tokenRespect })
+    assert.ok(String(outRespect).includes("eng_coder delivery (antigravity-cli)"), String(outRespect).slice(0, 300))
+    assert.ok((stateRespect.touchedFiles ?? []).includes("repo/lib/c.js"),
+      "respect 模式必须保留真实 repo/ 子目录路径：" + JSON.stringify(stateRespect.touchedFiles))
+    assert.ok(!(stateRespect.touchedFiles ?? []).includes("lib/c.js"),
+      "respect 模式不得把 repo/ 前缀归一掉")
   } finally {
-    state.designToken = null
-    dropSession(sid); rmTmp(cwd)
+    stateRespect.designToken = null
+    dropSession(sidRespect); rmTmp(cwd)
   }
 })
 
