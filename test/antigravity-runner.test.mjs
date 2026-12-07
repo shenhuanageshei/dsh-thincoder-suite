@@ -1,8 +1,8 @@
 // antigravity-runner.test.mjs — 批 49 antigravity CLI runner 单元/集成腿。
 // 锚 id = 设计档 §10 的 T49-1…T49-28 ⊕ t-16/t-19/t-20 补登的 T49-29…T49-38 ⊕ t-21 拆分的
 // T49-14a…g / T49-15a…f / T49-22d / T49-24a…f ⊕ t-22 补登的 T49-39 / T49-40 ⊕ t-24/t-25 补登的
-// T49-41…T49-43 ⊕ t-31 补登的 T49-44 ⊕ t-31 拆分的 T49-26a…f（每条顶层用例都带稳定 id 前缀，
-// id ↔ 用例名的映射因此可机检）。
+// T49-41…T49-43 ⊕ t-31 补登的 T49-44 ⊕ t-31 拆分的 T49-26a…f ⊕ t-32 补登的 T49-45…T49-47 与
+// 再拆的 T49-26b1…b3（每条顶层用例都带稳定 id 前缀，id ↔ 用例名的映射因此可机检）。
 //
 // node:test 零依赖：adapter 用假子进程（deps.spawn 注入）与假代理探活，不碰真实 agy / 不出网。
 // 设计档 docs/2026-12-04-antigravity-runner-design.md §10 是本档的验收矩阵。
@@ -110,6 +110,17 @@
 //   非对象 / 部分同步 / 两者都不是 ⇒ fail-closed 抛错（点名 deps.sweepFs）。T49-26b 因此改腿：
 //   `deps.fs={readdir,stat}` 正控（disable 与 respect 都跑通任务、cleanup === null）+ 函数 / 字符串 /
 //   部分同步三条负控。⇒ 顶层用例数**不变（70）**（腿折进既有 T49-26b，无新增档）。
+// ★ t-32（2026-12-08，修 t-31 代码评审的代码/测试面 #2/#3/#4/#5；文档面 #1/#6/#7 归父侧）：
+//   ② cleanupAntigravityWorkspace 在**无条目可清**时先短路（respect 下 tempRoot/linkPath 皆 null）：
+//      注入非法清扫面不得把一次成功评审改写成 CLEANUP_FAILED ⇒ 新增 T49-45；
+//   ③ snapshotDepsOf 对**非对象** deps.snapshotFs 由「静默回落 fs.promises」改为 fail-closed 抛错并
+//      点名（与 deps.sweepFs 的非对象判定对称；对象缺 readdir/stat 仍由 assertFsShape 抛）⇒ 新增 T49-46；
+//   ④ 预检的模型缓存 TTL 改走注入时钟（preflight.timers.now，此前写死 Date.now）⇒ 新增 T49-47
+//      （过期前 MODEL_INVALID / 过期后跳过，由 deps.now 确定性驱动）；
+//   ⑤ T49-26b 再拆成 T49-26b1（陈旧/新鲜清扫 + 旧键 warn/使用）/ T49-26b2（快照形状正控 +
+//      disable/respect 端到端）/ T49-26b3（非法形状负控）。
+//   ⇒ 顶层用例 70 → 75（新增 3 条 + 拆分净增 2 条；台账 docs/test-lifecycle.md §三 计数格同批更新；
+//      T-E19 档清单面不变——无新增档）。
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
@@ -1794,6 +1805,37 @@ test("T49-15f strictReadOnly：spawn 前快照抛错不 reject、无残留干净
   }
 })
 
+// ————————————— T49-46：deps.snapshotFs 非对象形状可见（t-32 #3） —————————————
+
+test("T49-46 deps.snapshotFs 非对象 ⇒ 形状错误可见（不静默回落 fs.promises）", async () => {
+  // ★ t-32 #3（t-31 代码评审 #3）：旧实现只认对象形状——`snapshotFs: fn` / 字符串这类拼错被**静默
+  //   忽略**并回落到 fs.promises，注入缝「注入了却没被用」没有任何痕迹（与 deps.sweepFs 对非对象
+  //   注入的 fail-closed 相反）。现在非对象同样抛错并点名 deps.snapshotFs：快照入口抛错 ⇒ beforeSnap
+  //   失败 ⇒ changeCheck 点名原因（非 strict 告警 / strict fail-closed）。
+  //   变异自证：删掉 snapshotDepsOf 的非对象分支 ⇒ 每组四条断言全红（快照照走 fs.promises：snapshotError
+  //   为 null、strict 也判成功）。
+  const runWithSeam = async (seam, strictFlag) => {
+    _resetAntigravityCachesForTests()
+    const sp = makeSpawn((args) => (args.includes("--version")
+      ? { events: [{ data: "1.5.24\n" }] }
+      : { events: successEvents("review body") }))
+    return runAntigravityTask(baseDeps(sp.spawn, { snapshotFs: seam }), {
+      taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000, changeCheck: true,
+      runner: { kind: "antigravity-cli" },
+      config: { antigravityCli: { executable: "agy", strictReadOnly: strictFlag } },
+    })
+  }
+  for (const [label, seam] of [["函数", () => {}], ["字符串", "not-an-fs"]]) {
+    const env = await runWithSeam(seam, false)
+    assert.equal(env.ok, true, "非 strict：形状错误只告警、不判失败（deps.snapshotFs=" + label + "）：" + JSON.stringify(env.code))
+    assert.ok(String(env.changeCheck.snapshotError).includes("deps.snapshotFs"),
+      "deps.snapshotFs=" + label + " 必须可见地点名注入缝（旧实现静默回落 fs.promises）：" + env.changeCheck.snapshotError)
+    assert.ok(String(env.changeCheck.warning).includes("快照失败"), "非 strict 必须告警（" + label + "）：" + env.changeCheck.warning)
+    const strictEnv = await runWithSeam(seam, true)
+    assert.equal(strictEnv.code, "STRICT_READ_ONLY", "strict + 形状错误 ⇒ fail-closed（deps.snapshotFs=" + label + "）：" + strictEnv.code)
+  }
+})
+
 // ————————————— T49-16：缓存模型校验 —————————————
 
 test("T49-16 模型缓存命中且非法 ⇒ MODEL_INVALID、零任务 spawn", async () => {
@@ -1814,6 +1856,45 @@ test("T49-16 模型缓存命中且非法 ⇒ MODEL_INVALID、零任务 spawn", a
   assert.equal(sp.calls.filter((c) => c.args.includes("--input-format")).length, 0)
   // t-14 #2：模型分支的诊断也要带 §7.2 固定字段（旧实现只有 phase + model + 缓存说明）
   assertPreflightDiag(env, "MODEL_INVALID")
+})
+
+// ————————————— T49-47：模型缓存 TTL 走注入时钟（t-32 #4） —————————————
+
+test("T49-47 模型缓存 TTL 由 deps.now 驱动：过期前 MODEL_INVALID、过期后跳过（旧实现写死 Date.now）", async () => {
+  // ★ t-32 #4（t-31 代码评审 #4）：预检的模型缓存 TTL 此前写死 Date.now()（本模块其余计时面都走
+  //   deps.now / taskTimers）⇒ 注入了 deps.now 的用例无法确定性驱动「缓存过期 ⇒ 跳过 MODEL_INVALID」。
+  //   这里用**同一个注入时钟**写缓存（discover 的 `now`）再读缓存（任务的 deps.now）：
+  //   TTL 边界（严格大于才过期）⇒ 仍 MODEL_INVALID；TTL + 1ms ⇒ 缓存过期 ⇒ 任务正常启动。
+  //   变异自证：把读取端改回 Date.now() ⇒ 第 1 条腿先红（真实墙钟远大于注入的 fetchedAt ⇒ 缓存被判过期、
+  //   不再 MODEL_INVALID），第 2 条腿随之失去意义。
+  _resetAntigravityCachesForTests()
+  const base = 1_000_000
+  const seam = { platform: "linux", env: { PATH: "" } }
+  try {
+    const modelSpawn = makeSpawn((args) => (args.includes("models") ? { events: [{ data: "m1\tM1\n" }] } : {}))
+    const disc = await discoverAntigravityModels({ ...seam, spawn: modelSpawn.spawn, probeProxy: okProxy, config: {} },
+      { executable: "agy", now: base })
+    assert.equal(disc.ok, true, JSON.stringify(disc))
+    const sp = makeSpawn((args) => (args.includes("--version")
+      ? { events: [{ data: "1.5.24\n" }] }
+      : { events: successEvents("started") }))
+    const runAt = (clock) => runAntigravityTask(baseDeps(sp.spawn, { ...seam, now: () => clock }), {
+      taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
+      runner: { kind: "antigravity-cli", model: "not-in-catalog" },
+      config: { antigravityCli: { executable: "agy" } },
+    })
+    const within = await runAt(base + ANTIGRAVITY_MODEL_CACHE_TTL_MS)
+    assert.equal(within.code, "MODEL_INVALID", "TTL 内（恰在边界）必须 MODEL_INVALID（过期判据是严格大于）："
+      + within.code + " | " + within.diagnostics)
+    assert.equal(sp.calls.filter((c) => c.args.includes("--input-format")).length, 0, "MODEL_INVALID ⇒ 零任务子进程")
+    const expired = await runAt(base + ANTIGRAVITY_MODEL_CACHE_TTL_MS + 1)
+    assert.equal(expired.ok, true, "注入时钟推进过 TTL ⇒ 缓存过期、跳过模型校验（旧实现写死 Date.now ⇒ 仍 MODEL_INVALID）："
+      + expired.code + " | " + expired.diagnostics)
+    assert.equal(sp.calls.filter((c) => c.args.includes("--input-format")).length, 1, "缓存过期后恰起一次任务子进程")
+  } finally {
+    // 缓存是进程级快照：本腿写完就清（不把夹具的时钟读数留给后续用例）。
+    _resetAntigravityCachesForTests()
+  }
 })
 
 // ————————————— T49-17：模型列表解析 + 缓存 + 失败面 —————————————
@@ -2051,30 +2132,42 @@ test("T49-26a 干净根/链接生命周期：零拷贝、仅 repo 链接、先�
   assert.equal(respect.tempRoot, null)
 })
 
-// ————————————— T49-26b：启动清扫（陈旧/新鲜 · 注入缝形状 · 旧键 deps.fs） —————————————
-test("T49-26b 启动清扫：只清 >24h 的本插件干净根；注入缝按形状识别（快照缝不误判）", async () => {
+// ————————————— T49-26b1：启动清扫（陈旧/新鲜 + 旧键 deps.fs 一次性 warn） —————————————
+// ★ t-32 #5（t-31 代码评审 #5）：t-31 修复轮又把八段互不相关的腿塞回同一条 T49-26b（首段一红后续
+//   全部不执行），与批 42 / t-21 / t-24 / t-31 拆出的 T49-26c…f 粒度纪律相反。现按同一先例再拆成
+//   b1（陈旧/新鲜清扫 + 旧键 warn/照旧使用）/ b2（快照形状正控 + disable/respect 端到端）/
+//   b3（非法形状负控）——每段自建夹具（台账 docs/test-lifecycle.md：§三 计数格同批更新）。
+test("T49-26b1 启动清扫：只清 >24h 的本插件干净根；旧键 deps.fs 同步形状 ⇒ 一次性 warn + 照旧使用", () => {
   // 启动清扫：只清 >24h 的本插件干净根；新鲜目录保留
-  const tmpRoot = mkTmp("thincoder-ag-sweep-")
+  const tmpRoot = mkTmp("thincoder-ag-sweep-stale-")
+  // ★ 2026-12-08 宿主回归（stage 1 红 / stage 2 绿 ⇒ 夹具抖动，不是实现缺陷）：**新鲜根的 mtime 不得取「现在」**。
+  //   mkdirSync 落的 mtime 精度高于 Date.now()（NTFS 100ns 刻度，可能落到「当前毫秒」之后），于是
+  //   now - mtimeMs 可能是**负的亚毫秒**：olderThanMs=0 时「0-ε < 0」成立 ⇒ 直接 continue ⇒ swept=0（旧
+  //   夹具取「现在」⇒ 本腿偶发红）。夹具因此把时钟与年龄都钉死，与真实墙钟无关：
+  //   ① 新鲜根 mtime 显式拨到 **60s 前**（年龄 60000ms：既 > 0ms 阈值，又 << 24h 阈值 ⇒ 两个阈值都可判别）；
+  //   ② 本腿全部清扫调用注入 deps.now（adapter 自 t-21 #12 起消费该时钟缝）⇒ 进程被挂起/降速也不改读数。
+  const clockNow = Date.now()
+  const freshMtime = new Date(clockNow - 60 * 1000)
+  const longAgo = new Date(clockNow - 48 * 3600 * 1000)
+  const clock = { now: () => clockNow }
   try {
     const stale = join(tmpRoot, "thincoder-antigravity-stale")
     const fresh = join(tmpRoot, "thincoder-antigravity-fresh")
     mkdirSync(stale)
     mkdirSync(fresh)
     writeFileSync(join(stale, "repo"), "not-a-real-link") // 不存在链接时 removeRepoLink 容忍
-    // 陈旧目录：mtime 拨到 48h 前；新鲜目录保持当前 mtime ⇒ 必须被保留
-    const longAgo = new Date(Date.now() - 48 * 3600 * 1000)
     utimesSync(stale, longAgo, longAgo)
-    const swept = sweepStaleAntigravityRoots({}, { tmpDir: tmpRoot, olderThanMs: 24 * 3600 * 1000 })
+    utimesSync(fresh, freshMtime, freshMtime)
+    const swept = sweepStaleAntigravityRoots(clock, { tmpDir: tmpRoot, olderThanMs: 24 * 3600 * 1000 })
     assert.ok(swept >= 1)
     assert.equal(existsSync(stale), false)
     assert.equal(existsSync(fresh), true, "未超过阈值的干净根必须保留")
-    // olderThanMs=0 = 清扫全部本插件干净根（测试注入的「陈旧」语义）
-    assert.ok(sweepStaleAntigravityRoots({}, { tmpDir: tmpRoot, olderThanMs: 0 }) >= 1)
+    // olderThanMs=0 = 清扫全部本插件干净根（测试注入的「陈旧」语义）。
+    //   ★ 宿主回归（见上）：年龄恒为 60000ms ⇒ 该腿不再取决于「mtime 与 now 谁先取到」。
+    //   0 仍是**合法阈值**（不得回落到 24h 缺省）——回落时 60s 的新鲜根会被保留 ⇒ 本组红。
+    const sweptAll = sweepStaleAntigravityRoots(clock, { tmpDir: tmpRoot, olderThanMs: 0 })
+    assert.ok(sweptAll >= 1, "olderThanMs=0 必须清扫新鲜干净根（0 是合法阈值，不得回落 24h 缺省）：swept=" + sweptAll)
     assert.equal(existsSync(fresh), false, "olderThanMs=0 时新鲜目录也属清扫面")
-    // ★ t-28 #7：同步/异步两种 fs 面**不得混用**——把异步快照形状喂给 deps.sweepFs（同步清扫面）
-    //   必须 fail-closed 抛错，绝不静默回落到缺省面。
-    assert.throws(() => sweepStaleAntigravityRoots({ sweepFs: { readdir: async () => [], stat: async () => ({}) } },
-      { tmpDir: tmpRoot, olderThanMs: 0 }), /deps\.sweepFs/, "异步快照形状喂给 deps.sweepFs ⇒ 必须 fail-closed")
     // ★ t-30 #4：旧键 deps.fs 的**同步六方法**形状 ⇒ 一次性 console.warn 点名改名，并**照旧使用**该面。
     //   变异自证：删掉 sweepFsOf 的旧键分支 ⇒ 旧键注入静默回落（warn 计数 0、探针 legacyCalls 为空）。
     const legacyRoot = join(tmpRoot, "thincoder-antigravity-legacy")
@@ -2089,7 +2182,9 @@ test("T49-26b 启动清扫：只清 >24h 的本插件干净根；注入缝按形
       rmdirSync: (...a) => { legacyCalls.push("rmdirSync:" + basename(a[0])); return rmdirSync(...a) },
       unlinkSync: (...a) => { legacyCalls.push("unlinkSync:" + basename(a[0])); return unlinkSync(...a) },
     }
-    const legacyDeps = { fs: legacyFs }
+    // 同一 deps 对象（WeakSet 去重键 ⇒ warn 恰一次）再带受控时钟：legacyRoot 的 mtime 是 clockNow-48h，
+    // 年龄恒为 48h，不随真实墙钟漂移。
+    const legacyDeps = { fs: legacyFs, now: () => clockNow }
     const legacyWarns = []
     const realWarn = console.warn
     let legacySwept = null
@@ -2110,57 +2205,91 @@ test("T49-26b 启动清扫：只清 >24h 的本插件干净根；注入缝按形
     assert.ok(String(legacyWarns[0]).includes("deps.fs"), "告警必须点名**旧**键 deps.fs（否则读者不知道在说哪个键）："
       + JSON.stringify(legacyWarns))
     assert.equal(existsSync(legacyRoot), false, "旧键注入面清扫后干净根必须消失")
-    // ★ t-31（修 t-31 代码评审 🔴）：设计档 §8.1 的 deps.fs = { readdir, stat } 是**异步快照**缝。
-    //   旧实现见任何 deps.fs 都按旧清扫键处理 ⇒ 异步形状 fail-closed：disable 下 prepare 抛错
-    //   （信封 RUNNER_UNAVAILABLE）、成功评审的 cleanup 返回错误（CLEANUP_FAILED）。
-    //   现在按形状三分：正常/部分同步/非对象见下面负控；快照形状必须**静默**走缺省清扫面。
-    const snapshotShape = { readdir: async () => [], stat: fsp.stat }
-    const project = mkTmp("thincoder-ag-fsseam-")
+  } finally { rmTmp(tmpRoot) }
+})
+
+// ————————————— T49-26b2：deps.fs 异步快照形状（正控 + disable/respect 端到端） —————————————
+test("T49-26b2 deps.fs={readdir,stat} 快照形状：清扫静默用缺省面；disable/respect 端到端都跑通", async () => {
+  // ★ t-31（修 t-31 代码评审 🔴）：设计档 §8.1 的 deps.fs = { readdir, stat } 是**异步快照**缝。
+  //   旧实现见任何 deps.fs 都按旧清扫键处理 ⇒ 异步形状 fail-closed：disable 下 prepare 抛错
+  //   （信封 RUNNER_UNAVAILABLE）、成功评审的 cleanup 返回错误（CLEANUP_FAILED）。
+  //   现在按形状三分：快照形状必须**静默**走缺省清扫面（本段正控）；非法形状见 T49-26b3。
+  const snapshotShape = { readdir: async () => [], stat: fsp.stat }
+  const sweepRoot = mkTmp("thincoder-ag-sweep-snapshot-")
+  const project = mkTmp("thincoder-ag-fsseam-")
+  try {
+    // ① 清扫面：快照形状 ⇒ 静默用**缺省同步面**——用一条真的陈旧干净根证明缺省面被消费（且零告警）。
+    const staleRoot = join(sweepRoot, "thincoder-antigravity-stale")
+    mkdirSync(staleRoot)
+    const longAgo = new Date(Date.now() - 48 * 3600 * 1000)
+    utimesSync(staleRoot, longAgo, longAgo)
+    const sweepWarns = []
+    const realWarn = console.warn
+    let swept = 0
     try {
-      const snapshotWarns = []
-      const warnBeforeSnapshot = console.warn
-      let snapshotWs = null
-      let snapshotCleanup = null
-      try {
-        console.warn = (m) => { snapshotWarns.push(String(m)) }
-        snapshotWs = prepareAntigravityWorkspace({ osPlatform: process.platform, fs: snapshotShape }, "disable", project)
-        assert.equal(snapshotWs.ok, true, "deps.fs={readdir,stat} 是快照缝，disable 下 prepare 不得 fail-closed："
-          + JSON.stringify(snapshotWs))
-        snapshotCleanup = cleanupAntigravityWorkspace(snapshotWs, { fs: snapshotShape })
-      } finally { console.warn = warnBeforeSnapshot }
-      assert.equal(snapshotCleanup, null, "快照形状下 cleanup 必须成功（旧实现返回错误 ⇒ 成功评审被改写成 CLEANUP_FAILED）："
-        + String(snapshotCleanup))
-      assert.equal(existsSync(snapshotWs.tempRoot), false, "正常清理后干净根必须消失")
-      assert.equal(snapshotWarns.length, 0, "deps.fs={readdir,stat} 是设计档 §8.1 的合法快照缝 ⇒ 清扫面**不得**报「已改名」告警："
-        + JSON.stringify(snapshotWarns))
-      const respectWs = prepareAntigravityWorkspace({ osPlatform: process.platform, fs: snapshotShape }, "respect", project)
-      assert.equal(respectWs.ok, true, "respect 下 deps.fs 快照形状同样不得让 prepare fail-closed")
-      assert.equal(respectWs.cwd, project)
-      assert.equal(respectWs.tempRoot, null)
-      // 端到端：两条策略都要真的跑通一次任务（旧实现 disable 在 prepare 就失败）。
-      const exe = fakeExe()
-      try {
-        for (const policy of ["disable", "respect"]) {
-          _resetAntigravityCachesForTests()
-          let fsReads = 0
-          const taskFs = { readdir: async () => { fsReads += 1; return [] }, stat: fsp.stat }
-          const sp = makeSpawn((args) => (args.includes("--version")
-            ? { events: [{ data: "1.5.24\n" }] }
-            : { events: successEvents("ok") }))
-          const env = await runAntigravityTask(baseDeps(sp.spawn, {
-            fs: taskFs,
-            execFile: async () => { throw new Error("no git") },
-          }), {
-            taskText: "x", cwd: project, mode: "plan", timeoutMs: 5000, changeCheck: true,
-            runner: { kind: "antigravity-cli" },
-            config: { antigravityCli: { executable: exe.file, agentsMdPolicy: policy } },
-          })
-          assert.equal(env.ok, true, policy + " 下 deps.fs={readdir,stat} 必须作为快照缝可用（旧实现 prepare 即失败）："
-            + JSON.stringify({ code: env.code, diagnostics: env.diagnostics }))
-          assert.ok(fsReads >= 2, policy + " 下快照缝必须真的被消费（before/after 各一次）：" + fsReads)
-        }
-      } finally { rmTmp(exe.dir) }
-    } finally { rmTmp(project) }
+      console.warn = (m) => { sweepWarns.push(String(m)) }
+      swept = sweepStaleAntigravityRoots({ fs: snapshotShape }, { tmpDir: sweepRoot, olderThanMs: 24 * 3600 * 1000 })
+    } finally { console.warn = realWarn }
+    assert.equal(swept, 1, "快照形状 ⇒ 清扫静默用缺省同步面（旧实现 fail-closed 抛错）：" + JSON.stringify(sweepWarns))
+    assert.equal(existsSync(staleRoot), false, "缺省清扫面必须真的清掉陈旧干净根")
+    assert.equal(sweepWarns.length, 0, "deps.fs={readdir,stat} 是合法快照缝 ⇒ 不得报「已改名」告警"
+      + JSON.stringify(sweepWarns))
+    // ② prepare / cleanup（disable）：快照形状不得 fail-closed，清理必须成功且不告警。
+    const snapshotWarns = []
+    const warnBeforeSnapshot = console.warn
+    let snapshotWs = null
+    let snapshotCleanup = null
+    try {
+      console.warn = (m) => { snapshotWarns.push(String(m)) }
+      snapshotWs = prepareAntigravityWorkspace({ osPlatform: process.platform, fs: snapshotShape }, "disable", project)
+      assert.equal(snapshotWs.ok, true, "deps.fs={readdir,stat} 是快照缝，disable 下 prepare 不得 fail-closed："
+        + JSON.stringify(snapshotWs))
+      snapshotCleanup = cleanupAntigravityWorkspace(snapshotWs, { fs: snapshotShape })
+    } finally { console.warn = warnBeforeSnapshot }
+    assert.equal(snapshotCleanup, null, "快照形状下 cleanup 必须成功（旧实现返回错误 ⇒ 成功评审被改写成 CLEANUP_FAILED）："
+      + String(snapshotCleanup))
+    assert.equal(existsSync(snapshotWs.tempRoot), false, "正常清理后干净根必须消失")
+    assert.equal(snapshotWarns.length, 0, "deps.fs={readdir,stat} 是设计档 §8.1 的合法快照缝 ⇒ 清扫面**不得**报「已改名」告警："
+      + JSON.stringify(snapshotWarns))
+    // ③ respect：快照形状同样不得让 prepare fail-closed。
+    const respectWs = prepareAntigravityWorkspace({ osPlatform: process.platform, fs: snapshotShape }, "respect", project)
+    assert.equal(respectWs.ok, true, "respect 下 deps.fs 快照形状同样不得让 prepare fail-closed")
+    assert.equal(respectWs.cwd, project)
+    assert.equal(respectWs.tempRoot, null)
+    // ④ 端到端：两条策略都要真的跑通一次任务（旧实现 disable 在 prepare 就失败）。
+    const exe = fakeExe()
+    try {
+      for (const policy of ["disable", "respect"]) {
+        _resetAntigravityCachesForTests()
+        let fsReads = 0
+        const taskFs = { readdir: async () => { fsReads += 1; return [] }, stat: fsp.stat }
+        const sp = makeSpawn((args) => (args.includes("--version")
+          ? { events: [{ data: "1.5.24\n" }] }
+          : { events: successEvents("ok") }))
+        const env = await runAntigravityTask(baseDeps(sp.spawn, {
+          fs: taskFs,
+          execFile: async () => { throw new Error("no git") },
+        }), {
+          taskText: "x", cwd: project, mode: "plan", timeoutMs: 5000, changeCheck: true,
+          runner: { kind: "antigravity-cli" },
+          config: { antigravityCli: { executable: exe.file, agentsMdPolicy: policy } },
+        })
+        assert.equal(env.ok, true, policy + " 下 deps.fs={readdir,stat} 必须作为快照缝可用（旧实现 prepare 即失败）："
+          + JSON.stringify({ code: env.code, diagnostics: env.diagnostics }))
+        assert.ok(fsReads >= 2, policy + " 下快照缝必须真的被消费（before/after 各一次）：" + fsReads)
+      }
+    } finally { rmTmp(exe.dir) }
+  } finally { rmTmp(project); rmTmp(sweepRoot) }
+})
+
+// ————————————— T49-26b3：非法注入形状负控（deps.fs / deps.sweepFs） —————————————
+test("T49-26b3 非法注入形状负控：deps.fs / deps.sweepFs 非对象或部分同步 ⇒ fail-closed 并点名 deps.sweepFs", () => {
+  const tmpRoot = mkTmp("thincoder-ag-sweep-bad-")
+  try {
+    // ★ t-28 #7：同步/异步两种 fs 面**不得混用**——把异步快照形状喂给 deps.sweepFs（同步清扫面）
+    //   必须 fail-closed 抛错，绝不静默回落到缺省面。
+    assert.throws(() => sweepStaleAntigravityRoots({ sweepFs: { readdir: async () => [], stat: async () => ({}) } },
+      { tmpDir: tmpRoot, olderThanMs: 0 }), /deps\.sweepFs/, "异步快照形状喂给 deps.sweepFs ⇒ 必须 fail-closed")
     // 负控：非对象 / 部分同步 / 两者都不是 ⇒ fail-closed 抛错，点名 deps.sweepFs（不得静默回落）。
     const badShapes = [
       ["函数", () => {}],
@@ -2184,8 +2313,13 @@ test("T49-26b 启动清扫：只清 >24h 的本插件干净根；注入缝按形
     const badPrepare = prepareAntigravityWorkspace({ fs: () => {} }, "disable", tmpRoot)
     assert.equal(badPrepare.ok, false, "非法 deps.fs 形状 ⇒ prepare 必须 fail-closed（未创建干净根）：" + JSON.stringify(badPrepare))
     assert.match(String(badPrepare.reason), /deps\.sweepFs/, "prepare 失败原因必须点名 deps.sweepFs：" + badPrepare.reason)
-    const badCleanup = cleanupAntigravityWorkspace({ tempRoot: null, linkPath: null }, { fs: "nope" })
-    assert.match(String(badCleanup), /deps\.sweepFs/, "非法 deps.fs 形状 ⇒ cleanup 必须返回点名 deps.sweepFs 的原因：" + String(badCleanup))
+    // ★ t-32 #2（t-31 代码评审 #2）：**无条目可清**（tempRoot/linkPath 皆 null）现在先短路返回 null
+    //   （非法清扫面不得把成功评审改写成 CLEANUP_FAILED）；fail-closed 只在**确有条目要删**时成立。
+    assert.equal(cleanupAntigravityWorkspace({ tempRoot: null, linkPath: null }, { fs: "nope" }), null,
+      "无条目可清 ⇒ 不解析清扫面（旧实现返回错误）")
+    const badCleanup = cleanupAntigravityWorkspace({ tempRoot: tmpRoot, linkPath: null }, { fs: "nope" })
+    assert.match(String(badCleanup), /deps\.sweepFs/, "确有条目要删 + 非法 deps.fs 形状 ⇒ cleanup 必须返回点名 deps.sweepFs 的原因：" + String(badCleanup))
+    assert.equal(existsSync(tmpRoot), true, "fail-closed 不得删除任何条目")
   } finally { rmTmp(tmpRoot) }
 })
 
@@ -2348,6 +2482,40 @@ test("T49-26f 部分创建 ⇒ 先删链接再删根；链接删不掉 ⇒ 保�
     if (stuckRoot) rmTmp(stuckRoot)
     rmTmp(stuckProject)
   }
+})
+
+// ————————————— T49-45：无条目可清 ⇒ 不解析清扫面（t-32 #2） —————————————
+
+test("T49-45 无条目可清 ⇒ 清理不解析清扫面：respect 下非法注入不得把成功评审改写成 CLEANUP_FAILED", async () => {
+  // ★ t-32 #2（t-31 代码评审 #2）：旧实现先解析清扫面再判断有没有东西要删——respect 模式
+  //   （tempRoot/linkPath 都为 null）下若能注入非法清扫面，清理就返回错误，fin 的
+  //   `if (killFailed || cleanupErr)` 于是把一次**成功**评审改写成 CLEANUP_FAILED，而实际上一个
+  //   条目都没删。现在无条目可清 ⇒ 直接返回 null；形状解析与 fail-closed 只发生在确有条目要删时。
+  //   变异自证：删掉短路 ⇒ 前两条断言返回错误串、端到端腿的 env.code 变 CLEANUP_FAILED。
+  assert.equal(cleanupAntigravityWorkspace({ ok: true, cwd: "/p", tempRoot: null, linkPath: null }, { sweepFs: () => {} }), null,
+    "无条目可清 ⇒ 不得因非法清扫面返回失败（旧实现 ⇒ 清理错误 ⇒ CLEANUP_FAILED）")
+  assert.equal(cleanupAntigravityWorkspace({ ok: true, tempRoot: null, linkPath: "" }, { fs: "nope" }), null,
+    "空串 linkPath 同样视为无条目可清")
+  // fail-closed 保留：**确有条目要删**时非法形状仍返回点名原因，且一个条目都没删。
+  const realRoot = mkTmp("thincoder-ag-noop-root-")
+  try {
+    const stillThere = cleanupAntigravityWorkspace({ tempRoot: realRoot, linkPath: null }, { sweepFs: () => {} })
+    assert.match(String(stillThere), /deps\.sweepFs/, "确有条目要删 + 非法清扫面 ⇒ 仍须 fail-closed 并点名：" + String(stillThere))
+    assert.equal(existsSync(realRoot), true, "fail-closed 不得删除任何条目")
+  } finally { rmTmp(realRoot) }
+  // 端到端：respect 策略 + 非法清扫面注入 ⇒ 评审仍成功（旧实现 start→fin 的 cleanupErr 分支 ⇒ CLEANUP_FAILED）。
+  _resetAntigravityCachesForTests()
+  const sp = makeSpawn((args) => (args.includes("--version")
+    ? { events: [{ data: "1.5.24\n" }] }
+    : { events: successEvents("reviewed body") }))
+  const env = await runAntigravityTask(baseDeps(sp.spawn, { sweepFs: () => {} }), {
+    taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
+    runner: { kind: "antigravity-cli" },
+    config: { antigravityCli: { executable: "agy", agentsMdPolicy: "respect" } },
+  })
+  assert.equal(env.code, "OK", "respect 下无条目可清 ⇒ 成功评审不得被改写成清理失败：" + env.code + " | " + env.diagnostics)
+  assert.equal(env.ok, true)
+  assert.equal(env.text, "reviewed body")
 })
 
 // ————————————— 可执行解析：.cmd shim 拒绝 / 标签 —————————————
