@@ -60,10 +60,24 @@
 //      「模板插值」两种逃逸的锁 + 各自的谓词自证（snapshotWorkspace 新增 deps.now 注入缝）。
 //      ⇒ 顶层用例 61 → 62（台账 docs/test-lifecycle.md：§三 计数格同批更新；
 //      T-E19 档清单面不变——无新增档）。
+// ★ t-25（2026-12-08，修 t-24 代码评审的 2 条代码/测试项）：
+//   ① 任务 stdin 挂兜底 'error' 监听（antigravity-adapter 与 codex-adapter 同形）——真实
+//      ChildProcess.stdin 是 Socket，子进程提前退出后冲刷缓冲会**异步**发 EPIPE；旧实现只包
+//      同步 try/catch ⇒ 未捕获异常（宿主进程级 uncaughtException）⇒ 新增 T49-42（写即异步
+//      emit 'error' 的假 stdin；删掉兜底监听 ⇒ 未捕获异常变红）；
+//   ② 预检入口 abort 检查前移到 mode/并发裁决之后（可执行/代理/版本/工作目录之前）⇒ 进入时
+//      即取消 = 零子进程（含 `agy --version` 探测）、不占并发槽 ⇒ 新增 T49-43；
+//   ③ normalizeAntigravityRepoPath 的 `disabled` 改为**显式布尔**（只有 `=== true` 才进
+//      disable 语义；缺省/非 true ⇒ respect）⇒ T49-22b 的 disable 形态显式传 true，并补
+//      「缺省 = respect」fail-closed 腿（无新增用例）；
+//   ④ T49-26 的夹具改注入 `deps.osPlatform`（链接**类型**真正消费的缝；旧夹具传的是子进程面
+//      `platform`，看着像已注入其实无效果），并断言 repo 是链接且解析到真实项目根（无新增用例）。
+//   ⇒ 顶层用例 62 → 64（台账 docs/test-lifecycle.md：§三 计数格同批更新；
+//      T-E19 档清单面不变——无新增档）。
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, mkdirSync, utimesSync, rmdirSync, unlinkSync } from "node:fs"
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, mkdirSync, utimesSync, rmdirSync, unlinkSync, lstatSync, realpathSync } from "node:fs"
 import * as fsp from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, dirname, basename } from "node:path"
@@ -1690,9 +1704,18 @@ test("T49-25 agentsMdPolicy 默认 disable（globals + 任务前置语）；resp
 test("T49-26 干净根/链接生命周期：零拷贝、仅 repo 链接、先删链接再删根、目标完好；启动清扫", () => {
   const project = mkTmp("thincoder-ag-proj-")
   writeFileSync(join(project, "package.json"), "{\"name\":\"p\"}")
-  const ws = prepareAntigravityWorkspace({ platform: process.platform }, "disable", project)
+  // ★ t-25 #5（t-24 代码评审 🔵 #5）：夹具必须注入 prepareAntigravityWorkspace **真正消费**的
+  //   那个缝——链接**类型**只看 deps.osPlatform（win32 ⇒ junction / 其余 ⇒ dir）。旧夹具传的是
+  //   子进程面 deps.platform（spawn detached / kill 语义），参数看着像「已注入」其实无效果，
+  //   将来有人照抄去控制链接类型会在 Windows 上造出需管理员权限的目录符号链接。
+  const ws = prepareAntigravityWorkspace({ osPlatform: process.platform }, "disable", project)
   try {
     assert.equal(ws.ok, true)
+    // 链接类型路径的可观察断言（junction 与目录符号链接在 lstat 下都是 symbolic link）：
+    // 必须是**链接**而不是实体目录，且解析到真实项目根。
+    assert.ok(lstatSync(ws.linkPath).isSymbolicLink(),
+      "repo 必须是链接（类型由 osPlatform 决定：win32=junction / 其余=dir），不得是实体目录")
+    assert.equal(realpathSync(ws.linkPath), realpathSync(project), "链接必须解析到真实项目根")
     assert.equal(readdirSync(ws.tempRoot).sort().join(","), "repo", "干净根内只允许 repo 链接（零项目副本）")
     assert.equal(readFileSync(join(ws.linkPath, "package.json"), "utf8"), "{\"name\":\"p\"}", "链接可读项目文件")
     writeFileSync(join(ws.linkPath, "written.txt"), "ok")
@@ -1706,7 +1729,7 @@ test("T49-26 干净根/链接生命周期：零拷贝、仅 repo 链接、先删
     cleanupAntigravityWorkspace(ws)
     rmTmp(project)
   }
-  const respect = prepareAntigravityWorkspace({ platform: process.platform }, "respect", project)
+  const respect = prepareAntigravityWorkspace({ osPlatform: process.platform }, "respect", project)
   assert.equal(respect.ok, true)
   assert.equal(respect.cwd, project)
   assert.equal(respect.tempRoot, null)
@@ -2340,9 +2363,11 @@ test("T49-22b normalizeAntigravityRepoPath 形态表：disable 归一 / respect 
   const cwd = mkTmp("thincoder-ag-eng-")
   try {
     // 第四轮修复（🔵 #6）：共享 helper 的完整形态表（相对前缀 + disabled 下的绝对路径）。
-    assert.equal(normalizeAntigravityRepoPath("repo/lib/a.js"), "lib/a.js")
-    assert.equal(normalizeAntigravityRepoPath("./repo/lib/a.js"), "lib/a.js")
-    assert.equal(normalizeAntigravityRepoPath("repo\\lib\\a.js"), "lib/a.js")
+    // ★ t-25 #4：`disabled` 是**显式布尔**——disable 语义只在 `=== true` 时生效，因此 disable
+    //   形态必须显式传 true（旧实现在缺省时也按 disable 跑，那正是被修掉的 fail-open）。
+    assert.equal(normalizeAntigravityRepoPath("repo/lib/a.js", { disabled: true }), "lib/a.js")
+    assert.equal(normalizeAntigravityRepoPath("./repo/lib/a.js", { disabled: true }), "lib/a.js")
+    assert.equal(normalizeAntigravityRepoPath("repo\\lib\\a.js", { disabled: true }), "lib/a.js")
     assert.equal(normalizeAntigravityRepoPath("./lib/a.js"), "lib/a.js")
     assert.equal(normalizeAntigravityRepoPath(join(cwd, "lib", "a.js"), { cwd, disabled: true }), "lib/a.js",
       "disabled 下项目根内的绝对路径必须转相对")
@@ -2361,6 +2386,17 @@ test("T49-22b normalizeAntigravityRepoPath 形态表：disable 归一 / respect 
       "respect 模式只剥前导 ./，保留 repo/ 子目录名")
     assert.equal(normalizeAntigravityRepoPath("repo/lib/a.js", { cwd, disabled: true }), "lib/a.js",
       "disable 模式仍剥 repo/ 前缀（负控：门控不能把 disable 一起关掉）")
+
+    // ★ t-25 #4（t-24 代码评审 🔵 #4）：**漏传 disabled** 必须按 respect（fail-closed）——旧实现
+    //   `!== false` 让缺省等同 disable：任何忘传该键的调用方都会**静默**把 respect 下真实的
+    //   `repo/lib/a.js` 改写成 `lib/a.js`（fail-open）。变异自证：任一把 `=== true` 改回
+    //   `!== false` ⇒ 本组必红。
+    assert.equal(normalizeAntigravityRepoPath("repo/lib/a.js"), "repo/lib/a.js",
+      "缺省（disabled 不是显式 true）⇒ respect：不剥 repo/ 前缀")
+    assert.equal(normalizeAntigravityRepoPath(join(cwd, "lib", "a.js"), { cwd }), respectAbs,
+      "缺省 ⇒ 与显式 respect 同形（不做绝对路径换算）")
+    assert.equal(normalizeAntigravityRepoPath("repo/lib/a.js", { disabled: "true" }), "repo/lib/a.js",
+      "非布尔 truthy 不算显式 true（契约要求布尔；字符串同理按 respect 处理）")
 
     // ★ t-23 #5（t-22 代码评审 🔵 #5）：干净根视角**不是**「最后一个 /repo/ 段」——旧实现把任意
     //   外部绝对路径都按该段截断（D:/x/repo/y.js ⇒ y.js），touched 簿记会指向错文件。
@@ -2753,4 +2789,95 @@ test("T49-41 行缓冲有界：无换行超长行被丢弃（不 OOM），结算
   })
   assert.equal(envOk.ok, true, "丢弃超长行之后仍必须解析后续的 result 行：" + JSON.stringify({ code: envOk.code, diagnostics: envOk.diagnostics }))
   assert.equal(envOk.text, "after junk")
+})
+
+// ————————————— t-25：#2 stdin 异步 error（EPIPE） —————————————
+// ★ t-25 #2（t-24 代码评审 🟡 #2）：真实 ChildProcess.stdin 是 Socket——子进程提前退出后冲刷
+// 缓冲会**异步**发 'error'（EPIPE）；旧实现只把写 stdin 包在同步 try/catch 里，抓不到异步事件，
+// 无监听者时 EventEmitter 抛未捕获异常（宿主进程级 uncaughtException）。本腿用「写即异步 emit
+// 'error'」的假 stdin 复现该形态：兜底监听在位 ⇒ 结算照常；删掉 adapter 里那一行 ⇒ 本腿因
+// 未捕获异常变红（变异自证）。
+function makeStdinErrorSpawn() {
+  const calls = []
+  const spawn = (file, args, options) => {
+    const rec = { file, args: args.slice(), options, stdinWrites: [] }
+    calls.push(rec)
+    const child = new EventEmitter()
+    // 同 makeSpawn：pid 必须不可能命中真实进程组（killTree 的 POSIX 分支会先试 -pid）。
+    child.pid = 2_100_000_000 + calls.length
+    child.stdout = new EventEmitter()
+    child.stderr = new EventEmitter()
+    const stdin = new EventEmitter()
+    stdin.write = (d) => {
+      rec.stdinWrites.push(String(d))
+      // 异步形态：真实 Socket 在子进程已退出后再冲刷缓冲，会在事件循环下一轮发 'error'。
+      setImmediate(() => stdin.emit("error", Object.assign(new Error("EPIPE"), { code: "EPIPE" })))
+    }
+    stdin.end = () => {}
+    child.stdin = stdin
+    child.kill = () => { child.killed = true; setImmediate(() => child.emit("exit", null, "SIGKILL")) }
+    setImmediate(async () => {
+      if (args.includes("--version")) {
+        child.stdout.emit("data", Buffer.from("1.5.24\n"))
+        child.emit("exit", 0, null)
+        child.emit("close", 0, null)
+        return
+      }
+      child.stdout.emit("data", Buffer.from(JSON.stringify({ event: "result", status: "SUCCESS", response: "survived EPIPE" }) + "\n"))
+      await sleep(5)
+      child.emit("exit", 0, null)
+      child.emit("close", 0, null)
+    })
+    return child
+  }
+  return { spawn, calls }
+}
+
+test("T49-42 stdin 异步 error（EPIPE）有兜底监听：不得成为未捕获异常，结算照常", async () => {
+  _resetAntigravityCachesForTests()
+  const sp = makeStdinErrorSpawn()
+  const env = await runAntigravityTask(baseDeps(sp.spawn), {
+    taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+  })
+  assert.equal(env.ok, true, "stdin 的异步 'error' 只应被吞掉，不得把结算变成宿主级崩溃：" + env.code + " " + env.diagnostics)
+  assert.equal(env.text, "survived EPIPE")
+  const task = sp.calls.filter((c) => c.args.includes("--input-format"))[0]
+  assert.ok(task, "任务子进程必须存在（否则本腿的空断言是空转）")
+  assert.ok(task.stdinWrites.length > 0, "夹具必须真的写过 stdin（异步 error 由 write 触发）")
+})
+
+// ————————————— t-25：#7 预检入口 abort —————————————
+// ★ t-25 #7（t-24 代码评审 🔵 #7）：取消检查此前排在工作目录准备之后——进入时即已取消的调用
+// 仍会起一次 `agy --version` 探测子进程并创建/删除干净根，然后才返回 ABORTED。现在 mode/并发
+// 裁决之后立刻查一次：零子进程（含探测）、不占并发槽；既有两条检查保留（abort 可在快照等待中到达）。
+// 变异自证：删掉入口那条检查 ⇒ 本腿的 spawn 计数从 0 变 1 ⇒ 必红。
+test("T49-43 预检入口 abort：零子进程（版本探测也不起）且不占并发槽", async () => {
+  _resetAntigravityCachesForTests()
+  const sp = makeSpawn((args) => (args.includes("--version")
+    ? { events: [{ data: "1.5.24\n" }] }
+    : { events: successEvents("unexpected run") }))
+  const cfg = { antigravityCli: { executable: "agy", maxConcurrent: 1 } }
+  const ctrl = new AbortController()
+  ctrl.abort(new Error("already canceled"))
+  const env = await runAntigravityTask(baseDeps(sp.spawn), {
+    taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 20000, signal: ctrl.signal,
+    runner: { kind: "antigravity-cli" }, config: cfg,
+  })
+  assert.equal(env.code, "ABORTED", env.diagnostics)
+  assert.equal(sp.calls.length, 0,
+    "进入时即已取消 ⇒ 零子进程（旧实现会先起 agy --version 探测）：" + JSON.stringify(sp.calls.map((c) => c.args)))
+  assertPreflightDiag(env, "ABORTED")
+  assert.ok(String(env.diagnostics).includes("preflight(abort)"), "诊断必须点名预检入口：" + env.diagnostics)
+
+  // 不占并发槽：maxConcurrent=1 时紧接一次正常调用必须能准入（若在 abort 检查之前占位则会被拒）。
+  const spOk = makeSpawn((args) => (args.includes("--version")
+    ? { events: [{ data: "1.5.24\n" }] }
+    : { events: successEvents("ok after abort") }))
+  const envOk = await runAntigravityTask(baseDeps(spOk.spawn), {
+    taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
+    runner: { kind: "antigravity-cli" }, config: cfg,
+  })
+  assert.equal(envOk.code, "OK", "已取消的调用不得残留并发占位：" + envOk.code + " " + envOk.diagnostics)
+  assert.equal(envOk.text, "ok after abort")
 })
