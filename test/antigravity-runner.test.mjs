@@ -129,6 +129,13 @@
 //   ⑦ 模型发现的 wiring 兜底只在**有 pid** 时 kill / 写「探测进程可能残留」note（T49-17 补段）。
 //   ⇒ 顶层用例数**不变（75）**——三条都是既有用例内的腿（台账 docs/test-lifecycle.md §三 计数格
 //   因此不动；T-E19 档清单面不变——无新增档）。
+// ★ t-34（2026-12-08，修 t-33 代码评审的代码/测试面 #1/#2/#3；文档项 #4/#5 归父侧）：
+//   ① abort 分支的清理返回值改捕获并拼进 ABORTED 诊断（旧实现丢弃 ⇒ 删链接/删根失败也读起来像
+//      「干净取消」）——T49-12 补「abort + 清理失败 ⇒ 原因可见」一条腿，含「注入缝真的被走到」
+//      的前置计数断言（防空转）；② 版本门跳过从 `probe:false` 改名成显式测试缝
+//      `__skipVersionProbeForTests`（生产调用点禁止传；T49-16 同步）；③ T49-10 前的注释与夹具
+//      对齐（idle 合法值是 §4.1 下界 15000，60 只作 T49-11 的非法值负控）。
+//   ⇒ 顶层用例数**不变（75）**（台账 docs/test-lifecycle.md §三 计数格因此不动）。
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
@@ -1059,9 +1066,13 @@ test("T49-9 无 result 事件 ⇒ PROTOCOL_ERROR + stdout/stderr 尾部", async 
 
 // ————————————— T49-10：墙钟超时 —————————————
 
-// t-13 #12（第五轮评审 🔵 #12）：两条腿依赖真实计时器（timeoutMs 80 / idle 60+2000），
-// 若看门狗被改坏，缺 test 级上界会**挂死整个套件**。上界 30s 远大于实际结算（毫秒级），
-// 只把「永不结算」变成干净红——行为零改动。
+// t-13 #12（第五轮评审 🔵 #12）：两条腿依赖真实计时器（timeoutMs 80 / idle 15000（§4.1 值域
+// **下界**；真实计时器下实际触发约 18.75s，见 T49-11 的夹具注释）），若看门狗被改坏，缺 test 级
+// 上界会**挂死整个套件**。上界 30s 远大于实际结算（毫秒级），只把「永不结算」变成干净红——
+// 行为零改动。
+// ★ t-34 #3（t-33 代码评审 🔵 #3）：旧注释写「idle 60+2000」，那是 t-14 #4 之前的夹具读数——
+// 60 已被 §4.1 值域（0 或 15000..3600000）判**非法**，现在只作 T49-11 的负控（非法行级值不得
+// 生效），合法夹具取的是下界 15000。
 test("T49-10 墙钟超时 ⇒ kill + TIMEOUT + 最后事件", { timeout: 30000 }, async () => {
   _resetAntigravityCachesForTests()
   const sp = makeSpawn((args) => (args.includes("--version")
@@ -1270,6 +1281,64 @@ test("T49-12 abort ⇒ kill + ABORTED", async () => {
       "abort 后不得残留本次运行创建的干净根：" + join(iso.base, rootsDuringRun[0]))
     assert.deepEqual(iso.roots(), [], "独占基座里不得残留任何本插件干净根")
   } finally { iso.restore() }
+
+  // ★ t-34 #1（t-33 代码评审 🟡 #1）：abort 分支的清理返回值此前被丢弃——删链接/删干净根失败时，
+  //   ABORTED 信封读起来像「干净取消」，实际留下一个干净根（只等 24h 启动清扫）。这里注入**必失败**
+  //   的同步清扫面，并让 abort 在「工作目录已备、spawn 前」那条检查上到达（链接注入缝里点火）⇒
+  //   诊断必须点名清理失败原因，且仍零任务子进程。
+  //   变异自证：把清理调用改回丢弃返回值 ⇒ 下面两条「原因可见」断言必红（本腿的两条前置计数
+  //   断言证明注入缝真的被走到，不是空转）。
+  _resetAntigravityCachesForTests()
+  const spCleanFail = makeSpawn((args) => (args.includes("--version")
+    ? { events: [{ data: "1.5.24\n" }] }
+    : { events: [], hang: true }))
+  const ctrlClean = new AbortController()
+  const projectDir = mkTmp("thincoder-ag-project-")
+  const isoClean = isolatedTmpBase()
+  const cleanupBoom = "injected cleanup failure (EPERM)"
+  let cleanupAttempts = 0
+  let symlinkCalls = 0
+  const failingSweepFs = {
+    readdirSync, statSync, lstatSync, rmSync,
+    rmdirSync() {
+      cleanupAttempts += 1
+      const e = new Error(cleanupBoom)
+      e.code = "EPERM"
+      throw e
+    },
+    unlinkSync() {
+      const e = new Error(cleanupBoom)
+      e.code = "EPERM"
+      throw e
+    },
+  }
+  try {
+    const envCleanFail = await runAntigravityTask(baseDeps(spCleanFail.spawn, {
+      sweepFs: failingSweepFs,
+      symlinkSync: (target, p, type) => {
+        symlinkCalls += 1
+        // 干净根已建、链接即将就位 ⇒ 此刻点火，命中「spawn 前（工作目录已备）」那条 abort 检查。
+        ctrlClean.abort(new Error("abort after workspace prep"))
+        return symlinkSync(target, p, type)
+      },
+    }), {
+      taskText: "x", cwd: projectDir, mode: "plan", timeoutMs: 20000, signal: ctrlClean.signal,
+      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+    })
+    assert.equal(symlinkCalls, 1, "注入的链接缝必须真的被走到（否则下面的清理断言是空转）")
+    assert.ok(cleanupAttempts > 0, "注入的失败清扫面必须真的被走到（否则「清理失败」断言是空转）")
+    assert.equal(envCleanFail.code, "ABORTED", envCleanFail.diagnostics)
+    const diagCleanFail = String(envCleanFail.diagnostics)
+    assert.ok(diagCleanFail.includes("repo 链接删除失败"),
+      "abort 分支的清理失败必须点名失败面（旧实现丢弃返回值 ⇒ 读起来像干净取消）：" + diagCleanFail)
+    assert.ok(diagCleanFail.includes(cleanupBoom),
+      "abort 分支的清理失败原因必须进诊断（旧实现丢弃返回值）：" + diagCleanFail)
+    assert.equal(spCleanFail.calls.filter((c) => c.args.includes("--input-format")).length, 0,
+      "工作目录已备但 abort ⇒ 不得起任务子进程")
+  } finally {
+    isoClean.restore()
+    rmTmp(projectDir)
+  }
 })
 
 // ————————————— T49-13：并发上限 —————————————
@@ -1855,8 +1924,10 @@ test("T49-16 模型缓存命中且非法 ⇒ MODEL_INVALID、零任务 spawn", a
   assert.ok(getCachedAntigravityModels("agy", Date.now(), { platform: "linux", env: { PATH: "" } }),
     "发现成功后必须有缓存")
   const sp = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : successEvents("no")))
+  // ★ t-34 #2（t-33 代码评审 🔵 #2）：版本门跳过是**测试缝**（显式键名，生产调用点禁止传）；
+  //   旧名 `probe: false` 读起来像一条公开的可关版本门参数。
   const env = await runAntigravityTask(baseDeps(sp.spawn), {
-    taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000, probe: false,
+    taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000, __skipVersionProbeForTests: true,
     runner: { kind: "antigravity-cli", model: "not-in-catalog" },
     config: { antigravityCli: { executable: "agy" } },
   })
