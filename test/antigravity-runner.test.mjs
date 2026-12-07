@@ -1,4 +1,6 @@
-// antigravity-runner.test.mjs — 批 49 antigravity CLI runner 单元/集成腿（T49-1…T49-28）。
+// antigravity-runner.test.mjs — 批 49 antigravity CLI runner 单元/集成腿。
+// 锚 id = 设计档 §10 的 T49-1…T49-28 ⊕ t-16/t-19/t-20 补登的 T49-29…T49-38（每条顶层用例
+// 都带稳定 id 前缀，id ↔ 用例名的映射因此可机检）。
 //
 // node:test 零依赖：adapter 用假子进程（deps.spawn 注入）与假代理探活，不碰真实 agy / 不出网。
 // 设计档 docs/2026-12-04-antigravity-runner-design.md §10 是本档的验收矩阵。
@@ -6,11 +8,18 @@
 // ★ t-16（2026-12-08，t-15 代码评审修复）：按批 42 先例把 T49-21 里七条互不相关的腿拆成
 // 六个独立顶层用例（T49-21 / T49-23 / 简写标签 / codex 线程槽 / budgetCap / idle 值域），
 // 并新增「诊断尾部配额」「NO_OUTPUT」「CLEANUP_FAILED」三条顶层腿 ⇒ 顶层用例 29 → 37
-// （台账 docs/test-lifecycle.md：§三 的计数格与 §六 的 t-16 行同批更新）。
+// （台账 docs/test-lifecycle.md：§三 的计数格与 §七 的 t-16 行同批更新）。
 // ★ t-19（2026-12-08，t-18 代码评审修复）：T49-21 余下的三条腿再拆成 T49-21a/b/c（成功合并 /
 // 失败不合并 / jobs 落盘），T49-22 的形态表与 respect 端到端各拆为独立顶层用例（T49-22b/c），
 // 并新增「代理 env 逐键一致」一条（#6）⇒ 顶层用例 37 → 42（台账 docs/test-lifecycle.md：
 // §三 的计数格同批更新；T-E19 档清单面不变——t-19 无新增档，只拆用例 + 一条新腿）。
+// ★ t-20（2026-12-08，t-19 代码评审修复）：给 10 条**无编号**顶层用例补稳定锚 id
+// （T49-29 代理 env · T49-30 诊断尾部配额 · T49-31 exe 解析 · T49-32 版本探测 ·
+//  T49-33 简写标签 · T49-34 codex 线程槽 · T49-35 budgetCap · T49-36 idle 值域 ·
+//  T49-37 NO_OUTPUT · T49-38 CLEANUP_FAILED；§三 的 prose 同批登记）· T49-18 的
+// designToken 空转断言换成「成功恰推进一轮 + prior 落盘」· T49-14 的 git 共享截止腿改
+// `Date.now()` 自驱忙等 + 区间断言（不再依赖真实 `setTimeout(10)` 的计时器粒度）⇒
+// 顶层用例数**不变（42）**（§三 计数格与 fs 实测的等值锁不动）。
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
@@ -514,7 +523,7 @@ test("T49-7 result SUCCESS ⇒ text / usage / conversationId / numTurns", async 
 // HTTPS_PROXY/HTTP_PROXY/NO_PROXY 挡不住宿主残留的小写形态与 ALL_PROXY/all_proxy（POSIX 的
 // Node 生态可能优先采用它们）⇒ 预检 URL 与实际运行 URL 可能不同（设计档 §6.1 的核心承诺）。
 // 任务路径与模型发现路径必须走同一条 env 构造。
-test("T49 代理 env：ALL_PROXY/all_proxy 清除 + 大小写形态同 URL（任务与模型发现两条路径）", async () => {
+test("T49-29 代理 env：ALL_PROXY/all_proxy 清除 + 大小写形态同 URL（任务与模型发现两条路径）", async () => {
   _resetAntigravityCachesForTests()
   const proxyUrl = "http://127.0.0.1:7897"
   const hostile = {
@@ -691,7 +700,7 @@ test("T49-11 空闲超时：有活动后静默触发（TIMEOUT，人话写空闲
 // ★ t-18 #3（t-17 代码评审 🔵 #3）：同一夹具还锁**头部**——init.cwd / permission_mode 必须
 // 完整存活（旧实现把它们排在 denied_actions/usage 之后 ⇒ 被挤出 1200 头部预算；把 init 的
 // push 挪回可变长段之后 ⇒ 本腿两条 init 断言必红）。
-test("T49 诊断尾部配额：长 stderr + 墙钟超时 ⇒ stdoutTail= 与 timeoutMs= 必须存活", async () => {
+test("T49-30 诊断尾部配额：长 stderr + 墙钟超时 ⇒ stdoutTail= 与 timeoutMs= 必须存活", async () => {
   _resetAntigravityCachesForTests()
   const marker = "LAST-STDOUT-MARKER-42"
   // init.cwd 的原始值（>300 ⇒ 头部自截到 300；断言的是**截断后的完整字段**）。
@@ -1021,21 +1030,33 @@ test("T49-14 改动检查：git/fs 快照 diff + scope + denied_actions 三层�
 
     // t-13 #13（第五轮评审 🔵 #13）：git 腿的两次调用（status + rev-parse --show-prefix）共享
     // 同一个截止时间——旧实现各给 timeoutMs ⇒ 快照最长约 10s（设计档 §8.1 写的是 5s）。
+    // ★ t-20 #10（t-19 代码评审 🔵 #10）：旧腿用真实 `setTimeout(r, 10)` 制造「已消耗预算」，
+    //   而第二次拿到多少剩余取决于**计时器粒度与调度**（粒度粗 / 负载下仍可能拿到完整 5000
+    //   ⇒ 严格不等式假红）。改为两条确定性措施：① 夹具用 `Date.now()` **自驱忙等**——循环只在
+    //   时钟前进 ≥20ms 后才退出 ⇒「已消耗 ≥20ms」是构造出来的事实，不经过计时器调度；
+    //   ② 断言改**区间**（剩余 ∈ [4000, 4995]），既保留「比第一次少」的判别形态，又挡住
+    //   「永远传 5000」与「永远传 1ms 兜底」两种退化；旧实现下两条同时红。
     const gitTimeouts = []
+    const busyWaitForClock = (ms) => {
+      const t0 = Date.now()
+      while (Date.now() - t0 < ms) { /* 自驱：Date.now 前进才退出（不依赖计时器调度） */ }
+    }
     const shared = await snapshotWorkspace({
       platform: "linux",
       execFile: async (_cmd, args, opts) => {
         gitTimeouts.push(opts?.timeout)
         if (args.includes("--show-prefix")) return ""
-        await new Promise((r) => setTimeout(r, 10)) // 模拟 status 已消耗一小段预算
+        busyWaitForClock(20) // 模拟 status 已消耗一小段预算（时钟自驱 ⇒ 确定性）
         return ""
       },
     }, { cwd, timeoutMs: 5000 })
     assert.equal(shared.kind, "git")
     assert.equal(gitTimeouts.length, 2, "git 腿恰好两次调用")
     assert.equal(gitTimeouts[0], 5000, "第一次调用拿完整预算")
-    assert.ok(gitTimeouts[1] > 0 && gitTimeouts[1] < gitTimeouts[0],
-      "第二次调用必须拿剩余预算（共享截止时间），实测 " + gitTimeouts[1])
+    assert.ok(gitTimeouts[1] > 0 && gitTimeouts[1] <= 5000 - 5,
+      "第二次调用必须拿剩余预算（共享截止时间；已消耗 ≥20ms ⇒ 剩余 ≤4995），实测 " + gitTimeouts[1])
+    assert.ok(gitTimeouts[1] >= 4000,
+      "剩余预算必须落在区间 [4000, 4995]（不是 1ms 兜底；旧实现恒传 5000），实测 " + gitTimeouts[1])
   } finally { rmTmp(cwd) }
 })
 
@@ -1339,7 +1360,7 @@ test("T49-26 干净根/链接生命周期：零拷贝、仅 repo 链接、先删
 
 // ————————————— 可执行解析：.cmd shim 拒绝 / 标签 —————————————
 
-test("T49 exe 解析：只有 agy.exe 接受（其余 .exe 拒绝）；.cmd / shim-only ⇒ RUNNER_UNAVAILABLE；标签 antigravity:<model|default>", () => {
+test("T49-31 exe 解析：只有 agy.exe 接受（其余 .exe 拒绝）；.cmd / shim-only ⇒ RUNNER_UNAVAILABLE；标签 antigravity:<model|default>", () => {
   const dir = mkTmp("thincoder-ag-resolve-")
   try {
     const exe = join(dir, "agy.exe")
@@ -1376,7 +1397,7 @@ test("T49 exe 解析：只有 agy.exe 接受（其余 .exe 拒绝）；.cmd / sh
 
 // ————————————— 版本探测细节：解析/过低/缓存 —————————————
 
-test("T49 版本探测：解析 >=1.5 成功；过低失败；第二次走缓存", async () => {
+test("T49-32 版本探测：解析 >=1.5 成功；过低失败；第二次走缓存", async () => {
   _resetAntigravityCachesForTests()
   const sp = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "agy 1.6.0\n" }] } : {}))
   const v1 = await probeAntigravity({ spawn: sp.spawn, platform: "linux", env: { PATH: "" } }, "agy")
@@ -1423,7 +1444,7 @@ const versionOk = (args) => (args.includes("--version") ? { events: [{ data: "1.
 const taskCallOf = (sp) => sp.calls.find((c) => c.args.includes("--input-format"))
 const agentOf = (sid, cwd) => ({ session: { id: sid, header: { cwd }, deriveMessages: () => [] }, options: { provider: "p", model: "m" } })
 
-test("T49-18 advisor 只读成功：返回评审文本、argv 必含 --mode plan、无设计令牌", async () => {
+test("T49-18 advisor 只读成功：返回评审文本、argv 必含 --mode plan、成功恰推进一轮并落 prior", async () => {
   _resetAntigravityCachesForTests() // 版本/模型缓存是进程级快照：每个集成腿独立预检
   const sid = "ag-adv-" + randomUUID()
   const cwd = tempProject({ "package.json": "{}" })
@@ -1440,7 +1461,15 @@ test("T49-18 advisor 只读成功：返回评审文本、argv 必含 --mode plan
     assert.ok(task.args.includes("--effort") && task.args[task.args.indexOf("--effort") + 1] === "high",
       "组级 effort=high 必须进 argv：" + JSON.stringify(task.args))
     assert.ok(task.stdinWrites.join("").includes("independent review"), "任务正文经 stdin NDJSON 送达")
-    assert.ok(!sessionState(sid).designToken, "code 评审不签设计令牌")
+    // ★ t-20 #9（t-19 代码评审 🔵 #9）：旧行 `!designToken` 是**空转断言**——code 型评审本就
+    //   不在签发分支（签发由 `reviewType === "design"` 门控），把整条 finalize 拆掉也照样绿。
+    //   改断**成功侧的终态契约**：finalize 必须恰推进一轮 + 把结论面写进 prior——antigravity
+    //   成功路径若绕过 finalize（或把成功当失败）这两条必红。令牌面的失败侧由 T49-19 的
+    //   design 夹具覆盖（失败 ⇒ advisorRound 仍 0 且不签发）。
+    const st = sessionState(sid)
+    assert.equal(st.advisorRound, 1, "成功评审必须恰推进一轮（未走 finalize ⇒ 0 ⇒ 本腿红）")
+    assert.ok(String(st.lastAdvisorOutput ?? "").includes("| # | Category |"),
+      "成功评审必须把结论面写入 prior（lastAdvisorOutput）：" + String(st.lastAdvisorOutput ?? "").slice(0, 120))
   } finally { dropSession(sid); rmTmp(cwd) }
 })
 
@@ -1674,7 +1703,7 @@ test("T49-23 默认零变化：未配置 antigravity 时飞刀仍走 dsh、零 a
   } finally { dropSession(sidDsh); rmTmp(cwd) }
 })
 
-test("T49 简写标签：字符串 runner=antigravity-cli 与对象形态等价", async () => {
+test("T49-33 简写标签：字符串 runner=antigravity-cli 与对象形态等价", async () => {
   _resetAntigravityCachesForTests()
   const cwd = mkTmp("thincoder-ag-esc-")
   const sidShort = "ag-esc-short-" + randomUUID()
@@ -1693,7 +1722,7 @@ test("T49 简写标签：字符串 runner=antigravity-cli 与对象形态等价"
   } finally { clearCodexThread(sidShort); dropSession(sidShort); rmTmp(cwd) }
 })
 
-test("T49 codex 线程槽：antigravity 行不覆盖 codex followup 线程", async () => {
+test("T49-34 codex 线程槽：antigravity 行不覆盖 codex followup 线程", async () => {
   _resetAntigravityCachesForTests()
   const cwd = mkTmp("thincoder-ag-esc-")
   const sidSlot = "ag-esc-slot-" + randomUUID()
@@ -1751,7 +1780,7 @@ test("T49 codex 线程槽：antigravity 行不覆盖 codex followup 线程", asy
   } finally { clearCodexThread(sidSlot); dropSession(sidSlot); rmTmp(cwd) }
 })
 
-test("T49 budgetCap：行级 timeoutMs 超过 budgetCap 且无 jobs ⇒ 同步墙钟取 cap", async () => {
+test("T49-35 budgetCap：行级 timeoutMs 超过 budgetCap 且无 jobs ⇒ 同步墙钟取 cap", async () => {
   _resetAntigravityCachesForTests()
   const cwd = mkTmp("thincoder-ag-esc-")
   const sidCap = "ag-esc-cap-" + randomUUID()
@@ -1775,7 +1804,7 @@ test("T49 budgetCap：行级 timeoutMs 超过 budgetCap 且无 jobs ⇒ 同步�
   } finally { clearCodexThread(sidCap); dropSession(sidCap); rmTmp(cwd) }
 })
 
-test("T49 idle 值域：escalate antigravity idle 只接受 0 或 15000..3600000", () => {
+test("T49-36 idle 值域：escalate antigravity idle 只接受 0 或 15000..3600000", () => {
   // 修复（🟡 #4）：非法（含超上界）回落 300000；t-16 #11 起值域判定只有 adapter 一处权威。
   assert.equal(resolveEscalateAntigravityIdleMs({ idleTimeoutMs: 0 }), 0)
   assert.equal(resolveEscalateAntigravityIdleMs({ idleTimeoutMs: 15000 }), 15000)
@@ -1799,7 +1828,7 @@ test("T49 idle 值域：escalate antigravity idle 只接受 0 或 15000..3600000
 
 // ★ t-16 #12（t-15 代码评审 🔵 #12）：设计档 §4.5 定义「SUCCESS 但 response trim 为空且无
 // 文本块 ⇒ NO_OUTPUT」，§7.1 也列出 CLEANUP_FAILED —— 此前 29 条腿里**没有**任何一条断言它们。
-test("T49 NO_OUTPUT：SUCCESS + 空白 response + 无 text_delta ⇒ NO_OUTPUT", async () => {
+test("T49-37 NO_OUTPUT：SUCCESS + 空白 response + 无 text_delta ⇒ NO_OUTPUT", async () => {
   _resetAntigravityCachesForTests()
   const sp = makeSpawn((args) => (args.includes("--version")
     ? { events: [{ data: "1.5.24\n" }] }
@@ -1816,7 +1845,7 @@ test("T49 NO_OUTPUT：SUCCESS + 空白 response + 无 text_delta ⇒ NO_OUTPUT",
   assert.ok(String(env.userMessage).includes("未产出有效输出"), env.userMessage)
 })
 
-test("T49 CLEANUP_FAILED：killTree 失败保住原失败码；清理失败 ⇒ CLEANUP_FAILED 且有界", async () => {
+test("T49-38 CLEANUP_FAILED：killTree 失败保住原失败码；清理失败 ⇒ CLEANUP_FAILED 且有界", async () => {
   // ① 已结算 TIMEOUT + killTree 失败 ⇒ code 仍是 TIMEOUT（t-16 #2 的 code 规则；旧实现覆写成
   //    CLEANUP_FAILED，用户看到的是「清理失败」而不是真实原因）。
   _resetAntigravityCachesForTests()
