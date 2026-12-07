@@ -111,6 +111,8 @@ import {
   ANTIGRAVITY_RESULT_SETTLE_GRACE_MS, isValidAntigravityIdleTimeoutMs,
   // t-24 #2：行缓冲上界（负控腿直接用它构造超长行，不另写一份字面量）。
   ANTIGRAVITY_LINE_BUFFER_MAX,
+  // ★ t-28 #4：effort=off 的确定性 note（断言直接引用常量，不另写一份字面量）。
+  ANTIGRAVITY_EFFORT_OFF_NOTE,
 } from "../lib/antigravity-adapter.mjs"
 // ★ t-26 #2 / t-27 #2：idle 值域（下界常量 + 谓词）的单一定义住 codex-adapter
 // （本档锁「adapter re-export == 唯一定义」：常量值相等 + 谓词是**同一个函数对象**）。
@@ -687,6 +689,36 @@ test("T49-4 版本探测失败 ⇒ RUNNER_UNAVAILABLE、零任务 spawn", async 
     assert.equal(envExe.code, "RUNNER_UNAVAILABLE", envExe.diagnostics)
     assertPreflightDiag(envExe, "RUNNER_UNAVAILABLE(executable)")
     assert.equal(spExe.calls.length, 0, "可执行解析失败 ⇒ 零子进程（含版本探测）")
+
+    // ★ t-28 #5（t-27 代码评审 🔵 #5）：版本探测的 `await` 必须接住**注入子进程 wiring 抛错**——
+    //   probeAntigravity 的 Promise executor 只把 spawn 包在 try 内，`child.on("error", …)` 等接线在
+    //   try 之外；注入的假子进程缺 `.on` 时 executor 同步抛 ⇒ rejection。旧实现让它冒泡出
+    //   runAntigravityTask（四个机制拿异常而非 §7.1 信封，与 runGuardedTaskExecutor 的「永不 reject」
+    //   口径不一致）。变异自证：删掉该 await 的 try/catch ⇒ 本段变 rejection ⇒ 运行整体红。
+    _resetAntigravityCachesForTests()
+    const brokenProbeCalls = []
+    const brokenSpawn = (file2, args2) => { brokenProbeCalls.push(args2.slice()); return {} }
+    let brokenEnv = null
+    let brokenReject = null
+    try {
+      brokenEnv = await runAntigravityTask(
+        { spawn: brokenSpawn, platform: process.platform, env: { PATH: "" }, probeProxy: okProxy },
+        { taskText: "x", cwd: exe.dir, mode: "plan", timeoutMs: 5000, runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: exe.file } } },
+      )
+    } catch (e) { brokenReject = e }
+    assert.equal(brokenReject, null,
+      "版本探测 wiring 抛错不得让 runAntigravityTask reject（永不 reject）：" + (brokenReject && brokenReject.message))
+    assert.equal(brokenEnv.ok, false, "探测 wiring 抛错不得判成功")
+    assert.equal(brokenEnv.code, "RUNNER_UNAVAILABLE", "兜底码保持 RUNNER_UNAVAILABLE：" + brokenEnv.code)
+    assert.ok(String(brokenEnv.userMessage).includes("宿主侧判定"),
+      "人话必须区分宿主侧 wiring 异常（不得误导去查 agy.exe）：" + brokenEnv.userMessage)
+    assert.ok(String(brokenEnv.diagnostics).includes("host-side judgement"),
+      "诊断首段必须前置 host-side judgement：" + brokenEnv.diagnostics)
+    assert.ok(String(brokenEnv.diagnostics).includes("version probe error"),
+      "诊断必须点名 version probe error：" + brokenEnv.diagnostics)
+    assertPreflightDiag(brokenEnv, "RUNNER_UNAVAILABLE(version-probe-wiring)")
+    assert.equal(brokenProbeCalls.filter((a) => a.includes("--input-format")).length, 0,
+      "探测 wiring 抛错 ⇒ 零任务子进程")
   } finally { rmTmp(exe.dir) }
 })
 
@@ -704,6 +736,41 @@ test("T49-5 只读 argv 含 --mode plan；写 argv 不含 --mode；两种模式�
   for (const bad of [undefined, null, "readonly", "PLAN", "accept-edits", "write "]) {
     assert.throws(() => buildAntigravityArgs({ mode: bad }), /mode 必须是 plan\|write/, "未知 mode 必须抛：" + JSON.stringify(bad))
   }
+
+  // ★ t-28 #4（t-27 代码评审 🔵 #4 / 设计档 §4.1 effort 行「`off` ⇒ 不传 + note」）：argv 不传
+  //   --effort 是契约，但**必须留一条确定性 note**——旧实现静默丢弃，用户选了 off 却拿到 CLI 默认档，
+  //   结果面看不出「推理其实没关」。断言 note 常量原样出现在诊断里；负控 = 非 off 不得出现。
+  _resetAntigravityCachesForTests()
+  const runEffort = async (effort) => {
+    const sp = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : { events: successEvents("ok") }))
+    const env = await runAntigravityTask(baseDeps(sp.spawn), {
+      taskText: "x", cwd: tmpdir(), mode: "write", timeoutMs: 5000,
+      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy", effort } },
+    })
+    return { env, task: sp.calls.find((c) => c.args.includes("--input-format")) }
+  }
+  const effortOff = await runEffort("off")
+  assert.equal(effortOff.env.ok, true, effortOff.env.code + " " + effortOff.env.diagnostics)
+  assert.ok(effortOff.task, "effort=off 的任务子进程必须存在")
+  assert.ok(!effortOff.task.args.includes("--effort"), "effort=off ⇒ argv 不传 --effort")
+  assert.ok(String(effortOff.env.diagnostics).includes("effortNote=" + ANTIGRAVITY_EFFORT_OFF_NOTE),
+    "effort=off 必须带确定性 note（设计档 §4.1「off ⇒ 不传 + note」）：" + effortOff.env.diagnostics)
+  const effortHigh = await runEffort("high")
+  assert.equal(effortHigh.env.ok, true, effortHigh.env.code + " " + effortHigh.env.diagnostics)
+  assert.ok(effortHigh.task.args.includes("--effort") && effortHigh.task.args.includes("high"),
+    "effort=high ⇒ argv 必须传 --effort high：" + JSON.stringify(effortHigh.task.args))
+  assert.ok(!String(effortHigh.env.diagnostics).includes("effortNote="),
+    "effort 非 off 不得出现 effortNote（负控）：" + effortHigh.env.diagnostics)
+  // 预检期失败信封走 preflightDiagLine，同样必须带这条 note（两处同源；INVALID_MODE 零子进程）。
+  const spPreflightOff = makeSpawn(() => ({}))
+  const preflightOff = await runAntigravityTask(baseDeps(spPreflightOff.spawn), {
+    taskText: "x", cwd: tmpdir(), mode: "readonly", timeoutMs: 5000,
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy", effort: "off" } },
+  })
+  assert.equal(preflightOff.code, "INVALID_MODE")
+  assert.ok(String(preflightOff.diagnostics).includes("effortNote=" + ANTIGRAVITY_EFFORT_OFF_NOTE),
+    "预检期失败信封也必须带 effort=off 的 note：" + preflightOff.diagnostics)
+  assert.equal(spPreflightOff.calls.length, 0, "INVALID_MODE ⇒ 零子进程（note 不得靠子进程产生）")
 
   // 第四轮修复（🔵 #5）：入口单点裁决——未知 mode 返回固定 INVALID_MODE、**零子进程**；
   // 旧实现把任何非 "write" 静默当 "plan"（写机制漏传 ⇒ 只读成功，eng 还会合并 touched）。
@@ -1613,7 +1680,7 @@ test("T49-15d strictReadOnly：真实快照链路 readdir 失败 ⇒ partial / s
     const eacces = () => Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" })
     return runAntigravityTask(baseDeps(sp.spawn, {
       execFile: async () => { throw new Error("no git") },
-      fs: { readdir: async () => { throw eacces() }, stat: fsp.stat },
+      snapshotFs: { readdir: async () => { throw eacces() }, stat: fsp.stat },
     }), {
       taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000, changeCheck: true,
       runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy", strictReadOnly: strictFlag } },
@@ -1627,6 +1694,22 @@ test("T49-15d strictReadOnly：真实快照链路 readdir 失败 ⇒ partial / s
   assert.equal(strictUnreadable.ok, false, "strict + 快照读不到（partial）必须 fail-closed")
   assert.equal(strictUnreadable.code, "STRICT_READ_ONLY")
   assert.ok(String(strictUnreadable.diagnostics).includes("partial"), strictUnreadable.diagnostics)
+
+  // ★ t-28 #7：把**同步**形状喂给快照缝（deps.snapshotFs）同样 fail-closed——形状校验在快照入口，
+  //   抛错由既有 beforeSnap try/catch 转成 snapshotError（非 strict 告警 / strict fail-closed），
+  //   绝不静默改用缺省面假装「读到了空目录」。变异自证：删掉 snapshotDepsOf 的形状校验 ⇒ 本腿红。
+  const spWrongShape = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : { events: successEvents("review body") }))
+  const wrongShape = await runAntigravityTask(baseDeps(spWrongShape.spawn, {
+    execFile: async () => { throw new Error("no git") },
+    snapshotFs: { readdirSync: () => [], statSync: () => ({}) },
+  }), {
+    taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000, changeCheck: true,
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy", strictReadOnly: true } },
+  })
+  assert.equal(wrongShape.ok, false, "strict + 快照缝形状不符必须 fail-closed")
+  assert.equal(wrongShape.code, "STRICT_READ_ONLY")
+  assert.ok(String(wrongShape.changeCheck.snapshotError).includes("deps.snapshotFs"),
+    "形状不符必须点名注入缝（不得静默回落到缺省面）：" + wrongShape.changeCheck.snapshotError)
 })
 
 test("T49-15e strictReadOnly：before/after 快照 kind 不一致 ⇒ 非 strict 告警 / strict fail-closed", async () => {
@@ -1817,9 +1900,29 @@ test("T49-26 干净根/链接生命周期：零拷贝、仅 repo 链接、先删
     assert.equal(readFileSync(join(ws.linkPath, "package.json"), "utf8"), "{\"name\":\"p\"}", "链接可读项目文件")
     writeFileSync(join(ws.linkPath, "written.txt"), "ok")
     assert.ok(existsSync(join(project, "written.txt")), "通过链接写入应落到真实项目")
-    const err = cleanupAntigravityWorkspace(ws)
+    // ★ t-28 #3（t-27 代码评审 🟡 #3）：**正常清理腿**的顺序也必须可观测。设计档 §10 的 T49-26
+    //   变异自证写「反序删除 ⇒ 红」，但旧实现里 cleanupAntigravityWorkspace 没有注入缝、测试只在
+    //   启动清扫腿注入探针 ⇒ 把清理腿改成「先 rm 根」后该腿仍然绿（Node 的 rm 只删 reparse point、
+    //   不跟随链接）。现在清理腿与启动清扫**共用同一条同步 fs 注入缝**（deps.sweepFs），并断言「先删链接、
+    //   后删根」。变异自证：把 discardCleanRoot 改成先 rmSync(root) ⇒ 链接已随根消失 ⇒ 探针只剩
+    //   rmSync ⇒ 本组红。
+    const cleanupCalls = []
+    const cleanupFs = {
+      readdirSync: (...a) => readdirSync(...a),
+      statSync: (...a) => statSync(...a),
+      lstatSync: (...a) => lstatSync(...a),
+      rmSync: (...a) => { cleanupCalls.push("rmSync:" + basename(a[0])); return rmSync(...a) },
+      rmdirSync: (...a) => { cleanupCalls.push("rmdirSync:" + basename(a[0])); return rmdirSync(...a) },
+      unlinkSync: (...a) => { cleanupCalls.push("unlinkSync:" + basename(a[0])); return unlinkSync(...a) },
+    }
+    const err = cleanupAntigravityWorkspace(ws, { sweepFs: cleanupFs })
     assert.equal(err, null)
     assert.equal(existsSync(ws.tempRoot), false, "干净根必须被清除")
+    const cleanupLinkIdx = cleanupCalls.findIndex((c) => c === "rmdirSync:repo" || c === "unlinkSync:repo")
+    const cleanupRootIdx = cleanupCalls.indexOf("rmSync:" + basename(ws.tempRoot))
+    assert.ok(cleanupLinkIdx >= 0, "清理腿必须先删 repo 链接：" + JSON.stringify(cleanupCalls))
+    assert.ok(cleanupRootIdx > cleanupLinkIdx,
+      "清理腿必须「先删链接、再删干净根」（§6.3；反序 ⇒ 本组红）：" + JSON.stringify(cleanupCalls))
     assert.ok(existsSync(join(project, "package.json")), "清理不得删到真实项目")
     assert.ok(existsSync(join(project, "written.txt")), "链接目标不得被递归删除")
   } finally {
@@ -1849,6 +1952,12 @@ test("T49-26 干净根/链接生命周期：零拷贝、仅 repo 链接、先删
     // olderThanMs=0 = 清扫全部本插件干净根（测试注入的「陈旧」语义）
     assert.ok(sweepStaleAntigravityRoots({}, { tmpDir: tmpRoot, olderThanMs: 0 }) >= 1)
     assert.equal(existsSync(fresh), false, "olderThanMs=0 时新鲜目录也属清扫面")
+    // ★ t-28 #7（t-27 代码评审 🔵 #7）：同步/异步两种 fs 面**不得混用**——把异步快照形状喂给
+    //   启动清扫面（deps.sweepFs）必须 fail-closed 抛错，绝不静默回落到缺省面（旧实现两处同叫
+    //   deps.fs：异步形状进同步面 ⇒ 只被 try/catch 静默跳过，读数不可信）。变异自证：删掉
+    //   sweepFsOf 的形状校验 ⇒ 本腿红（不再抛）。
+    assert.throws(() => sweepStaleAntigravityRoots({ sweepFs: { readdir: async () => [], stat: async () => ({}) } },
+      { tmpDir: tmpRoot, olderThanMs: 0 }), /deps\.sweepFs/, "异步快照形状喂给同步清扫面 ⇒ 必须 fail-closed")
 
     // ★ t-26 #3（t-25 代码评审 🔵 #3）：**悬挂链接**的启动清扫必须先删链接再递归删根。
     //   existsSync 跟随链接 ⇒ 悬挂 junction / 符号链接（目标不存在）返回 false，旧实现因此跳过
@@ -1878,7 +1987,7 @@ test("T49-26 干净根/链接生命周期：零拷贝、仅 repo 链接、先删
       rmdirSync: (...a) => { sweepCalls.push("rmdirSync:" + basename(a[0])); return rmdirSync(...a) },
       unlinkSync: (...a) => { sweepCalls.push("unlinkSync:" + basename(a[0])); return unlinkSync(...a) },
     }
-    const sweptDangling = sweepStaleAntigravityRoots({ fs: probeFs }, { tmpDir: tmpRoot, olderThanMs: 24 * 3600 * 1000 })
+    const sweptDangling = sweepStaleAntigravityRoots({ sweepFs: probeFs }, { tmpDir: tmpRoot, olderThanMs: 24 * 3600 * 1000 })
     assert.equal(sweptDangling, 1, "悬挂链接的陈旧干净根必须被清扫：" + JSON.stringify(sweepCalls))
     assert.equal(existsSync(danglingRoot), false, "清扫后干净根必须消失")
     const linkCallIdx = sweepCalls.findIndex((c) => c === "rmdirSync:repo" || c === "unlinkSync:repo")
@@ -1935,6 +2044,65 @@ test("T49-26 干净根/链接生命周期：零拷贝、仅 repo 链接、先删
     assert.ok(String(bogusWs.reason).includes("不是符号链接"), "失败原因必须点名「不是符号链接」：" + bogusWs.reason)
     assert.equal(existsSync(bogusRoot), false, "fail-closed 必须立刻清理干净根（不留实体 repo）")
   } finally { rmTmp(bogusProject) }
+
+  // ★ t-28 #1：**链接创建抛错但条目已落盘**（部分创建）时，fail-closed 必须**先删链接、再删根**
+  //   ——旧实现直接 `rmSync(root)`，repo 条目连同干净根一起被递归删除（§6.3 禁止的反序；此刻条目
+  //   可能已是指向真实项目的链接）。注入 fs 探针记录顺序，断言 removeRepoLink 真的先跑。
+  const partialProject = mkTmp("thincoder-ag-partial-")
+  let partialRoot = null
+  const partialCalls = []
+  const partialFs = {
+    readdirSync: (...a) => readdirSync(...a),
+    statSync: (...a) => statSync(...a),
+    lstatSync: (...a) => lstatSync(...a),
+    rmSync: (...a) => { partialCalls.push("rmSync:" + basename(a[0])); return rmSync(...a) },
+    rmdirSync: (...a) => { partialCalls.push("rmdirSync:" + basename(a[0])); return rmdirSync(...a) },
+    unlinkSync: (...a) => { partialCalls.push("unlinkSync:" + basename(a[0])); return unlinkSync(...a) },
+  }
+  const partialWs = prepareAntigravityWorkspace({
+    osPlatform: process.platform,
+    sweepFs: partialFs,
+    symlinkSync: (target, at, type) => {
+      partialRoot = dirname(at)
+      symlinkSync(target, at, type)
+      throw new Error("boom after link created")
+    },
+  }, "disable", partialProject)
+  try {
+    assert.equal(partialWs.ok, false, "链接创建抛错 ⇒ 必须 fail-closed：" + JSON.stringify(partialWs))
+    assert.ok(String(partialWs.reason).includes("repo 链接创建失败"), partialWs.reason)
+    const partialLinkIdx = partialCalls.findIndex((c) => c === "rmdirSync:repo" || c === "unlinkSync:repo")
+    const partialRootIdx = partialCalls.indexOf("rmSync:" + (partialRoot ? basename(partialRoot) : "?"))
+    assert.ok(partialLinkIdx >= 0, "已落盘的 repo 条目必须先被删除：" + JSON.stringify(partialCalls))
+    assert.ok(partialRootIdx > partialLinkIdx,
+      "链接创建失败分支也必须「先删链接、再删根」：" + JSON.stringify(partialCalls))
+    assert.equal(existsSync(partialRoot), false, "链接删掉后干净根必须被清除")
+  } finally { rmTmp(partialProject) }
+
+  // ★ t-28 #1（t-27 代码评审 🟡 #1）负控：**链接条目删不掉**（实体目录且非空）时，两条 fail-closed
+  //   分支必须**保留干净根**（留给 24h 启动清扫重试），绝不先递归删根。旧实现是裸
+  //   `rmSync(root, {recursive:true})`——先删根、且根本没删 repo 条目（§6.3 禁止的反序）。
+  //   变异自证：把 failClosed 改回裸 rmSync(root) ⇒ 根被删 ⇒ 本组红。
+  const stuckProject = mkTmp("thincoder-ag-stuck-")
+  let stuckRoot = null
+  const stuckWs = prepareAntigravityWorkspace({
+    osPlatform: "win32",
+    symlinkSync: (target, at) => {
+      stuckRoot = dirname(at)
+      mkdirSync(at)
+      writeFileSync(join(at, "copy.txt"), "copied")
+    },
+  }, "disable", stuckProject)
+  try {
+    assert.equal(stuckWs.ok, false, "非链接且删不掉的 repo 条目 ⇒ 必须 fail-closed：" + JSON.stringify(stuckWs))
+    assert.ok(String(stuckWs.reason).includes("不是符号链接"), stuckWs.reason)
+    assert.ok(String(stuckWs.reason).includes("未能完全清理"),
+      "链接条目删不掉时必须点名残留（绝不静默）：" + stuckWs.reason)
+    assert.equal(existsSync(stuckRoot), true, "链接删不掉时不得递归删根（保留给 24h 启动清扫）")
+  } finally {
+    if (stuckRoot) rmTmp(stuckRoot)
+    rmTmp(stuckProject)
+  }
 })
 
 // ————————————— 可执行解析：.cmd shim 拒绝 / 标签 —————————————
@@ -2581,6 +2749,11 @@ test("T49-22b normalizeAntigravityRepoPath 形态表：disable 归一 / respect 
     assert.equal(normalizeAntigravityRepoPath("./lib/a.js"), "lib/a.js")
     assert.equal(normalizeAntigravityRepoPath(join(cwd, "lib", "a.js"), { cwd, disabled: true }), "lib/a.js",
       "disabled 下项目根内的绝对路径必须转相对")
+    // ★ t-28 #8（t-27 代码评审 🔵 #8）：项目根内**真有 repo/ 子目录**时的绝对路径——先换算成项目根
+    //   相对（repo/lib/a.js），**不得**再被 repo/ 前缀剥离剥成 lib/a.js（旧实现两段叠加 ⇒ touched
+    //   簿记指向错文件）。变异自证：把 disable 分支的剥离条件改回无条件 ⇒ 本腿红。
+    assert.equal(normalizeAntigravityRepoPath(join(cwd, "repo", "lib", "a.js"), { cwd, disabled: true }), "repo/lib/a.js",
+      "绝对路径换算后不得再剥 repo/ 前缀（项目真有 repo/ 子目录时那是真实路径）")
     const tempRepro = join(tmpdir(), "thincoder-antigravity-x", "repo", "lib", "a.js")
     assert.equal(normalizeAntigravityRepoPath(tempRepro, { cwd, disabled: true }), "lib/a.js",
       "干净根视角的绝对路径必须取 repo/ 之后的部分")
