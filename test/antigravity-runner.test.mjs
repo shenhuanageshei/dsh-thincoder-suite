@@ -136,6 +136,15 @@
 //      `__skipVersionProbeForTests`（生产调用点禁止传；T49-16 同步）；③ T49-10 前的注释与夹具
 //      对齐（idle 合法值是 §4.1 下界 15000，60 只作 T49-11 的非法值负控）。
 //   ⇒ 顶层用例数**不变（75）**（台账 docs/test-lifecycle.md §三 计数格因此不动）。
+// ★ t-35（2026-12-08，修 t-34 代码评审的两条代码项 #3/#4；文档项 #1/#2/#5 归父侧）：
+//   ③ 版本探测的 `timer.unref` 改**判空 + 判类型**（注入/自定义 deps.setTimeout 返回 undefined / null
+//      时不再在 Promise executor 内抛 TypeError ⇒ probeAntigravity 不再 reject）——T49-32 补三档
+//      计时器形态（undefined / null / 原始值 42）的腿，含「注入计时器真的被走到」的前置计数断言；
+//   ④ fin 的清理分支只在**有 pid** 时追加「可能有残留进程（pid …）」——无 pid 的假子进程 + killTree
+//      失败时只写「进程树终止失败」（t-33 #7 在 guard / 模型发现两条路径上立的同一纪律）——T49-38
+//      补一条无 pid 的腿（两条否定断言：无「可能有残留进程」、无占位 `pid ?`）。
+//   ⇒ 顶层用例数**不变（75）**——两条都是既有用例内的腿（台账 docs/test-lifecycle.md §三 计数格
+//   因此不动；T-E19 档清单面不变——无新增档）。
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
@@ -2713,6 +2722,33 @@ test("T49-32 版本探测：解析 >=1.5 成功；过低失败；第二次走缓
     : {}))
   const vLate = await probeAntigravity({ spawn: lateSp.spawn, platform: "linux", env: { PATH: "" } }, "agy-late-version")
   assert.deepEqual(vLate, { ok: true, version: "1.5.24" }, "exit 之后冲刷的 stdout 必须计入（close 结算）")
+
+  // ★ t-35 #3（t-34 代码评审 🔵 #3）：`timer.unref` 的**判空 + 判类型**。注入/自定义的
+  //   `deps.setTimeout` 返回 undefined / null 时，旧实现 `if (timer.unref) …` 会在 **Promise executor
+  //   内**抛 TypeError ⇒ probeAntigravity 直接 **reject**（直接调用方拿到 rejection 而不是
+  //   {ok:false,error}；runAntigravityTask 的 try/catch 只兜住了症状）。现在与
+  //   discoverAntigravityModels / watchdog / idleTimer 同形：只有真带 unref 函数才调用。
+  //   变异自证：把该行改回 `if (timer.unref) timer.unref()` ⇒ undefined / null 两档在「不得 reject」上红。
+  for (const oddTimer of [undefined, null, 42]) {
+    _resetAntigravityCachesForTests()
+    let timerCalls = 0
+    const spOdd = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : {}))
+    let timerRejection = null
+    let vOdd = null
+    try {
+      vOdd = await probeAntigravity({
+        spawn: spOdd.spawn, platform: "linux", env: { PATH: "" },
+        setTimeout: () => { timerCalls += 1; return oddTimer },
+      }, "agy")
+    } catch (e) { timerRejection = e }
+    assert.equal(timerRejection, null, "注入计时器返回 " + String(oddTimer)
+      + " 时 probeAntigravity 不得 reject（旧实现 `if (timer.unref)` 在 executor 内抛 TypeError）："
+      + (timerRejection && timerRejection.message))
+    // 防空转：注入的计时器面必须**真的**被走到（不走到就不可能触达 unref 那一行）。
+    assert.equal(timerCalls, 1, "注入的 deps.setTimeout 必须被调用一次（否则本节空转）：" + timerCalls)
+    assert.equal(vOdd.ok, true, "计时器形态不影响读数：" + JSON.stringify(vOdd))
+    assert.equal(vOdd.version, "1.5.24", "读数必须是解析出的版本：" + JSON.stringify(vOdd))
+  }
 })
 
 // ═══════════════ 集成腿：四个机制入口 ═══════════════
@@ -3189,6 +3225,37 @@ test("T49-38 CLEANUP_FAILED：killTree 失败保住原失败码；清理失败 �
   assert.equal(envKill.code, "TIMEOUT", "已结算的失败码不得被清理失败覆写（旧实现 ⇒ CLEANUP_FAILED）：" + envKill.code)
   assert.ok(String(envKill.diagnostics).includes("进程树终止失败"), "清理失败必须写进诊断：" + envKill.diagnostics)
   assert.ok(String(envKill.diagnostics).length <= 4000, "诊断仍须 ≤4000（旧实现只拼接不截断）")
+
+  // ①b ★ t-35 #4（t-34 代码评审 🔵 #4）：**无 pid** 的任务子进程 + killTree 失败 ⇒ 诊断只写
+  //   「进程树终止失败」，**不得**追加「可能有残留进程（pid ?）」——t-33 #7 在 guard
+  //   （runGuardedTaskExecutor）与模型发现两条路径上立的同一纪律，fin 的清理分支此前未同口径。
+  //   真实 ChildProcess 恒有 pid，故仅注入面可达：killTree 对无 pid 的 child 短路 resolve false
+  //   ⇒ killFailed=true，旧实现于是写出占位 pid「?」，把一次注入面失败误诊成「有孤儿进程要查」。
+  //   变异自证：恢复无条件的「可能有残留进程（pid …）」拼接 ⇒ 下面两条否定断言红。
+  _resetAntigravityCachesForTests()
+  const spNoPid = makeSpawn((args) => (args.includes("--version")
+    ? { events: [{ data: "1.5.24\n" }] }
+    : { events: [], hang: true }))
+  const fakeNoPid = makeFakeTimers()
+  const noPidDeps = baseDeps((file, args, options) => {
+    const ch = spNoPid.spawn(file, args, options)
+    // 任务子进程**不带 pid**（killTree 因此短路返回 false——没有可杀的东西）。
+    if (args.includes("--input-format")) delete ch.pid
+    return ch
+  }, { ...fakeNoPid.deps })
+  const runNoPid = runAntigravityTask(noPidDeps, {
+    taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 60000,
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+  })
+  await pumpUntil(() => !!fakeNoPid.pendingTimeout(60000), "T49-38 无 pid：墙钟定时器已武装")
+  await fakeNoPid.fire(fakeNoPid.pendingTimeout(60000))
+  const envNoPid = await settleWithin(runNoPid, 10000, "T49-38 无 pid 墙钟点火")
+  const diagNoPid = String(envNoPid.diagnostics)
+  assert.equal(envNoPid.code, "TIMEOUT", "无 pid 的 kill 失败同样不得覆写已结算的 TIMEOUT：" + diagNoPid)
+  assert.ok(diagNoPid.includes("进程树终止失败"), "kill 失败仍须如实写进诊断：" + diagNoPid)
+  assert.ok(!diagNoPid.includes("可能有残留进程"),
+    "无 pid 时不得写「可能有残留进程」（旧实现写出 pid ?，读者会去查一个从未存在的孤儿）：" + diagNoPid)
+  assert.ok(!diagNoPid.includes("pid ?"), "无 pid 时诊断不得出现占位 pid ?：" + diagNoPid)
 
   // ② 成功结算 + 干净根清理失败 ⇒ CLEANUP_FAILED（§5.1 Killing→Failed / §7.1 的「终止/清理失败」）。
   _resetAntigravityCachesForTests()
