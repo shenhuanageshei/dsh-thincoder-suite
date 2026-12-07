@@ -16,6 +16,8 @@ import {
   advisorGroupKey, resolveAdvisorRoute, resolveIncludeProjectGuide, resolveSendPurpose,
   runAdvisorConfigTool, runAdvisorToolLoop, isApprovalVerdict, runAdvisorReview,
   parseVerdict, hasUnresolvedBlockingRow, designApprovalCode,
+  // t-13 #9：硬停解除判据的单点（配置指纹）——直接断言 antigravityCli 被纳入。
+  advisorRouteFingerprint,
 } from "../lib/advisor.mjs"
 import { buildAdvisorUserMessage } from "../lib/advisor-msgs.mjs"
 import { sessionState, dropSession } from "../lib/state.mjs"
@@ -510,6 +512,27 @@ test("T11: resolution chain fallback; all rings missing → no LLM route availab
   const out = await runAdvisorReview({ llm: {} }, { agent, config: {}, reviewType: "code", paths: ["package.json"] })
   assert.ok(out.includes("no LLM route available"), out)
   dropSession("t11-no-route")
+
+  // t-13 #9（第五轮评审 🔵 #9）：硬停指纹必须覆盖 antigravityCli（model/effort/executable/proxyUrl）
+  // ——antigravity 路由消费该节；旧指纹只序列化 advisor / codexCli / override / agent 路由 ⇒
+  // 只改 antigravityCli 时硬停不会按文案「配置变更」解除。
+  const agBase = {
+    advisor: { round1: { runner: { kind: "antigravity-cli", model: "m" } } },
+    codexCli: { executable: "codex" },
+    antigravityCli: {
+      model: "gemini-a", effort: "high", executable: "agy",
+      proxyUrl: "http://127.0.0.1:7897", proxyProbeTimeoutMs: 1500,
+    },
+  }
+  const agentRoute = { provider: "ap", model: "am" }
+  const fpBase = advisorRouteFingerprint(agBase, null, agentRoute)
+  assert.equal(fpBase, advisorRouteFingerprint({ ...agBase, antigravityCli: { ...agBase.antigravityCli } }, null, agentRoute),
+    "同一 antigravityCli（浅拷贝）⇒ 指纹不变")
+  for (const patch of [{ model: "gemini-b" }, { effort: "low" }, { executable: "C:/tools/agy.exe" }, { proxyUrl: "http://127.0.0.1:7898" }]) {
+    const changed = { ...agBase, antigravityCli: { ...agBase.antigravityCli, ...patch } }
+    assert.notEqual(advisorRouteFingerprint(changed, null, agentRoute), fpBase,
+      "只改 antigravityCli." + Object.keys(patch)[0] + " 必须改变硬停指纹（否则配置变更不解除硬停）")
+  }
 })
 
 // ————————————— T12 legacy 与 round1 共存 —————————————

@@ -461,11 +461,31 @@ test("T49-9 无 result 事件 ⇒ PROTOCOL_ERROR + stdout/stderr 尾部", async 
   assert.equal(env.code, "PROTOCOL_ERROR")
   assert.ok(env.diagnostics.includes("no result event"), env.diagnostics)
   assert.ok(env.diagnostics.includes("stderr-tail-42"), "stderr 尾部必须可见：" + env.diagnostics)
+
+  // t-13 #6（第五轮评审 🔵 #6）：成功状态是**精确闭集 SUCCESS**（设计档 §4.5）——OK / SUCCEEDED /
+  // 小写 success / 任何未知 status 都必须 PROTOCOL_ERROR；旧实现把 OK/SUCCEEDED 当成功
+  // （带 error 的 OK 信封 fail-open），并且 toUpperCase 归一还会接受小写写法。
+  for (const status of ["OK", "SUCCEEDED", "success", "success-ish"]) {
+    _resetAntigravityCachesForTests()
+    const spFake = makeSpawn((args) => (args.includes("--version")
+      ? { events: [{ data: "1.5.24\n" }] }
+      : { events: [{ data: JSON.stringify({ event: "result", status, response: "looks-fine", error: "not in the closed set" }) + "\n" }] }))
+    const envFake = await runAntigravityTask(baseDeps(spFake.spawn), {
+      taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
+      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+    })
+    assert.equal(envFake.ok, false, "status=" + status + " 不得判成功（fail-open 回归）")
+    assert.equal(envFake.code, "PROTOCOL_ERROR", "status=" + status + " 必须走 PROTOCOL_ERROR")
+    assert.ok(envFake.diagnostics.includes("unrecognized result.status"), envFake.diagnostics)
+  }
 })
 
 // ————————————— T49-10：墙钟超时 —————————————
 
-test("T49-10 墙钟超时 ⇒ kill + TIMEOUT + 最后事件", async () => {
+// t-13 #12（第五轮评审 🔵 #12）：两条腿依赖真实计时器（timeoutMs 80 / idle 60+2000），
+// 若看门狗被改坏，缺 test 级上界会**挂死整个套件**。上界 30s 远大于实际结算（毫秒级），
+// 只把「永不结算」变成干净红——行为零改动。
+test("T49-10 墙钟超时 ⇒ kill + TIMEOUT + 最后事件", { timeout: 30000 }, async () => {
   _resetAntigravityCachesForTests()
   const sp = makeSpawn((args) => (args.includes("--version")
     ? { events: [{ data: "1.5.24\n" }] }
@@ -474,7 +494,7 @@ test("T49-10 墙钟超时 ⇒ kill + TIMEOUT + 最后事件", async () => {
     taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 80,
     runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
   })
-  assert.equal(env.code, "TIMEOUT", "墙钟到点必须结算（挂死会让本用例超时，不设墙钟上界）")
+  assert.equal(env.code, "TIMEOUT", "墙钟到点必须结算（{timeout:30000} 只是防挂死上界，不参与判定）")
   const taskCall = sp.calls.filter((c) => c.args.includes("--input-format"))[0]
   assert.ok(taskCall, "任务子进程存在")
   assert.ok(env.diagnostics.includes("timeoutMs=80"), env.diagnostics)
@@ -482,7 +502,7 @@ test("T49-10 墙钟超时 ⇒ kill + TIMEOUT + 最后事件", async () => {
 
 // ————————————— T49-11：空闲超时 —————————————
 
-test("T49-11 空闲超时：有活动后静默触发（TIMEOUT，人话写空闲超时）", async () => {
+test("T49-11 空闲超时：有活动后静默触发（TIMEOUT，人话写空闲超时）", { timeout: 30000 }, async () => {
   _resetAntigravityCachesForTests()
   const sp = makeSpawn((args) => (args.includes("--version")
     ? { events: [{ data: "1.5.24\n" }] }
@@ -515,6 +535,27 @@ test("T49-12 abort ⇒ kill + ABORTED", async () => {
   ctrl.abort(new Error("user cancel"))
   const env = await p
   assert.equal(env.code, "ABORTED")
+
+  // t-13 #7（第五轮评审 🔵 #7）：abort 在 **beforeSnap 期间**到达 ⇒ spawn 前必须再查一次：
+  // 零任务子进程 + 干净根被清理（旧实现会起一个已取消的任务子进程，直到运行期才 kill）。
+  _resetAntigravityCachesForTests()
+  const spSnapAbort = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : { events: [], hang: true }))
+  const ctrlSnap = new AbortController()
+  const rootsBefore = new Set(readdirSync(tmpdir()).filter((n) => String(n).startsWith("thincoder-antigravity-")))
+  const envSnapAbort = await runAntigravityTask(baseDeps(spSnapAbort.spawn, {
+    snapshotWorkspace: async () => {
+      ctrlSnap.abort(new Error("abort during before snapshot"))
+      return { ok: true, kind: "fs", files: {}, partial: false }
+    },
+  }), {
+    taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 20000, signal: ctrlSnap.signal, changeCheck: true,
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+  })
+  assert.equal(envSnapAbort.code, "ABORTED", envSnapAbort.diagnostics)
+  assert.equal(spSnapAbort.calls.filter((c) => c.args.includes("--input-format")).length, 0,
+    "beforeSnap 期间 abort ⇒ 不得再起任务子进程")
+  const leakedRoots = readdirSync(tmpdir()).filter((n) => String(n).startsWith("thincoder-antigravity-") && !rootsBefore.has(n))
+  assert.deepEqual(leakedRoots, [], "abort 后不得残留干净根：" + leakedRoots.join(","))
 })
 
 // ————————————— T49-13：并发上限 —————————————
@@ -665,6 +706,24 @@ test("T49-14 改动检查：git/fs 快照 diff + scope + denied_actions 三层�
     // 第四轮修复（🔵 #8 收口）：formatChangeWarning 自己渲染 partial/truncated（不再由 adapter 拼接）。
     const partialWarn = formatChangeWarning([], [], [], { partial: true })
     assert.ok(partialWarn.includes("partial") && partialWarn.includes("截断"), partialWarn)
+
+    // t-13 #13（第五轮评审 🔵 #13）：git 腿的两次调用（status + rev-parse --show-prefix）共享
+    // 同一个截止时间——旧实现各给 timeoutMs ⇒ 快照最长约 10s（设计档 §8.1 写的是 5s）。
+    const gitTimeouts = []
+    const shared = await snapshotWorkspace({
+      platform: "linux",
+      execFile: async (_cmd, args, opts) => {
+        gitTimeouts.push(opts?.timeout)
+        if (args.includes("--show-prefix")) return ""
+        await new Promise((r) => setTimeout(r, 10)) // 模拟 status 已消耗一小段预算
+        return ""
+      },
+    }, { cwd, timeoutMs: 5000 })
+    assert.equal(shared.kind, "git")
+    assert.equal(gitTimeouts.length, 2, "git 腿恰好两次调用")
+    assert.equal(gitTimeouts[0], 5000, "第一次调用拿完整预算")
+    assert.ok(gitTimeouts[1] > 0 && gitTimeouts[1] < gitTimeouts[0],
+      "第二次调用必须拿剩余预算（共享截止时间），实测 " + gitTimeouts[1])
   } finally { rmTmp(cwd) }
 })
 
@@ -859,6 +918,22 @@ test("T49-17 模型列表解析（id/name）+ TTL 缓存 + 失败面不抛", asy
   )
   assert.equal(dBadUrl.code, "PROXY_UNREACHABLE")
   assert.equal(spBadUrl.calls.length, 0, "URL 不可解析 ⇒ 零 spawn")
+
+  // t-13 #10（第五轮评审 🔵 #10）：探活抛错不得逃逸成端点 500——模型发现必须回落
+  // {ok:false, code, error} 信封（设计档 §4.8），且仍是零子进程。
+  _resetAntigravityCachesForTests()
+  const spThrowProbe = makeSpawn(() => ({ events: [{ data: "m1\tM1\n" }] }))
+  const dThrowProbe = await discoverAntigravityModels(
+    {
+      spawn: spThrowProbe.spawn, platform: "linux", env: { PATH: "" }, config: {},
+      probeProxy: async () => { throw new Error("probe boom") },
+    },
+    { executable: "agy" },
+  )
+  assert.equal(dThrowProbe.ok, false, "探活抛错不得判成功")
+  assert.equal(dThrowProbe.code, "PROXY_UNREACHABLE", "探活失败属于代理门失败：" + JSON.stringify(dThrowProbe))
+  assert.ok(String(dThrowProbe.error).includes("probe boom"), "抛错原文必须可见：" + dThrowProbe.error)
+  assert.equal(spThrowProbe.calls.length, 0, "探活抛错 ⇒ models 发现零 spawn")
 })
 
 // ————————————— T49-25 / T49-26：agentsMdPolicy + 干净根/链接生命周期 —————————————
@@ -1414,6 +1489,16 @@ test("T49-24 配置面：antigravityCli 白名单/合并/PUT 校验 + 设置页�
   assert.equal(validateGlobalUserConfig({ antigravityCli: { idleTimeoutMs: ANTIGRAVITY_IDLE_MIN_MS } }, []).ok, true)
   assert.equal(validateGlobalUserConfig({ antigravityCli: { idleTimeoutMs: ANTIGRAVITY_IDLE_MIN_MS - 1 } }, []).ok, false)
   assert.equal(validateGlobalUserConfig({ antigravityCli: { idleTimeoutMs: ANTIGRAVITY_TIMEOUT_MAX_MS + 1 } }, []).ok, false)
+
+  // t-13 #11（第五轮评审 🔵 #11）：PUT 的 effort 必须**先 trim** 再判枚举（运行时
+  // resolveAntigravityCliGlobals 用的是 raw.effort.trim()）——否则手编配置 " high " 运行时可用、
+  // PUT 却 400，两面口径不一致。
+  const trimmedEffort = validateGlobalUserConfig({ antigravityCli: { effort: "  high  " } }, [])
+  assert.equal(trimmedEffort.ok, true, JSON.stringify(trimmedEffort.errors))
+  assert.equal(trimmedEffort.sanitized.antigravityCli.effort, "high", "落库必须是 trim 后的值")
+  const badTrimmedEffort = validateGlobalUserConfig({ antigravityCli: { effort: " high-x " } }, [])
+  assert.equal(badTrimmedEffort.ok, false, "trim 后不在枚举内仍必须拒绝")
+  assert.ok(badTrimmedEffort.errors.some((e) => e.includes("effort")), JSON.stringify(badTrimmedEffort.errors))
 
   const merged = mergeGlobalConfig(
     { antigravityCli: { proxyUrl: "http://base:1", model: "base-model" } },

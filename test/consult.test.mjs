@@ -741,12 +741,52 @@ async function b15RobustnessChecks() {
   assert.ok(!dLong.includes("\u0000"), "§9：控制字符清洗")
   assert.equal(dLong, composeConsultDigest(synthetic), "纯函数幂等（同输入同输出）")
 
-  // 修复（🟡 #5）：changeChecks 存在但零变化（changed/denied 空、warning 为 null）时，
-  // digest 不得宣告「工作区发生变化」；有变化时才出现该段。
+  // 修复（🟡 #5 · t-13 分层）：changeChecks 存在但零变化（changed/denied 空、warning 为 null）时，
+  // digest **不得宣告**「工作区发生变化」——分层后段头可以出现（兜底层 label「改动检查告警」），
+  // 但「仓变了」这句话只属于确有 changed 文件的层。子会话 warning 原文则以 `warning: …` 形态可见。
   const noChangeDigest = composeConsultDigest({ ...synthetic, changeChecks: [{ model: "antigravity:m", check: { enabled: true, changed: [], scopeChanged: [], deniedActions: [], warning: null } }] })
-  assert.ok(!noChangeDigest.includes("[change check]"), "零变化不得打印 work changed 段：" + noChangeDigest.slice(0, 400))
+  assert.ok(!noChangeDigest.includes("工作区发生变化"), "零变化不得宣告工作区发生变化（段头可以出现、claim 不行）：" + noChangeDigest.slice(0, 400))
+  assert.ok(!noChangeDigest.includes("只读机制期间工作区发生变化"), "零变化不得打印 changed 层标题：" + noChangeDigest.slice(0, 400))
+  // warning 可见 ≠ 宣告变化：warning 原文里带 "work changed" 也不得被升格成「仓变了」。
+  const zeroChangeWithWarning = composeConsultDigest({ ...synthetic, changeChecks: [{ model: "antigravity:m", check: { enabled: true, changed: [], scopeChanged: [], deniedActions: [], warning: "child warning: work changed", partial: false, snapshotError: null } }] })
+  assert.ok(zeroChangeWithWarning.includes("warning: child warning: work changed"), "子会话 warning 原文必须以 `warning: ` 形态进 digest：" + zeroChangeWithWarning.slice(0, 500))
+  assert.ok(!zeroChangeWithWarning.includes("工作区发生变化"), "warning 可见不得升格成工作区变化宣告：" + zeroChangeWithWarning.slice(0, 500))
   const changedDigest = composeConsultDigest({ ...synthetic, changeChecks: [{ model: "antigravity:m", check: { enabled: true, changed: [{ status: "M", path: "a.js" }], scopeChanged: [], deniedActions: [], warning: null } }] })
   assert.ok(changedDigest.includes("[change check]"), "有变化必须出现 digest 单段")
+  assert.ok(changedDigest.includes("只读机制期间工作区发生变化"), "有变化必须落在 changed 层标题：" + changedDigest.slice(0, 400))
+
+  // t-13 #5（第五轮评审 🟡 #5）：change-check 段必须**分层**——denied-only 不是「仓变了」，
+  // partial / 快照失败是「无法完整判断」，且 warning 原文必须进 digest（旧实现整段丢弃）。
+  const deniedOnly = composeConsultDigest({ ...synthetic, changeChecks: [{ model: "antigravity:m", check: { enabled: true, changed: [], scopeChanged: [], deniedActions: ["Bash"], warning: "denied-only warning text", partial: false, snapshotError: null } }] })
+  assert.ok(deniedOnly.includes("CLI 报告被拒绝的动作"), deniedOnly.slice(0, 500))
+  assert.ok(!deniedOnly.includes("工作区发生变化"), "denied-only 不得宣告工作区变化：" + deniedOnly.slice(0, 500))
+  assert.ok(deniedOnly.includes("denied-only warning text"), "warning 原文必须进 digest")
+  const partialDigest = composeConsultDigest({ ...synthetic, changeChecks: [{ model: "antigravity:m", check: { enabled: true, changed: [], scopeChanged: [], deniedActions: [], warning: "[thincoder-suite] 改动检查：工作区快照被截断（partial），本次无法完整判断变化", partial: true, snapshotError: null } }] })
+  assert.ok(partialDigest.includes("无法完整判断") && partialDigest.includes("截断"), partialDigest.slice(0, 500))
+  assert.ok(!partialDigest.includes("只读机制期间工作区发生变化"), "partial 不得被误报成确凿变化：" + partialDigest.slice(0, 500))
+  const snapFailDigest = composeConsultDigest({ ...synthetic, changeChecks: [{ model: "antigravity:m", check: { enabled: true, changed: [], scopeChanged: [], deniedActions: [], warning: "[thincoder-suite] 改动检查快照失败：boom —— 本次无法判断", partial: false, snapshotError: "boom" } }] })
+  assert.ok(snapFailDigest.includes("快照失败") && snapFailDigest.includes("boom"), snapFailDigest.slice(0, 500))
+  assert.ok(snapFailDigest.includes("snapshot_error: boom"), "snapshotError 必须点名：" + snapFailDigest.slice(0, 500))
+  const changedWithWarning = composeConsultDigest({ ...synthetic, changeChecks: [{ model: "antigravity:m", check: { enabled: true, changed: [{ status: "M", path: "a.js" }], scopeChanged: [], deniedActions: [], warning: "评审期间工作区发生变化（warning 原文）", partial: false, snapshotError: null } }] })
+  assert.ok(changedWithWarning.includes("工作区发生变化") && changedWithWarning.includes("warning: 评审期间工作区发生变化"),
+    "changed 场景的 warning 原文必须进 digest：" + changedWithWarning.slice(0, 500))
+
+  // t-13 #8（第五轮评审 🔵 #8）：崩溃兜底的回复标签必须与候选（session.models）同源——
+  // antigravity 行缺省 model 时回落到 antigravityCli.model（旧实现 label(m) ⇒ antigravity:default）。
+  const h4 = makeDeps({
+    subagents: sub,
+    config: { consultModels: [{ runner: { kind: "antigravity-cli" } }], antigravityCli: { model: "gemini-x" }, consultTimeoutMs: 5000 },
+  })
+  try {
+    const badProblem = { toString() { throw new Error("problem toString boom") } }
+    const r4 = await startConsultSession(h4.deps, badProblem, undefined)
+    assert.equal(r4.models[0], "antigravity:gemini-x", "前置：候选标签回落到 antigravityCli.model")
+    const sess4 = sessOf(h4.state, r4.id)
+    await waitDigest(sess4)
+    assert.equal(sess4.replies[0]?.model, "antigravity:gemini-x",
+      "崩溃回复标签必须与候选/digest 同源：" + JSON.stringify(sess4.replies))
+    assert.ok(String(sess4.digest).includes("[1] antigravity:gemini-x — failed"), String(sess4.digest).slice(0, 400))
+  } finally { cleanup(h4.sessionId, h4.state) }
 
   // ③ 台账前向兼容（§9 升级类）：未知 ev 忽略、不报错；畸形行忽略
   const h3 = makeDeps({ subagents: sub })
