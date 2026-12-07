@@ -4,7 +4,7 @@
 count-marks: 项|处|条|档|值|步|腿
 -->
 
-> **状态**：设计初稿（2026-12-07）· 设计复评 PASS；#5/#8/#14/#15/#16 已补；待用户签字实施 · 未实施
+> **状态**：设计初稿（2026-12-07）· 已实施（2026-12-07；worktree 762/758，4 条 CRLF 既存）· 代码评审 PASS（8 条非阻断建议）· 待合并 main
 > **需求**：[2026-12-07-engineering-ledger-planning-requirements.md](2026-12-07-engineering-ledger-planning-requirements.md)
 > **来源**：backlog 批 52（上游 `plan_next` 约 740 行，不照搬）+ 用户 2026-12-06 裁定（v1 + 预留 v2 缝；升级防漂移 + 吸收任务台账）。
 > **基线**：`e05f0f0`（批 49 t-10 已合并）。
@@ -69,7 +69,7 @@ flowchart TD
 ```js
 export const PLANNING_CARD_MAX_LINES = 8      // 硬上限（4–8 行）
 export const PLANNING_CARD_MAX_CHARS = 1200   // 硬上限
-export function buildPlanningCard({ tasksView, signal = null, planningCall = null }) { ... }
+export function buildPlanningCard({ tasksView, sessionId, signal = null, planningCall = null }) { ... }
 ```
 
 - 输入：`readTasksView(ws)` 的结果；`signal` = { lastReview: "PASS|FAIL|...", lastDelivery: "...", trigger: "start|review|delivery|compaction|errors|interval" }（可空）；`planningCall` 仅 v2 使用。
@@ -96,7 +96,7 @@ export function buildPlanningCard({ tasksView, signal = null, planningCall = nul
 
 ### 2.4 软门（eng_coder）
 
-`lib/index.mjs` 的 `eng_coder` 执行体（`:1393` 附近）在派发前读 `readTasksView(ws)`：
+`lib/index.mjs` 的 `eng_coder` 执行体（`:1393` 附近）在**返回分支**读 `readTasksView(ws)`（§13#7；同步路径为运行后读数）：
 
 - 有“在做”项且 `check` 非空 ⇒ 零警告。
 - 无“在做”项或缺 `check` ⇒ **不拒绝**，在工具回执末尾追加一条警告：`⚠️ 当前没有“在做”的台账任务（或缺 check）——先 task_add/task_update 登记再派`；同时让便签的“当前”行显示同一事实。
@@ -118,7 +118,7 @@ export function buildPlanningCard({ tasksView, signal = null, planningCall = nul
 
 ### 4.1 `buildPlanningCard`
 
-- 签名：`buildPlanningCard({ tasksView, signal = null, planningCall = null }) -> string`。
+- 签名：`buildPlanningCard({ tasksView, sessionId, signal = null, planningCall = null }) -> string`。
 - 不抛：畸形 `tasksView`（malformed/空）⇒ 4 行兜底（“没有在做任务/没有待办/卡住无/完成线未写”）。
 - 行数/字符：先按优先级拼，超 8 行/1200 字符按 §2.2 丢行；最终 4–8 行、≤1200。
 - 纯函数：不写盘、不改模块状态、不调 `planningCall`（v1）。
@@ -137,7 +137,7 @@ export function buildPlanningCard({ tasksView, signal = null, planningCall = nul
 |---|---|---|
 | 每步/开局 | 便签按台账实时刷新 | `readTasksView` |
 | 评审 PASS/FAIL | FAIL ⇒ 写“别做：先处理评审未闭合项”；PASS ⇒ 省略该行 | 会话状态 `advisorRound/lastAdvisorOutput`（只读） |
-| eng 交付 | `signal.lastDelivery` 更新 | 既有交付状态（只读） |
+| eng 交付 | v2（v1 不启用，本仓无已证实持久源） | — |
 | 压缩后 | `signal.trigger="compaction"` | 既有会话状态 |
 | 连续错误 2 次 | `signal.trigger="errors"` | 既有错误计数 |
 | 每 N 轮 | `signal.trigger="interval"` | 既有轮次 |
@@ -234,11 +234,11 @@ v1 的“触发”只影响 `signal` 行，不新开调度；便签本身在工�
 
 ## §13 复评修订（2026-12-07，按 a 全修；本节覆盖前述冲突句）
 
-1. **#1 预算（🔴）**：保持**同一条 FR-3 单条 `systemPrompt.context`** 通道。标准模式整串 ≤ **512**（逐字不变）；工程模式 = 原 512 部分 + 规划便签（≤1200，含分隔符），总 ≤ **1712**；工程模式下原 512 部分为空串时，贡献 = 便签本身；标准模式空串语义不变。防漂移设计档 §5 FR-3 后置条件与腿 A-6 已同批改为分模式断言，该档列入 §8 受影响文件。
+1. **#1 预算（🔴）**：保持**同一条 FR-3 单条 `systemPrompt.context`** 通道。**以 §15#2 为准**：base（anti-drift ≤512 + 摘要 ≤768 = ≤1150，永不裁）+ 便签含分隔符 ≤1200；标准模式整串 ≤512；工程模式总 ≤1712；base 占用越大便签越短；base 空 ⇒ 便签本身；标准模式空串语义不变。防漂移设计档 §5 FR-3 后置条件与腿 A-6 同批同步，该档列入 §8 受影响文件。
 2. **#2 非目标**：防漂移档非目标 1 已加交叉引用——本批便签是 `readTasksView` 单一台账的**投影**，不是第二份 tracking；依据用户 2026-12-06 裁定。
 3. **#3 下限**：新增 `PLANNING_CARD_MIN_LINES = 4`；1–4 必需行永不丢；超限只丢可选 7→6→5；T52-6 断言 ≥4 且 ≤8。
 4. **#4 截断**：`check` ≤ **140** 字符、标题 ≤ **80**，超限加 `…`；T52-6 覆盖超长 check 仍 ≤1200 且保留完成线。
-5. **#5 signal**：v1 只使用**有来源**的字段——`lastReview`（会话状态 `advisorRound/lastAdvisorOutput`）、`lastDelivery`（既有交付状态）、`compaction`（既有压缩标记）、`interval`（既有轮次）；无来源 ⇒ **省略该行，不造数**。`errors`（连续错误 2 次）在 v1 **不启用**（本仓无已证实的错误计数），仅列为 v2 触发设计。“别做”行只有 `signal` 存在时才出：`lastReview = "FAIL"` ⇒ 固定写“先处理评审未闭合项”；`lastReview = "PASS"` ⇒ **省略该行**（不写无信息句）；`lastDelivery` 只在失败/未闭合时出。
+5. **#5 signal**：**v1 只启用 `lastReview`**（会话状态 `advisorRound/lastAdvisorOutput`）；`lastDelivery/compaction/interval` 明确为 **v2**（本仓无已证实的持久源），不保留双口径。“别做”行只有 `signal` 存在时才出：`lastReview = "FAIL"` ⇒ 固定写“先处理评审未闭合项”；`lastReview = "PASS"` ⇒ **省略该行**；`errors` 在 v1 不启用，仅 v2。
 6. **#6 v2 缝**：`buildPlanningCard` 保持**同步纯函数**；`planningCall` 是 async，必须在渲染路径**之外**异步预计算（结果落会话状态），便签同步读缓存。v2 启用需加“预计算 + 缓存 + 触发调度”三处改造；不声称零重构。
 7. **#7 软门**：在 `lib/index.mjs` 的 `eng_coder` 执行体返回分支实现（注册点 `:1393` 之后）；回执为现有字符串 + 既有 stages 结构，**不改 stages**；`ws` 取该会话的 agent cwd/工作区；解析失败 ⇒ 跳过（fail-open），不阻断派发。警告追加在回执末尾，T52-9 断言“含警告且仍成功”。
 8. **#8 当前项选择**：本会话 owner 的在做/已接手指账项，多条时取最近 claim 的 id；**台账目前没有 claim 时间戳（只有 createdAt/doneAt），不可派生 ⇒ 确定性兜底按 id 升序**；若未来补 claim timestamp 再改用“最近 claim”。无则“先 task_add 登记”。T52-1 覆盖。
@@ -257,3 +257,41 @@ v1 的“触发”只影响 `signal` 行，不新开调度；便签本身在工�
 - 台账读面：[2026-09-12-review-protocol-design.md](2026-09-12-review-protocol-design.md) / `lib/tasks.mjs`（task 台账）
 - 防漂移：[2026-10-14-anti-drift-design.md](2026-10-14-anti-drift-design.md)（开工接管/FR-3 注入）
 - 工程模式：`lib/prompts/engineering.md`；批 52 只补台账纪律与便签
+
+## §14 代码评审修订（2026-12-07，全修；本节覆盖前述冲突句）
+
+1. **#1 台账迁移（🔴）**：工程提示词把“转在做”改为真实路径——`task_done to="已接手"` → `task_done to="在做"`；评审 FAIL 用 `task_done to="卡住"`（或明确两跳）；状态句必须含 `已接手`。提示词不加文本锁（N-7），路径由设计/评审实读核对。
+2. **#2 只有 decision**：当前无 active、但 `decisions` 非空时，“下一步”写「先处理待决策项或登记新任务」，不写“没有待办”。
+3. **#3 预算**：`base` = 既有 FR-3 行（anti-drift ≤512 + 任务摘要 ≤768，合计 ≤1150，批 43 契约），其行内截断/审计句语义不变、**base 永不裁**；便签（含分隔符）≤1200；总 ≤1712；base 占用越大便签越短（仍只裁便签可选行 7→6→5，再按码点截断）；`base` 为空 ⇒ 贡献 = 便签；base 自身 ≥1712 属不可达防御，返回 base。
+4. **#4 软门**：只在已派发的成功回执追加警告；以 `Error:` 开头（工程关闭/令牌无效/预派发错误）原样返回；补负控。
+5. **#5 signal**：v1 **只启用 `lastReview`**；`lastDelivery/compaction/interval` 明确为 v2（§13#5 收窄），不得保留“设计说有源、代码说没源”的双口径。
+6. **#7 接线腿**：T52-9/10 增加 `eng_coder` execute 调用 `withPlanningGate(` 的静态接线断言（源码 wiring，不是提示词/文档文本锁）。
+7. **#8 注释**：`planningGateWarning` 的 catch 返回空串（fail-open），注释与实现一致。
+8. **#9 列表**：单行列表最多 3 项，其余以「…还有 N 项」收尾；写入合同。
+9. **#10 下一步**：与当前项一致按 id 升序（台账无 claim 时间戳）；写入合同。
+10. **#6 合并**：worktree→main 的协调项由父侧合并解决，不算代码缺陷。
+11. **测试**：T52-2/3/6/9/10/13 增补（decision-only、预算/审计句、软门错误、接线）；全量目标 762/758（4 条 CRLF 既存）。
+
+## §15 第二轮代码评审修订（2026-12-07，全修；覆盖冲突句）
+
+1. **#1 软门成功面**：只在已派发的成功回执追加；成功形态 = `eng_coder delivery:`（同步）或后台 jobs 派发回执；失败形态 = `Error:` / `eng_coder ended:` / `eng_coder failed to start:` / abort / 超时 / `eng_coder error:` 一律原样返回；T52-9 覆盖四类失败负控。
+2. **#2 预算公式**：`base` = anti-drift ≤512 + 摘要 ≤768 = **≤1150**（批 43 契约），**永不裁**；便签含分隔符 ≤1200；总 ≤1712；base 占用越大便签越短（只裁便签 7→6→5 再码点）；base 空 ⇒ 便签；base ≥1712 属不可达防御，返回 base。§13#1 的 512 陈述以本条为准；anti-drift §5/A-6/§6 同公式。
+3. **#3 v1 signal**：只启用 `lastReview`；§5 表的 `lastDelivery/compaction/interval` 与需求 US-2 的“交付”一半明确为 **v2**（本仓无已证实持久源）。
+4. **#4 提示词**：评审 FAIL 行补 `blockedBy`（external/self），与写门一致。
+5. **#5 fallback**：判空按桶——`tasks/active/blocked/decisions` 全空才走 4 行兜底。
+6. **#6 接线断言**：改行为断言（驱动 execute 的成功/失败回执）或放宽为“模块内出现 `withPlanningGate(` 调用”，不锁 `return` 前缀。
+7. **#7 状态行**：只留稳定事实；job id 放评审记录，不写常设档状态行。
+8. **测试**：T52-9 成功 + 四类失败；预算 base ≤1150；全量 762/758（4 条 CRLF 既存）。
+
+## §16 第三轮代码评审修订（2026-12-07，全修；覆盖冲突句）
+
+1. **#1 口径（🔴）**：**软门判据 = 在做 only**（US-3/§2.4；提示词 MUST 在做 不变）；**便签“当前”行**按 US-2/§13#8 可显示 在做/已接手——两个面不同。`planningGateWarning` 只看 在做；`buildPlanningCard` 当前行两者都看。T52-10 补「仅已接手 ⇒ 软门警告」。
+2. **#2 预算最坏情况**：`fitPlanningCard` 丢完可选行后改**按行截断**（先第 4 行、再第 3 行，保留 4 行边界与完成线段），不得从行中间切掉必需行；补 base=1150 + 3 条长决策 + 长 check 夹具（≥4 行且完成线在）。
+3. **#3 ledger.mode=off**：FR-3 注入闭包与软门都读 `resolveLedgerConfig`；`mode=off` ⇒ 跳过便签与软门（与批 36 契约一致）；补测试。
+4. **#5 signal**：`planningSignalOf` 取 `lastAdvisorOutput` 的**最后一个** `VERDICT:` 行；补「正文引用历史 FAIL、当前 PASS ⇒ 无别做行」。
+5. **#6 措辞**：§2.4「派发前读」改为「返回分支读（§13#7）」，并注明同步路径的读数时点。
+6. **#7 anti-drift**：V7 勾选；§5 明确「`renderAntiDriftLine` 自身 ≤512；FR-3 标准模式贡献 = base（anti-drift ≤512 + 摘要 ≤768 = ≤1150）」；A-6 同公式。
+7. **#8 测试**：补四条负控——仅已接手警告、PASS 无别做（含历史 FAIL）、base=1150 便签 ≥4 行且完成线在、`eng_coder failed:` 原样返回。
+8. **#4**：worktree→main 合并协调，不算代码缺陷；合并后复评 scope 指向根路径。
+9. **全量**：762/758（4 条 CRLF 既存）；若新增腿同步登记。
+

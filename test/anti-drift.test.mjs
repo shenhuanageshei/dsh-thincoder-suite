@@ -22,7 +22,7 @@
 // node:test 零依赖；每例前 __resetAntiDriftState()（模块级进程内状态），走 tmp 目录不碰真实 $DSH_HOME。
 import { test, beforeEach } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync, readdirSync, existsSync, writeFileSync } from "node:fs"
+import { mkdtempSync, mkdirSync, rmSync, readdirSync, existsSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -43,6 +43,10 @@ import {
   __resetAntiDriftState,
 } from "../lib/anti-drift.mjs"
 import { saveSessionState, loadSessionState } from "../lib/session-store.mjs"
+// 批 52（FR-3 分模式注入 · 设计 §13#9 的行为断言）：**走真实 `apply()` 注册面**抓那**同一条**
+// `systemPrompt.context` 贡献——断言的是生产闭包的输出关系，不是复制一份等价实现。
+import { apply } from "../lib/index.mjs"
+import { sessionState, dropSession } from "../lib/state.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const DESIGN_DOC = join(HERE, "..", "docs", "2026-10-14-anti-drift-design.md")
@@ -856,6 +860,60 @@ test("负控① 静态段冻结：注入必须挂 context 而非 section（secti
   }
   assert.ok(checkedNames >= 20, "谓词自证（律 1：防恒真）：必须真的枚举到足量跨模块导出名，实测 " + checkedNames)
   assert.ok(importedByModule.size >= 5, "谓词自证：index.mjs 必须有足量本地模块 import，实测 " + importedByModule.size)
+
+  // ════════ ★ 批 52 / T52-13 折入（设计 §13#9：行为/段落断言，不锁整串）════════
+  // 同一条 `systemPrompt.context` 贡献在**两种模式**下的输出关系：
+  //   · 标准模式 ⇒ 输出**不含任何** `[规划]` 行（N-6：标准模式逐字不变）；
+  //   · 工程模式 ⇒ 以标准模式输出**开头**、只在本条贡献**尾部**多出便签（N-4：仍是一条通道）。
+  // 分母自证：标准模式那一次确实**读到了台账摘要**（否则「不含 [规划]」是空转断言）。
+  const captured = []
+  const ws52 = mkdtempSync(join(tmpdir(), "anti-drift-b52-"))
+  const prevHome = process.env.DSH_HOME
+  const sid52 = "sess-b52"
+  try {
+    mkdirSync(join(ws52, ".thincoder"), { recursive: true })
+    writeFileSync(join(ws52, ".thincoder", "tasks.json"), JSON.stringify({
+      version: 1,
+      rev: 2,
+      tasks: [{
+        id: "t-1", kind: "work", title: "批 52 的在做", status: "在做",
+        check: "node --test test/planning-card.test.mjs", priority: 0,
+        createdAt: "2026-12-07T00:00:00.000Z", owner: sid52, createdBy: sid52,
+      }],
+    }, null, 2) + "\n", "utf8")
+    // 用户层配置隔离：本段只让闭包看见一个**空 home**（否则注入行会随本机 config.json 漂移）
+    process.env.DSH_HOME = ws52
+    const agent52 = { session: { id: sid52, header: { cwd: ws52 } } }
+    const fake52 = {
+      on: () => () => {},
+      effect: (fn) => { const d = fn(); return () => d?.() },
+      systemPrompt: { section: () => () => {}, context: (opts) => { captured.push(opts); return () => {} } },
+      tools: { register: () => () => {} },
+      get: (n) => (n === "agent" ? agent52 : null),
+    }
+    apply(fake52, {})
+    assert.equal(captured.length, 1, "行为腿：注入面必须恰 1 条 context 贡献，实测 " + captured.length)
+    assert.equal(typeof captured[0].text, "function", "前置：贡献必须是惰性文本闭包")
+    const std52 = captured[0].text()
+    assert.ok(std52.includes("批 52 的在做"), "前置自证：标准模式确实读到了台账摘要（否则下面的断言是空转）：\n" + std52)
+    assert.ok(!std52.split("\n").some((l) => l.startsWith("[规划]")),
+      "★ 标准模式输出不得含任何 [规划] 行：\n" + std52)
+    sessionState(sid52).engineering = true
+    const eng52 = captured[0].text()
+    assert.ok(eng52.startsWith(std52), "★ 工程模式必须以标准模式输出**开头**（只追加、不改写）")
+    const tail52 = eng52.slice(std52.length)
+    assert.ok(tail52.startsWith("\n[规划] 当前："), "尾部恰为「分隔符 + 便签首行」，实测 " + JSON.stringify(tail52.slice(0, 48)))
+    assert.equal(eng52.split("\n").filter((l) => l.startsWith("[规划]")).length, 1,
+      "工程模式恰多一行 [规划]（便签首行）——不重复注入")
+    assert.ok(eng52.length <= 1712, "工程模式总长必须 ≤1712，实测 " + eng52.length)
+    sessionState(sid52).engineering = false
+    assert.equal(captured[0].text(), std52, "★ 翻回标准模式 ⇒ 输出逐字回到标准模式（模式门每次求值，不是注册期快照）")
+  } finally {
+    try { dropSession(sid52) } catch { /* 清理失败不阻塞 */ }
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+    rmSync(ws52, { recursive: true, force: true })
+  }
 })
 
 test("负控② 模糊输入下 steer 计数不超各族 caps 与硬上限（四种 caps 极值组合 × 40 次按压）", () => {

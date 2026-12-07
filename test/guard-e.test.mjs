@@ -922,6 +922,16 @@ test("T-E19 (AC-E19, N-1): 既有测试档零修改——测试档清单 = 下�
     //   设计 round1 背景与判据 + 两处措辞订正 · F41 三来源与 🔴/🟡 与原话优先 · 默认零变化 · 登记与计数。
     //   设计档 docs/2026-12-05-advisor-review-fixes-design.md §7 / §10。台账行由实施者同批登记（docs/test-lifecycle.md §三）。
     "advisor-review-fixes.test.mjs",
+    // 批 52（工程模式台账绑定 + 规划便签 · docs/2026-12-07-engineering-ledger-planning-design.md，
+    // 设计复评 PASS）新增档——**在其落地的同一 stage 内登记**
+    // （批 9 §七 纪律：T-E19 的「fs ↔ 本表」等值腿会在「fs 已 +1 而本表未登记」时先红）。
+    // 理由与设计档引用（§7 测试矩阵 / §9 AC-1…AC-7 / §13 复评修订）：
+    //   planning-card.test.mjs = T52-1…T52-16 的**唯一机验锚档**：便签有界（4–8 行 / ≤1200 ·
+    //   必需四行永不丢 · check ≤140 / 标题 ≤80 截断）· 会话作用域（本会话 owner / claimable 只列不 claim）·
+    //   畸形台账 4 行兜底不抛 · v1 不调用 planningCall（spy）· 纯函数（入参 / 盘字节不变）·
+    //   FR-3 分模式注入（标准模式逐字不变 · 工程模式只在尾部追加且总 ≤1712）· eng_coder 软门有/无两态
+    //   （只警告不拒绝）· 登记与计数锚。**不锁提示词/文档正文**（N-7：行为/段落断言）。
+    "planning-card.test.mjs",
   ]
   assert.deepEqual(files, [...existing, "guard-e.test.mjs"].sort(),
     // ★ 批 10 交付代码评审 🔵#3（收尾轮）：本消息串此前自报「既有 11 档 + 批 7/8/9 各批登记档」

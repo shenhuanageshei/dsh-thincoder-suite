@@ -93,6 +93,9 @@ import {
   renderTaskDigest, resolveLedgerConfig, resolveTasksPath, serializeLedger, tasksFileSha256, workspaceRootOf,
 } from "../lib/tasks.mjs"
 import { INJECT_TOTAL_MAX_CHARS, assembleInjection } from "../lib/index.mjs"
+// 批 52（设计 §13#14）：规划便签的**会话作用域**折入本档 T-17（台账作用域腿——「A 的在做不成为
+// B 的当前」只能在同一份台账的多会话读数上验；本档已有两会话夹具，故不新开顶层用例）。
+import { buildPlanningCard } from "../lib/planning-card.mjs"
 import { buildTaskClaimResult, buildTasksBoardPayload, makeTaskTools, readChecklistDocs, renderBoardText } from "../lib/tool-tasks.mjs"
 import { TASK_COMMAND_DEFINITION_PREFIX, TASK_COMMAND_NAMES, commandArgsOf, registerTaskCommands } from "../lib/task-commands.mjs"
 // 批 44（台账 t-8）：规则源的草稿校验（上限按**去重后**条数）——T-9d/T-9h 直测它。
@@ -2232,6 +2235,23 @@ test("T-17（§16.2 · US-12）: 两会话各看各的（本会话 / 待接手 /
     assert.ok(rowsOf(a, "mine").every((r) => r.canClaim === false), "本会话区不显示接手")
     assert.equal(buildTasksBoardPayload({ ws, sessionId: null, config: {}, drift: null }).defaultScope, "all",
       "无会话 id ⇒ 默认「全部」（否则永远是空看板）")
+
+    // ★ 批 52 / T52-15 折入（设计 §13#14 · 便签的**会话作用域**）：便签**只列不 claim**。
+    //   A 的在做不得成为 B 的「当前」；它只进 B 的「待接手」；构造便签本身零写入（不改归属）。
+    const planningView = readTasksView(ws)
+    const shaBeforeCard = tasksFileSha256(ws)
+    const cardA = buildPlanningCard({ tasksView: planningView, sessionId: "s-A" })
+    const cardB = buildPlanningCard({ tasksView: planningView, sessionId: "s-B" })
+    const curLineOf = (card) => card.split("\n").find((l) => l.startsWith("[规划] 当前：")) ?? ""
+    assert.ok(curLineOf(cardA).includes("t-1"), "A 的当前 = 自己的在做：" + curLineOf(cardA))
+    assert.ok(!curLineOf(cardA).includes("t-2"), "★ B 的在做不得成为 A 的当前：" + curLineOf(cardA))
+    assert.ok(curLineOf(cardB).includes("t-2"), "B 的当前 = 自己的在做：" + curLineOf(cardB))
+    assert.ok(!curLineOf(cardB).includes("t-1"), "★ A 的在做不得成为 B 的当前：" + curLineOf(cardB))
+    const claimLineB = cardB.split("\n").find((l) => l.startsWith("待接手：")) ?? ""
+    assert.ok(claimLineB.includes("t-1"), "A 的在做必须出现在 B 的「待接手」：" + claimLineB)
+    assert.equal(tasksFileSha256(ws), shaBeforeCard, "★ 便签只列不 claim（盘上字节前后相同）")
+    assert.equal(readTasksView(ws).tasks.find((t) => t.id === "t-1").owner, "s-A",
+      "★ 构造便签不得改动归属（未自动接手）")
 
     // ④ 真实渲染面（`lib/client.js`）：默认显示本会话 → 点「待接手」切区 → 点「接手」调 `task_claim`
     const claimCalls = []

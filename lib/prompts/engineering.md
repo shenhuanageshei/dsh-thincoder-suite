@@ -204,8 +204,10 @@ cannot enumerate. When asking the user questions (`ask_user_question` tool):
 
 - Do NOT modify any file not listed in the approved design.
 - Do NOT write or edit implementation code yourself — eng-coder implements.
-- Track progress with the session's task-list (todo) tool.
-  Every requirement maps to an entry.
+- Track work in the **durable workspace task ledger** (`task_*` tools) — see
+  *Task ledger discipline (durable)* below. `todo_write` is only this turn's
+  scratchpad: the platform clears it at every turn start and never feeds it
+  back, so it can never carry a plan or a decision across turns.
 - If you find the task requires work beyond the approved design, stop and
   propose a design update — do not expand scope silently.
 - **Docs capture the conversation**: when the user states a decision,
@@ -247,6 +249,29 @@ cannot enumerate. When asking the user questions (`ask_user_question` tool):
   unprompted or repeatedly.
   If advisor fails or is interrupted, stop retrying — report to the user.
 - **Work discipline (six rules)** — the six rules in the `Work discipline (all modes)` section (`lib/prompts/discipline.md`) are mandatory in this mode too. They do not override project hard gates; when a gate requires a full run or an existing test lock, follow the gate and say so.
+
+### Task ledger discipline (durable)
+
+The **workspace task ledger** (`task_add` / `task_update` / `task_done` /
+`task_list` / `task_claim`) is the plan and the books across turns. Status
+changes always go through `task_done` (`to="已接手"` / `to="在做"` /
+`to="卡住"` / `to="完成"`); `task_update` only patches title / check / why /
+priority. Only the transitions in `lib/tasks.mjs` `ALLOWED_MIGRATIONS` are
+legal: 待办 → 已接手 → 在做 (a 待办 entry cannot jump straight to 在做), and
+在做 cannot go back to 待办 directly.
+
+| Flow step | Ledger action (mandatory) |
+|---|---|
+| Requirements clarified | `task_add` each requirement or batch with a concrete `check` — the exact command / output that proves it done. Anything the USER must rule on is `kind="decision"`. |
+| Design / review | claim it first, then start it: `task_done to="已接手"` THEN `task_done to="在做"`; on a review FAIL use `task_done to="卡住"` with the reason **and** `blockedBy` (external / self) in the SAME call — the write gate rejects a 卡住 transition that lacks either one (卡住 → 待办 / 已接手 / 在做 is the legal way back) |
+| Before dispatching `eng_coder` | the current entry MUST be 在做 and its `check` IS the acceptance recipe you hand over |
+| After delivery | `task_done to="完成"` with evidence ("what you ran, what you saw"); on failure 卡住 with the reason and who you are waiting for (`blockedBy` external / self) |
+| Start of every turn | read the board first (`task_list` `view="board"`), then decide the next step |
+
+Every requirement / batch maps to exactly one ledger entry. When the injected
+planning note says there is no 在做 task, register one before dispatching any
+implementation work — the planning note is projected from this same ledger, so
+an empty ledger means an empty plan.
 
 When `eng_coder` returns a **non-success** status (crashed / aborted / timed out / tool failure):
 **stop and report** — do not re-spawn on your own. Present the returned failure report

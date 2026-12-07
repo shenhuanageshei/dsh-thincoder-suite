@@ -17,7 +17,7 @@ count-marks: 项|处|条|档|值|步|腿
 | **49** | antigravity CLI runner | **已验收**（4 条 CRLF 已追认；第三轮 PASS；t-9 3 条已修；t-10 已合并 main；第四轮 9 条新发现转 t-12） | t-1 |
 | **50** | advisor 评审修复包 | **已合并 main（`5e6121d`）；批 50 收口** | t-2 |
 | **51** | 提示词纪律层精选 | **已合并 main（`db3a035`）；批 51 收口** | t-3 |
-| **52** | 规划步轻量版 | **设计复评 PASS**；5 条已补；待用户签字实施 | t-4 |
+| **52** | 规划步轻量版 | **代码评审 PASS**（8 条非阻断建议）；已实施；待合并 main | t-4 |
 | — | lore repo_graph 交接 | 已转发（2026-12-05） | t-5 |
 | — | doc_check 评估 | 可选 | t-6 |
 
@@ -68,11 +68,14 @@ count-marks: 项|处|条|档|值|步|腿
 
 ### 批 52 · 规划步轻量版（先设计）
 
-- 需求：[2026-12-07-engineering-ledger-planning-requirements.md](2026-12-07-engineering-ledger-planning-requirements.md)（5 US / 8 N / AC-R1…R5）
-- 设计：[2026-12-07-engineering-ledger-planning-design.md](2026-12-07-engineering-ledger-planning-design.md)（v1 便签/FR-3/软门；T52-1…T52-14 / AC-1…AC-7 / R-52-1…R-52-5 / S1–S3）
+- 需求：[2026-12-07-engineering-ledger-planning-requirements.md](2026-12-07-engineering-ledger-planning-requirements.md)（5 US / 9 N / AC-R1…R5）
+- 设计：[2026-12-07-engineering-ledger-planning-design.md](2026-12-07-engineering-ledger-planning-design.md)（v1 便签/FR-3/软门；T52-1…T52-16 / AC-1…AC-7 / R-52-1…R-52-5 / S1–S3）
 
 上游 `plan_next` 约 740 行（11-27→12-01，8 批）；不照搬。轻量版 = 确定性触发（开局/评审结论/设计席交付/压缩后/连错/每 N 轮）+ 有界注入（4–8 行，≤1200 字符），零工具调用；是否加 `plan_next` 记录工具先设计。**2026-12-06 用户裁定：升级现有防漂移 + 吸收任务台账；v1 + 预留 v2 缝。**
-完成条件：设计档 + 设计评审 PASS；触发面/上限/注入缝写清。
+
+- **已实施（2026-12-07，S1–S3）**：S1 = 便签纯函数 `lib/planning-card.mjs`（4 必需行 + 3 可选行 / ≤1200 / `check` ≤140 / 标题 ≤80 / 会话作用域 / v1 不调 `planningCall`）；S2 = `lib/index.mjs` 的既有 FR-3 单条 `systemPrompt.context` 分模式注入（标准模式逐字不变、工程模式只追加尾部且总 ≤1712）+ `eng_coder` 软门（只警告不拒绝）；S3 = `lib/prompts/engineering.md` 的 Task ledger discipline 小节 + 两档登记。机验腿 = `test/planning-card.test.mjs` 的 T52-1…T52-16（共 16 用例）；作用域与分模式注入两面分别折入 `test/tasks.test.mjs`（T-17）与 `test/anti-drift.test.mjs`（负控①），两档顶层计数不动。**宿主验收与代码评审待跑**。
+
+完成条件：设计档 + 设计评审 PASS；触发面/上限/注入缝写清；实施后按设计 §9 的 AC-1…AC-7 验收（机验锚 = 上述腿）。
 
 ### lore · repo_graph 交接
 
