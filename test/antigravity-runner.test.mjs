@@ -1,6 +1,7 @@
 // antigravity-runner.test.mjs — 批 49 antigravity CLI runner 单元/集成腿。
-// 锚 id = 设计档 §10 的 T49-1…T49-28 ⊕ t-16/t-19/t-20 补登的 T49-29…T49-38（每条顶层用例
-// 都带稳定 id 前缀，id ↔ 用例名的映射因此可机检）。
+// 锚 id = 设计档 §10 的 T49-1…T49-28 ⊕ t-16/t-19/t-20 补登的 T49-29…T49-38 ⊕ t-21 拆分的
+// T49-14a…g / T49-15a…f / T49-22d / T49-24a…f（每条顶层用例都带稳定 id 前缀，id ↔ 用例名的
+// 映射因此可机检）。
 //
 // node:test 零依赖：adapter 用假子进程（deps.spawn 注入）与假代理探活，不碰真实 agy / 不出网。
 // 设计档 docs/2026-12-04-antigravity-runner-design.md §10 是本档的验收矩阵。
@@ -20,6 +21,12 @@
 // designToken 空转断言换成「成功恰推进一轮 + prior 落盘」· T49-14 的 git 共享截止腿改
 // `Date.now()` 自驱忙等 + 区间断言（不再依赖真实 `setTimeout(10)` 的计时器粒度）⇒
 // 顶层用例数**不变（42）**（§三 计数格与 fs 实测的等值锁不动）。
+// ★ t-21（2026-12-08，修 t-20 代码评审的 6 条代码/测试项）：① T49-3 补代理门预算断言（捕获注入
+// 探活的 timeoutMs = 配置值且 ≤ ANTIGRAVITY_PROXY_PROBE_MAX_MS，默认值锁 1500）；② T49-21a /
+// T49-22a 补簿记唯一性/计数（filter(...).length === 1 + 总数 2）；③ 新增 T49-22d（eng_coder 失败
+// 面：ERROR ⇒ 失败文本 + touched 不写 + 交付簿记四字段不动）；④ T49-14 拆成 a…g、T49-15 拆成
+// a…f、T49-24 拆成 a…f（批 42 先例：巨型用例首个红遮蔽后续腿，删实现即红不可达）⇒ 顶层用例
+// 42 → 59（台账 docs/test-lifecycle.md：§三 计数格同批更新；T-E19 档清单面不变）。
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
@@ -38,7 +45,7 @@ import {
   antigravityRowLabel, _resetAntigravityCachesForTests, ANTIGRAVITY_MODEL_CACHE_TTL_MS,
   normalizeAntigravityRepoPath,
   // 第四轮修复（🔵 #12）：PUT 面数值边界必须与 adapter 常量同源（一致性腿直接引用它们）。
-  ANTIGRAVITY_PROXY_PROBE_MIN_MS, ANTIGRAVITY_PROXY_PROBE_MAX_MS,
+  ANTIGRAVITY_PROXY_PROBE_MIN_MS, ANTIGRAVITY_PROXY_PROBE_MAX_MS, ANTIGRAVITY_PROXY_PROBE_DEFAULT_MS,
   ANTIGRAVITY_TIMEOUT_MIN_MS, ANTIGRAVITY_TIMEOUT_MAX_MS,
   ANTIGRAVITY_IDLE_MIN_MS, ANTIGRAVITY_MAX_CONCURRENT_MIN, ANTIGRAVITY_MAX_CONCURRENT_MAX,
   // t-16 #9 / #11：结果宽限常量（假计时器腿点名点火）+ idle 值域谓词（唯一权威的单元腿）。
@@ -343,6 +350,29 @@ test("T49-3 代理不可达 ⇒ PROXY_UNREACHABLE、零任务 spawn", async () =
     assert.ok(String(envThrow.diagnostics).includes("proxy="), "掩码 proxy 必须可见：" + envThrow.diagnostics)
     assertPreflightDiag(envThrow, "PROXY_UNREACHABLE(probe-throw)")
     assert.equal(spThrow.calls.length, 0, "探活抛错 ⇒ 零子进程（含版本探测）")
+
+    // ★ t-21 #4（t-20 代码评审 🟡 #4）：设计档 §10 的 T49-3 断言列点名「代理门 ≤3s」/ N-4
+    //   「探活 ≤1.5s」，但此前**没有任何** timeoutMs 机器检查。这里捕获注入探活收到的预算：
+    //   ① 必等于配置的 proxyProbeTimeoutMs；② 必 ≤ ANTIGRAVITY_PROXY_PROBE_MAX_MS（3000）；
+    //   ③ 默认值锁 1500（N-4 / 设计档 §4.1 的「探活 ≤1.5s」，常量漂移 ⇒ 红）。
+    //   只断言「传进去的预算」，不测真实墙钟 ⇒ 无新增时序 flake（注入探活立即返回）。
+    _resetAntigravityCachesForTests()
+    let probeArgs = null
+    const spGate = makeSpawn(() => ({}))
+    const envGate = await runAntigravityTask(
+      {
+        spawn: spGate.spawn, platform: process.platform, env: { PATH: "" },
+        probeProxy: async (a) => { probeArgs = a; return { ok: false, error: "ECONNREFUSED" } },
+      },
+      { taskText: "x", cwd: exe.dir, mode: "plan", timeoutMs: 5000, runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: exe.file, proxyProbeTimeoutMs: 200 } } },
+    )
+    assert.equal(envGate.code, "PROXY_UNREACHABLE")
+    assert.ok(probeArgs, "代理门必须真的探活（零子进程承诺的前提）")
+    assert.equal(probeArgs.timeoutMs, 200, "探活预算必须等于配置的 proxyProbeTimeoutMs：" + JSON.stringify(probeArgs))
+    assert.ok(probeArgs.timeoutMs <= ANTIGRAVITY_PROXY_PROBE_MAX_MS,
+      "代理门必须 ≤ " + ANTIGRAVITY_PROXY_PROBE_MAX_MS + "ms（N-4 / 设计档 T49-3「代理门 ≤3s」）")
+    assert.equal(ANTIGRAVITY_PROXY_PROBE_DEFAULT_MS, 1500, "N-4 / 设计档 §4.1：探活默认 1500ms 不得漂移")
+    assert.equal(spGate.calls.length, 0, "代理门失败 ⇒ 零子进程")
   } finally { rmTmp(exe.dir) }
 })
 
@@ -839,9 +869,13 @@ test("T49-13 并发上限 fail-fast（不排队）", async () => {
   await first
 })
 
-// ————————————— T49-14：改动检查三层 —————————————
+// ————————————— T49-14：改动检查三层（t-21 #10：按批 42 先例拆成独立顶层用例） —————————————
+// ★ t-21 #10（t-20 代码评审 🔵 #10）：旧 T49-14 是一条 200+ 行、20+ 条互不相关断言的巨型用例；
+//   首个断言一红，后面的腿全部不执行 ⇒「删实现即红」对后续腿不可达。按批 42 先例拆成七个
+//   独立顶层用例：diff/scope 三层 · 快照读取面 · 异步注入 · partial 边界 · readdir 负控 ·
+//   不可判定 diff · git 共享截止。断言逐条保留，只换承载用例。
 
-test("T49-14 改动检查：git/fs 快照 diff + scope + denied_actions 三层（快照异步）", async () => {
+test("T49-14a 改动检查三层：diff + scope（含 win32 大小写折叠）+ 告警文本", async () => {
   const before = { ok: true, kind: "git", files: { "a.js": { status: "M", size: 1, mtimeMs: 1 } }, partial: false }
   const after = { ok: true, kind: "git", files: { "a.js": { status: "M", size: 2, mtimeMs: 2 }, "b.js": { status: "??", size: 1, mtimeMs: 3 } }, partial: false }
   const diff = diffWorkspace(before, after)
@@ -878,6 +912,12 @@ test("T49-14 改动检查：git/fs 快照 diff + scope + denied_actions 三层�
     assert.ok(warn.includes("评审范围内变化：1 档"), warn)
     assert.ok(warn.includes("被拒绝的动作") && warn.includes("Bash"), warn)
     assert.equal(formatChangeWarning([], [], []), null, "无变化 ⇒ 不产生空告警")
+  } finally { rmTmp(cwd) }
+})
+
+test("T49-14b 快照读取面：fs 兜底新增档并入 diff；git status 路径归一成 cwd 相对", async () => {
+  const cwd = mkTmp("thincoder-ag-snap-")
+  try {
     // fs 兜底：真实目录中新增文件能被 diff 抓到
     writeFileSync(join(cwd, "x.txt"), "1")
     const s1 = await snapshotWorkspace({ platform: "linux", execFile: async () => { throw new Error("no git") } }, { cwd })
@@ -894,7 +934,12 @@ test("T49-14 改动检查：git/fs 快照 diff + scope + denied_actions 三层�
     assert.equal(sg.kind, "git")
     assert.deepEqual(Object.keys(sg.files), ["a.js"], "git 路径必须归一成 cwd 相对：" + JSON.stringify(sg.files))
     assert.notEqual(sg.files["a.js"].size, null, "归一后 stat 必须命中（旧实现 join(cwd, repoRootRelative) 全 miss）")
+  } finally { rmTmp(cwd) }
+})
 
+test("T49-14c 快照异步注入：异步 execFile / fs 真的被走，源码零 readdirSync/statSync", async () => {
+  const cwd = mkTmp("thincoder-ag-async-")
+  try {
     // 修复（🔵 #7）：异步注入口必须被使用（生产默认 node:child_process.execFile，不阻塞事件循环）
     let asyncCalls = 0
     let syncCalls = 0
@@ -915,7 +960,7 @@ test("T49-14 改动检查：git/fs 快照 diff + scope + denied_actions 三层�
     const boomSync = () => { throw new Error("sync fs API must not be called") }
     const fakeFs = {
       async readdir(dir, options) { fakeReaddir += 1; return fsp.readdir(dir, options) },
-      async stat(p) { fakeStat += 1; return fsp.stat(p) },
+      async stat(path) { fakeStat += 1; return fsp.stat(path) },
       readdirSync: boomSync,
       statSync: boomSync,
     }
@@ -927,112 +972,123 @@ test("T49-14 改动检查：git/fs 快照 diff + scope + denied_actions 三层�
     assert.ok(fakeReaddir > 0 && fakeStat > 0, "fs 兜底必须走注入的异步 readdir/stat（" + fakeReaddir + "/" + fakeStat + "）")
     const fpSrc = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "lib", "workspace-fingerprint.mjs"), "utf8")
     assert.ok(!/readdirSync|statSync/.test(fpSrc), "fs 兜底源码不得出现 readdirSync/statSync（全异步）")
+  } finally { rmTmp(cwd) }
+})
 
-    // 修复（🔵 #10）：partial 只在「确实存在第 maxFiles+1 个候选」时置位（旧实现 >= 判据 off-by-one）
-    const row = (i) => " M f" + i + ".js\0"
-    const exact = _parseGitStatusZForTests(Array.from({ length: 3 }, (_, i) => row(i)).join(""), 3)
-    assert.equal(Object.keys(exact.files).length, 3)
-    assert.equal(exact.truncated, false, "恰好 maxFiles 个脏档不得误标 partial")
-    const over = _parseGitStatusZForTests(Array.from({ length: 4 }, (_, i) => row(i)).join(""), 3)
-    assert.equal(Object.keys(over.files).length, 3)
-    assert.equal(over.truncated, true, "存在第 maxFiles+1 个候选才标 partial")
-    // ★ t-15 #9：计数器判据的边界——maxFiles=0 且存在候选 ⇒ 零收录 + 立即截断
-    // （「先计数再判上限」被写反成「收满再判」时，本腿与上面的 over 腿都会红）。
-    const zero = _parseGitStatusZForTests(row(0), 0)
-    assert.equal(Object.keys(zero.files).length, 0, "maxFiles=0 ⇒ 不得收录任何档")
-    assert.equal(zero.truncated, true, "maxFiles=0 且存在候选 ⇒ 必须截断")
-    // fs 侧：恰好 maxFiles 个文件 + 栈里只剩空目录 ⇒ false；多一个文件 ⇒ true
-    const partialRoot = mkTmp("thincoder-ag-partial-")
-    try {
-      writeFileSync(join(partialRoot, "a.txt"), "1")
-      writeFileSync(join(partialRoot, "b.txt"), "2")
-      mkdirSync(join(partialRoot, "empty"))
-      const exactFs = await _walkFsForTests(partialRoot, 2)
-      assert.equal(Object.keys(exactFs.files).length, 2)
-      assert.equal(exactFs.partial, false, "恰好收满 maxFiles、只剩空目录时不得误标 partial")
-      writeFileSync(join(partialRoot, "c.txt"), "3")
-      const overFs = await _walkFsForTests(partialRoot, 2)
-      assert.equal(Object.keys(overFs.files).length, 2)
-      assert.equal(overFs.partial, true, "第 maxFiles+1 个文件出现才标 partial")
-    } finally { rmTmp(partialRoot) }
+test("T49-14d partial 判定边界：恰好 maxFiles 不截断，第 maxFiles+1 个才置位", async () => {
+  // 修复（🔵 #10）：partial 只在「确实存在第 maxFiles+1 个候选」时置位（旧实现 >= 判据 off-by-one）
+  const row = (i) => " M f" + i + ".js\0"
+  const exact = _parseGitStatusZForTests(Array.from({ length: 3 }, (_, i) => row(i)).join(""), 3)
+  assert.equal(Object.keys(exact.files).length, 3)
+  assert.equal(exact.truncated, false, "恰好 maxFiles 个脏档不得误标 partial")
+  const over = _parseGitStatusZForTests(Array.from({ length: 4 }, (_, i) => row(i)).join(""), 3)
+  assert.equal(Object.keys(over.files).length, 3)
+  assert.equal(over.truncated, true, "存在第 maxFiles+1 个候选才标 partial")
+  // ★ t-15 #9：计数器判据的边界——maxFiles=0 且存在候选 ⇒ 零收录 + 立即截断
+  // （「先计数再判上限」被写反成「收满再判」时，本腿与上面的 over 腿都会红）。
+  const zero = _parseGitStatusZForTests(row(0), 0)
+  assert.equal(Object.keys(zero.files).length, 0, "maxFiles=0 ⇒ 不得收录任何档")
+  assert.equal(zero.truncated, true, "maxFiles=0 且存在候选 ⇒ 必须截断")
+  // fs 侧：恰好 maxFiles 个文件 + 栈里只剩空目录 ⇒ false；多一个文件 ⇒ true
+  const partialRoot = mkTmp("thincoder-ag-partial-")
+  try {
+    writeFileSync(join(partialRoot, "a.txt"), "1")
+    writeFileSync(join(partialRoot, "b.txt"), "2")
+    mkdirSync(join(partialRoot, "empty"))
+    const exactFs = await _walkFsForTests(partialRoot, 2)
+    assert.equal(Object.keys(exactFs.files).length, 2)
+    assert.equal(exactFs.partial, false, "恰好收满 maxFiles、只剩空目录时不得误标 partial")
+    writeFileSync(join(partialRoot, "c.txt"), "3")
+    const overFs = await _walkFsForTests(partialRoot, 2)
+    assert.equal(Object.keys(overFs.files).length, 2)
+    assert.equal(overFs.partial, true, "第 maxFiles+1 个文件出现才标 partial")
+  } finally { rmTmp(partialRoot) }
+})
 
-    // ★ t-15 #6（第六轮评审 🟡 #6）负控：readdir 失败不得被当成「空目录」——
-    //   根读失败 / 任一子目录读失败都必须让快照标记 partial（strict 才能 fail-closed）；
-    //   旧实现 catch 后 continue ⇒ partial=false ⇒ 不可读的仓被 diff 判成「无变化」放行。
-    const unreadableRoot = mkTmp("thincoder-ag-unreadable-")
-    try {
-      writeFileSync(join(unreadableRoot, "a.txt"), "1")
-      mkdirSync(join(unreadableRoot, "sub"))
-      writeFileSync(join(unreadableRoot, "sub", "b.txt"), "2")
-      const eacces = () => Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" })
-      const rootFail = await _walkFsForTests(unreadableRoot, 10, {
-        readdir: async () => { throw eacces() },
-        stat: fsp.stat,
-      })
-      assert.equal(rootFail.partial, true, "根目录 readdir 失败 ⇒ partial（旧实现当空目录 ⇒ false）")
-      assert.deepEqual(Object.keys(rootFail.files), [], "根读失败时零条目（不得伪造空快照）")
-      const subFail = await _walkFsForTests(unreadableRoot, 10, {
-        readdir: async (dir, options) => {
-          if (String(dir).endsWith("sub")) throw eacces()
-          return fsp.readdir(dir, options)
-        },
-        stat: fsp.stat,
-      })
-      assert.equal(subFail.partial, true, "任一子目录 readdir 失败 ⇒ partial（不得静默跳过子树）")
-      assert.ok(Object.keys(subFail.files).includes("a.txt"), "可读条目仍要收录：" + JSON.stringify(subFail.files))
-      // snapshotWorkspace 必须把该 partial 透出（adapter 的 strict fail-closed 通道）。
-      const unreadableSnap = await snapshotWorkspace({
-        platform: "linux",
-        execFile: async () => { throw new Error("no git") },
-        fs: { readdir: async () => { throw eacces() }, stat: fsp.stat },
-      }, { cwd: unreadableRoot })
-      assert.equal(unreadableSnap.ok, true)
-      assert.equal(unreadableSnap.kind, "fs")
-      assert.equal(unreadableSnap.partial, true, "快照读不到目录 ⇒ partial 必须透出给 adapter")
-    } finally { rmTmp(unreadableRoot) }
+test("T49-14e 快照负控：readdir 失败 ⇒ partial（不得当成空目录）", async () => {
+  // ★ t-15 #6（第六轮评审 🟡 #6）负控：readdir 失败不得被当成「空目录」——
+  //   根读失败 / 任一子目录读失败都必须让快照标记 partial（strict 才能 fail-closed）；
+  //   旧实现 catch 后 continue ⇒ partial=false ⇒ 不可读的仓被 diff 判成「无变化」放行。
+  const unreadableRoot = mkTmp("thincoder-ag-unreadable-")
+  try {
+    writeFileSync(join(unreadableRoot, "a.txt"), "1")
+    mkdirSync(join(unreadableRoot, "sub"))
+    writeFileSync(join(unreadableRoot, "sub", "b.txt"), "2")
+    const eacces = () => Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" })
+    const rootFail = await _walkFsForTests(unreadableRoot, 10, {
+      readdir: async () => { throw eacces() },
+      stat: fsp.stat,
+    })
+    assert.equal(rootFail.partial, true, "根目录 readdir 失败 ⇒ partial（旧实现当空目录 ⇒ false）")
+    assert.deepEqual(Object.keys(rootFail.files), [], "根读失败时零条目（不得伪造空快照）")
+    const subFail = await _walkFsForTests(unreadableRoot, 10, {
+      readdir: async (dir, options) => {
+        if (String(dir).endsWith("sub")) throw eacces()
+        return fsp.readdir(dir, options)
+      },
+      stat: fsp.stat,
+    })
+    assert.equal(subFail.partial, true, "任一子目录 readdir 失败 ⇒ partial（不得静默跳过子树）")
+    assert.ok(Object.keys(subFail.files).includes("a.txt"), "可读条目仍要收录：" + JSON.stringify(subFail.files))
+    // snapshotWorkspace 必须把该 partial 透出（adapter 的 strict fail-closed 通道）。
+    const unreadableSnap = await snapshotWorkspace({
+      platform: "linux",
+      execFile: async () => { throw new Error("no git") },
+      fs: { readdir: async () => { throw eacces() }, stat: fsp.stat },
+    }, { cwd: unreadableRoot })
+    assert.equal(unreadableSnap.ok, true)
+    assert.equal(unreadableSnap.kind, "fs")
+    assert.equal(unreadableSnap.partial, true, "快照读不到目录 ⇒ partial 必须透出给 adapter")
+  } finally { rmTmp(unreadableRoot) }
+})
 
-    // 第四轮修复（🔵 #8）：任一侧 partial ⇒ 不可判定的 diff 不得产出伪 A/D（负控）。
-    const dp = diffWorkspace(
-      { files: { "keep.js": { status: "M", size: 1, mtimeMs: 1 } }, partial: true },
-      { files: { "keep.js": { status: "M", size: 1, mtimeMs: 1 }, "ghost.js": { status: "file", size: 1, mtimeMs: 1 } }, partial: false },
-    )
-    assert.equal(dp.partial, true)
-    assert.equal(dp.changed.length, 0, "任一侧 partial ⇒ changed 不可判定（不得产伪 A/D）")
+test("T49-14f diff 不可判定与 fs 归一：partial / kind 不一致不产伪 A/D；fs 状态归一 M/A/D", () => {
+  // 第四轮修复（🔵 #8）：任一侧 partial ⇒ 不可判定的 diff 不得产出伪 A/D（负控）。
+  const dp = diffWorkspace(
+    { files: { "keep.js": { status: "M", size: 1, mtimeMs: 1 } }, partial: true },
+    { files: { "keep.js": { status: "M", size: 1, mtimeMs: 1 }, "ghost.js": { status: "file", size: 1, mtimeMs: 1 } }, partial: false },
+  )
+  assert.equal(dp.partial, true)
+  assert.equal(dp.changed.length, 0, "任一侧 partial ⇒ changed 不可判定（不得产伪 A/D）")
 
-    // 第四轮修复（🟡 #6）：快照记录 kind；before/after kind 不一致 ⇒ 不可比较（不产假 diff）。
-    const mixed = diffWorkspace(
-      { ok: true, kind: "git", files: { "a.js": { status: "M", size: 1, mtimeMs: 1 } }, partial: false },
-      { ok: true, kind: "fs", files: { "a.js": { status: "file", size: 1, mtimeMs: 1 } }, partial: false },
-    )
-    assert.equal(mixed.kindMismatch, true, "git/fs 两路快照必须判不可比较")
-    assert.equal(mixed.changed.length, 0, "kind 不一致 ⇒ 不得产假 changed（M ↔ file）")
-    assert.equal(mixed.beforeKind, "git")
-    assert.equal(mixed.afterKind, "fs")
-    // fs 兜底的条目 status 是 "file"（不是 git 的 M/A/D）——diff 对外必须归一成 M/A/D。
-    const fsMod = diffWorkspace(
-      { kind: "fs", files: { "n.txt": { status: "file", size: 1, mtimeMs: 1 } }, partial: false },
-      { kind: "fs", files: { "n.txt": { status: "file", size: 2, mtimeMs: 2 } }, partial: false },
-    )
-    assert.equal(fsMod.changed[0].status, "M", "fs 修改必须归一成 M：" + JSON.stringify(fsMod.changed))
-    const fsAdd = diffWorkspace(
-      { kind: "fs", files: {}, partial: false },
-      { kind: "fs", files: { "new.txt": { status: "file", size: 1, mtimeMs: 1 } }, partial: false },
-    )
-    assert.equal(fsAdd.changed[0].status, "A", "fs 新增必须归一成 A：" + JSON.stringify(fsAdd.changed))
-    const fsDel = diffWorkspace(
-      { kind: "fs", files: { "gone.txt": { status: "file", size: 1, mtimeMs: 1 } }, partial: false },
-      { kind: "fs", files: {}, partial: false },
-    )
-    assert.equal(fsDel.changed[0].status, "D", "fs 删除必须归一成 D：" + JSON.stringify(fsDel.changed))
-    // 第四轮修复（🔵 #8 收口）：formatChangeWarning 自己渲染 partial/truncated（不再由 adapter 拼接）。
-    const partialWarn = formatChangeWarning([], [], [], { partial: true })
-    assert.ok(partialWarn.includes("partial") && partialWarn.includes("截断"), partialWarn)
+  // 第四轮修复（🟡 #6）：快照记录 kind；before/after kind 不一致 ⇒ 不可比较（不产假 diff）。
+  const mixed = diffWorkspace(
+    { ok: true, kind: "git", files: { "a.js": { status: "M", size: 1, mtimeMs: 1 } }, partial: false },
+    { ok: true, kind: "fs", files: { "a.js": { status: "file", size: 1, mtimeMs: 1 } }, partial: false },
+  )
+  assert.equal(mixed.kindMismatch, true, "git/fs 两路快照必须判不可比较")
+  assert.equal(mixed.changed.length, 0, "kind 不一致 ⇒ 不得产假 changed（M ↔ file）")
+  assert.equal(mixed.beforeKind, "git")
+  assert.equal(mixed.afterKind, "fs")
+  // fs 兜底的条目 status 是 "file"（不是 git 的 M/A/D）——diff 对外必须归一成 M/A/D。
+  const fsMod = diffWorkspace(
+    { kind: "fs", files: { "n.txt": { status: "file", size: 1, mtimeMs: 1 } }, partial: false },
+    { kind: "fs", files: { "n.txt": { status: "file", size: 2, mtimeMs: 2 } }, partial: false },
+  )
+  assert.equal(fsMod.changed[0].status, "M", "fs 修改必须归一成 M：" + JSON.stringify(fsMod.changed))
+  const fsAdd = diffWorkspace(
+    { kind: "fs", files: {}, partial: false },
+    { kind: "fs", files: { "new.txt": { status: "file", size: 1, mtimeMs: 1 } }, partial: false },
+  )
+  assert.equal(fsAdd.changed[0].status, "A", "fs 新增必须归一成 A：" + JSON.stringify(fsAdd.changed))
+  const fsDel = diffWorkspace(
+    { kind: "fs", files: { "gone.txt": { status: "file", size: 1, mtimeMs: 1 } }, partial: false },
+    { kind: "fs", files: {}, partial: false },
+  )
+  assert.equal(fsDel.changed[0].status, "D", "fs 删除必须归一成 D：" + JSON.stringify(fsDel.changed))
+  // 第四轮修复（🔵 #8 收口）：formatChangeWarning 自己渲染 partial/truncated（不再由 adapter 拼接）。
+  const partialWarn = formatChangeWarning([], [], [], { partial: true })
+  assert.ok(partialWarn.includes("partial") && partialWarn.includes("截断"), partialWarn)
+})
 
+test("T49-14g git 腿两次调用共享 5s 截止（第二次拿剩余预算）", async () => {
+  const cwd = mkTmp("thincoder-ag-git-")
+  try {
     // t-13 #13（第五轮评审 🔵 #13）：git 腿的两次调用（status + rev-parse --show-prefix）共享
     // 同一个截止时间——旧实现各给 timeoutMs ⇒ 快照最长约 10s（设计档 §8.1 写的是 5s）。
-    // ★ t-20 #10（t-19 代码评审 🔵 #10）：旧腿用真实 `setTimeout(r, 10)` 制造「已消耗预算」，
+    // ★ t-20 #10（t-19 代码评审 🔵 #10）：旧腿用真实 setTimeout(r, 10) 制造「已消耗预算」，
     //   而第二次拿到多少剩余取决于**计时器粒度与调度**（粒度粗 / 负载下仍可能拿到完整 5000
-    //   ⇒ 严格不等式假红）。改为两条确定性措施：① 夹具用 `Date.now()` **自驱忙等**——循环只在
+    //   ⇒ 严格不等式假红）。改为两条确定性措施：① 夹具用 Date.now() **自驱忙等**——循环只在
     //   时钟前进 ≥20ms 后才退出 ⇒「已消耗 ≥20ms」是构造出来的事实，不经过计时器调度；
     //   ② 断言改**区间**（剩余 ∈ [4000, 4995]），既保留「比第一次少」的判别形态，又挡住
     //   「永远传 5000」与「永远传 1ms 兜底」两种退化；旧实现下两条同时红。
@@ -1060,9 +1116,12 @@ test("T49-14 改动检查：git/fs 快照 diff + scope + denied_actions 三层�
   } finally { rmTmp(cwd) }
 })
 
-// ————————————— T49-15：strictReadOnly —————————————
+// ————————————— T49-15：strictReadOnly（t-21 #10：按批 42 先例拆成独立顶层用例） —————————————
+// ★ t-21 #10（t-20 代码评审 🔵 #10）：旧 T49-15 一条用例塞了六个互不相关的分支（changed /
+//   快照失败 / partial / 真实链路 readdir / kind 不一致 / before 抛错）；首个红遮蔽后续全部腿。
+//   按批 42 先例拆成六个独立顶层用例，断言逐条保留、每个用例自建夹具。
 
-test("T49-15 strictReadOnly=false 只告警；=true 判失败且文本保留", async () => {
+test("T49-15a strictReadOnly：false 只告警、true 判失败且保留评审正文", async () => {
   _resetAntigravityCachesForTests()
   const makeExec = () => {
     let n = 0
@@ -1094,8 +1153,11 @@ test("T49-15 strictReadOnly=false 只告警；=true 判失败且文本保留", a
   // ★ t-15 #5（US-7 / 设计档 §4.7）：STRICT_READ_ONLY 人话必须带可操作建议。
   assert.ok(String(strict.userMessage).includes("复核并发会话改动") && String(strict.userMessage).includes("重跑"),
     "STRICT_READ_ONLY（changed）建议缺「复核并发会话改动 / 重跑」：" + strict.userMessage)
+})
 
+test("T49-15b strictReadOnly：快照失败 ⇒ 非 strict 告警 / strict fail-closed", async () => {
   // 修复（🟡 #7）：strict + 快照失败（无法判断）⇒ fail-closed（旧行为 changed 恒空 ⇒ 静默放行）。
+  _resetAntigravityCachesForTests()
   const runSnapFail = async (strictFlag) => {
     const sp = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : { events: successEvents("review body") }))
     return runAntigravityTask(baseDeps(sp.spawn, { snapshotWorkspace: () => ({ ok: false, error: "snapshot boom" }) }), {
@@ -1112,9 +1174,12 @@ test("T49-15 strictReadOnly=false 只告警；=true 判失败且文本保留", a
   assert.ok(String(strictSnap.userMessage).includes("strictReadOnly"), strictSnap.userMessage)
   assert.ok(String(strictSnap.userMessage).includes("复核并发会话改动"), strictSnap.userMessage)
   assert.ok(String(strictSnap.diagnostics).includes("snapshot failure"), strictSnap.diagnostics)
+})
 
+test("T49-15c strictReadOnly：partial 快照 ⇒ 非 strict 告警 / strict fail-closed（不产伪 A/D）", async () => {
   // 第四轮修复（🔵 #8）：partial 快照（任一侧被截断）⇒ 增删不可判定——不产出伪 A/D；
   // 非 strict 只告警，strict 走「无法判断 ⇒ fail-closed」（不是把伪 A/D 当失败证据）。
+  _resetAntigravityCachesForTests()
   const runPartial = async (strictFlag) => {
     const sp = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : { events: successEvents("review body") }))
     const partialSnap = () => ({ ok: true, kind: "fs", files: { "a.js": { status: "file", size: 1, mtimeMs: 1 } }, partial: true })
@@ -1134,10 +1199,13 @@ test("T49-15 strictReadOnly=false 只告警；=true 判失败且文本保留", a
   assert.ok(String(strictPartial.userMessage).includes("strictReadOnly"), strictPartial.userMessage)
   assert.ok(String(strictPartial.userMessage).includes("复核并发会话改动"), strictPartial.userMessage)
   assert.ok(String(strictPartial.diagnostics).includes("partial"), strictPartial.diagnostics)
+})
 
+test("T49-15d strictReadOnly：真实快照链路 readdir 失败 ⇒ partial / strict fail-closed", async () => {
   // ★ t-15 #6：**真实快照链路**的负控——fs readdir 抛错（目录读不到）⇒ snapshotWorkspace
   //   返回 partial ⇒ strict 走既有 partial fail-closed（旧实现 partial=false ⇒ 被当成
   //   「无变化」放行）。这里不注入 snapshotWorkspace，走 adapter 的默认快照函数。
+  _resetAntigravityCachesForTests()
   const runUnreadable = async (strictFlag) => {
     const sp = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : { events: successEvents("review body") }))
     const eacces = () => Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" })
@@ -1157,9 +1225,12 @@ test("T49-15 strictReadOnly=false 只告警；=true 判失败且文本保留", a
   assert.equal(strictUnreadable.ok, false, "strict + 快照读不到（partial）必须 fail-closed")
   assert.equal(strictUnreadable.code, "STRICT_READ_ONLY")
   assert.ok(String(strictUnreadable.diagnostics).includes("partial"), strictUnreadable.diagnostics)
+})
 
+test("T49-15e strictReadOnly：before/after 快照 kind 不一致 ⇒ 非 strict 告警 / strict fail-closed", async () => {
   // 第四轮修复（🟡 #6）：before/after kind 不一致（git 超时降级成 fs）⇒ 非 strict 只告警、
   // strict 走 snapshotError fail-closed（绝不把不可比当「无变化」放行）。
+  _resetAntigravityCachesForTests()
   const runKind = async (strictFlag) => {
     const sp = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : { events: successEvents("review body") }))
     let n = 0
@@ -1178,8 +1249,11 @@ test("T49-15 strictReadOnly=false 只告警；=true 判失败且文本保留", a
   const strictKind = await runKind(true)
   assert.equal(strictKind.ok, false, "strict + kind 不一致必须 fail-closed")
   assert.equal(strictKind.code, "STRICT_READ_ONLY")
+})
 
+test("T49-15f strictReadOnly：spawn 前快照抛错不 reject、无残留干净根；strict fail-closed", async () => {
   // 第四轮修复（🔵 #10）：spawn 前快照**抛错**不得让 Promise reject，也不得残留干净根。
+  _resetAntigravityCachesForTests()
   const tmpRootsBefore = new Set(readdirSync(tmpdir()).filter((n) => String(n).startsWith("thincoder-antigravity-")))
   const runBeforeThrow = async (strictFlag) => {
     const sp = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : { events: successEvents("review body") }))
@@ -1610,6 +1684,12 @@ test("T49-21a escalate antigravity 写模式：成功合并 touched（同步路�
     // 第四轮修复（🔵 #6）：escalate 的 touched 归一必须覆盖 ./repo/ 形态（旧实现只剥 repo/）。
     assert.ok(sessionState(sidOk).touchedFiles.includes("lib/b.js"), "./repo/ 必须归一成项目根相对：" + JSON.stringify(sessionState(sidOk).touchedFiles))
     assert.ok(!sessionState(sidOk).touchedFiles.some((p) => String(p).includes("repo/")), "不得把 repo/ 形态留在 touched 里")
+    // ★ t-21 #11（t-20 代码评审 🔵 #11）：只断 includes 锁不住设计档 T49-21 的「合并**一次**」——
+    //   同一路径被合并两次（或写入重复簿记）仍全绿。追加唯一性/计数断言。
+    const touchedOk = sessionState(sidOk).touchedFiles
+    assert.equal(touchedOk.filter((p) => p === "a.js").length, 1, "a.js 必须恰好合并一次：" + JSON.stringify(touchedOk))
+    assert.equal(touchedOk.filter((p) => p === "lib/b.js").length, 1, "lib/b.js 必须恰好合并一次：" + JSON.stringify(touchedOk))
+    assert.equal(touchedOk.length, 2, "成功后 touched 恰为两条（重复合并/重复簿记 ⇒ 红）：" + JSON.stringify(touchedOk))
     const task = taskCallOf(spOk)
     assert.ok(!task.args.includes("--mode"), "escalate 是写模式（不传 --mode）")
     // t-17 #4：同步路径**不得**即刻落盘（旧实现无条件 saveSessionState ⇒ 与 codex 同步分支不对称）。
@@ -1942,6 +2022,11 @@ test("T49-22a eng_coder antigravity：写模式 + checkMode subagent + 簿记合
     assert.ok(state.touchedFiles.includes("lib/a.js"), "repo/ 形态必须归一后合并（交付簿记）")
     assert.ok(state.touchedFiles.includes("lib/b.js"), "./repo/ 形态必须归一后合并：" + JSON.stringify(state.touchedFiles))
     assert.ok(!state.touchedFiles.some((p) => String(p).includes("repo/")), "不得把 repo/ 形态留在 touched 里")
+    // ★ t-21 #11（t-20 代码评审 🔵 #11）：设计档 T49-22 的「交付簿记一次」只断 includes 锁不住
+    //   重复合并 —— 同一路径合并两次仍全绿。追加唯一性/计数断言。
+    assert.equal(state.touchedFiles.filter((p) => p === "lib/a.js").length, 1, "lib/a.js 必须恰好合并一次：" + JSON.stringify(state.touchedFiles))
+    assert.equal(state.touchedFiles.filter((p) => p === "lib/b.js").length, 1, "lib/b.js 必须恰好合并一次：" + JSON.stringify(state.touchedFiles))
+    assert.equal(state.touchedFiles.length, 2, "成功后 touched 恰为两条（重复合并/重复簿记 ⇒ 红）：" + JSON.stringify(state.touchedFiles))
     assert.ok(!task.args.includes("--mode"), "eng_coder 是写模式（不传 --mode）")
   } finally {
     state.designToken = null
@@ -2011,7 +2096,67 @@ test("T49-22c eng_coder respect 模式端到端：touched 的 repo/ 子目录路
   }
 })
 
-test("T49-24 配置面：antigravityCli 白名单/合并/PUT 校验 + 设置页镜像字段", () => {
+// ★ t-21 #3（t-20 代码评审 🟡 #3）：设计档 AC-7 / §10 T49-22 点名「失败不合并改动」，但 T49-22a/b/c
+//   全是写模式**成功**面——eng_coder antigravity 失败面没有任何机验锚（escalate 侧由 T49-21b 覆盖）。
+//   本腿补齐：result.status=ERROR ⇒ 失败文本、touched 不写、交付簿记四字段全不动。
+//   失败夹具**自带可合并的** `Touched files: repo/lib/bad.js` —— 「失败仍合并」必然转红（不是空数组恒真）。
+test("T49-22d eng_coder antigravity 失败：不合并 touched、不写交付簿记（失败文本）", async () => {
+  _resetAntigravityCachesForTests()
+  const sid = "ag-eng-fail-" + randomUUID()
+  const cwd = mkTmp("thincoder-ag-eng-")
+  const state = sessionState(sid)
+  const config = {
+    engTokenTtlMs: 600000,
+    codexCli: { engCoderRunner: "antigravity-cli", budgetCapMs: 60000 },
+    antigravityCli: { executable: "agy" },
+  }
+  const token = generateDesignToken(config)
+  state.designToken = token
+  // 交付簿记哨兵（deliverBookkeeping 会重置轮次/清 prior/推进代际/置 mutated/并 touched）：
+  state.advisorRound = 2
+  state.lastAdvisorOutput = "stale-prior"
+  state.mutatedThisRun = false
+  state.advisorGeneration = 7 // 交付簿记会 +1 ⇒ 失败必须仍为 7（数字哨兵比 undefined 更可判别）
+  const sp = makeSpawn((args) => versionOk(args) || {
+    events: [{ data: JSON.stringify({ event: "result", status: "ERROR", error: "invalid model", response: "failed report\nTouched files: repo/lib/bad.js" }) + "\n" }],
+  })
+  const deps = {
+    ctx: { get: () => null },
+    agent: { session: { id: sid, header: { cwd }, deriveMessages: () => [] }, options: {} },
+    config, state, signal: undefined, configDefaultEngineering: true,
+    spawn: sp.spawn, platform: "linux", env: { PATH: "" }, probeProxy: okProxy,
+  }
+  try {
+    const out = await runEngCoder(deps, {
+      task: "implement it", designToken: token,
+      stages: [{ goal: "g1", files: ["lib/a.js"], acceptance: "acc", check: "node --test" }],
+    })
+    assert.ok(out.includes("eng_coder ended: antigravity-cli PROCESS_ERROR"),
+      "失败必须返回失败文本（不得冒充成功交付）：" + out.slice(0, 300))
+    assert.ok(out.includes("invalid model"), "失败原因必须可见：" + out.slice(0, 400))
+    assert.ok(!out.includes("eng_coder delivery (antigravity-cli)"),
+      "失败不得产出成功交付文本：" + out.slice(0, 300))
+    // 「失败仍合并」⇒ 本腿必红：夹具的 response 自带可解析的 Touched files 声明。
+    assert.deepEqual(state.touchedFiles ?? [], [], "失败不得合并 touched（夹具自带 repo/lib/bad.js）")
+    assert.equal((state.touchedFiles ?? []).filter((x) => x === "lib/bad.js").length, 0,
+      "失败不得把夹具的 bad.js 归一后合并：" + JSON.stringify(state.touchedFiles))
+    // 交付簿记四字段逐一不动。
+    assert.equal(state.advisorRound, 2, "失败不得重置 advisor 预算（交付簿记）")
+    assert.equal(state.lastAdvisorOutput, "stale-prior", "失败不得清 prior")
+    assert.equal(state.mutatedThisRun, false, "失败不得置 mutatedThisRun")
+    assert.equal(state.advisorGeneration, 7, "失败不得推进 advisor 代际（交付簿记会 +1 ⇒ 8）")
+  } finally {
+    state.designToken = null
+    dropSession(sid); rmTmp(cwd)
+  }
+})
+
+// ————————————— T49-24：配置面（t-21 #10：按批 42 先例拆成独立顶层用例） —————————————
+// ★ t-21 #10（t-20 代码评审 🔵 #10）：旧 T49-24 一条用例 100+ 行、六组互不相关断言（白名单 /
+//   effort 枚举 / 字段丢弃 / 数值边界 / 设置页镜像 / 模型端点白名单）；首个红遮蔽后续全部腿。
+//   「配置面 PUT」与「设置页镜像」在此各为独立顶层用例，断言逐条保留。
+
+test("T49-24a 配置面白名单/合并：合法值 sanitize、非法值 400、未知键 warn、merge 语义", () => {
   const ok = validateGlobalUserConfig({
     antigravityCli: {
       executable: "C:/tools/agy.exe", proxyUrl: "http://127.0.0.1:7897", proxyProbeTimeoutMs: 1500,
@@ -2044,6 +2189,16 @@ test("T49-24 配置面：antigravityCli 白名单/合并/PUT 校验 + 设置页�
   assert.ok(unknown.warnings.some((w) => w.includes("executabl")), JSON.stringify(unknown.warnings))
   assert.equal(unknown.globals.proxyUrl, "http://127.0.0.1:7897", "未知键不得改变合法默认")
 
+  const merged = mergeGlobalConfig(
+    { antigravityCli: { proxyUrl: "http://base:1", model: "base-model" } },
+    { antigravityCli: { model: "user-model", strictReadOnly: true } },
+  )
+  assert.equal(merged.antigravityCli.proxyUrl, "http://base:1", "base 未覆盖字段保留")
+  assert.equal(merged.antigravityCli.model, "user-model", "user 覆盖 base")
+  assert.equal(merged.antigravityCli.strictReadOnly, true)
+})
+
+test("T49-24b effort 枚举按 runner kind 选择，且 PUT 先 trim 再判枚举", () => {
   // 第四轮修复（🟡 #7）：antigravity 行/组的 effort 枚举必须**按 runner kind** 选（CLI 原生档位
   // 含 xhigh）；dsh 的 EFFORT_LEVELS 不含它——此前统一 isValidEffort ⇒ 400 拒绝 / sanitize 丢弃。
   const xhGroup = validateGlobalUserConfig({ advisor: { round1: { runner: { kind: "antigravity-cli", model: "m" }, effort: "xhigh" } } }, [])
@@ -2056,6 +2211,18 @@ test("T49-24 配置面：antigravityCli 白名单/合并/PUT 校验 + 设置页�
   assert.equal(xhDsh.ok, false, "dsh 组的 effort 枚举不得放宽（xhigh 仍非法）")
   assert.ok(xhDsh.errors.some((e) => e.includes("effort")), JSON.stringify(xhDsh.errors))
 
+  // t-13 #11（第五轮评审 🔵 #11）：PUT 的 effort 必须**先 trim** 再判枚举（运行时
+  // resolveAntigravityCliGlobals 用的是 raw.effort.trim()）——否则手编配置 " high " 运行时可用、
+  // PUT 却 400，两面口径不一致。
+  const trimmedEffort = validateGlobalUserConfig({ antigravityCli: { effort: "  high  " } }, [])
+  assert.equal(trimmedEffort.ok, true, JSON.stringify(trimmedEffort.errors))
+  assert.equal(trimmedEffort.sanitized.antigravityCli.effort, "high", "落库必须是 trim 后的值")
+  const badTrimmedEffort = validateGlobalUserConfig({ antigravityCli: { effort: " high-x " } }, [])
+  assert.equal(badTrimmedEffort.ok, false, "trim 后不在枚举内仍必须拒绝")
+  assert.ok(badTrimmedEffort.errors.some((e) => e.includes("effort")), JSON.stringify(badTrimmedEffort.errors))
+})
+
+test("T49-24c codex 专属字段在 antigravity 行上可见丢弃（PUT notes，不静默）", () => {
   // 第四轮修复（🟡 #8）：antigravity 行上的 codex 专属字段必须**可见地**被丢弃（PUT notes），
   // 不得静默消失（设计档 §4.2「丢弃 + warn，与 app-server 同款纪律」）。
   const agSandbox = validateGlobalUserConfig({ advisor: { round1: { runner: { kind: "antigravity-cli", model: "m", sandbox: "read-only" } } } }, [])
@@ -2064,7 +2231,9 @@ test("T49-24 配置面：antigravityCli 白名单/合并/PUT 校验 + 设置页�
   assert.equal(agSandbox.sanitized.advisor.round1.runner.sandbox, undefined, "丢弃后不得落库")
   const agRowExec = validateGlobalUserConfig({ consultModels: [{ runner: { kind: "antigravity-cli", model: "m", executable: "x" } }] }, [])
   assert.ok(agRowExec.notes.some((n) => n.includes("executable") && n.includes("忽略")), JSON.stringify(agRowExec.notes))
+})
 
+test("T49-24d PUT 数值边界与 idle 值域（与 adapter 常量同源）", () => {
   // 第四轮修复（🔵 #12）：PUT 面的数值边界必须来自 adapter 常量（同源），不得再写死字面量；
   // 行为一致性断言：边界值接受、越界一步拒绝（常量漂移则本腿必红）。
   const boundaryCases = [
@@ -2082,25 +2251,9 @@ test("T49-24 配置面：antigravityCli 白名单/合并/PUT 校验 + 设置页�
   assert.equal(validateGlobalUserConfig({ antigravityCli: { idleTimeoutMs: ANTIGRAVITY_IDLE_MIN_MS } }, []).ok, true)
   assert.equal(validateGlobalUserConfig({ antigravityCli: { idleTimeoutMs: ANTIGRAVITY_IDLE_MIN_MS - 1 } }, []).ok, false)
   assert.equal(validateGlobalUserConfig({ antigravityCli: { idleTimeoutMs: ANTIGRAVITY_TIMEOUT_MAX_MS + 1 } }, []).ok, false)
+})
 
-  // t-13 #11（第五轮评审 🔵 #11）：PUT 的 effort 必须**先 trim** 再判枚举（运行时
-  // resolveAntigravityCliGlobals 用的是 raw.effort.trim()）——否则手编配置 " high " 运行时可用、
-  // PUT 却 400，两面口径不一致。
-  const trimmedEffort = validateGlobalUserConfig({ antigravityCli: { effort: "  high  " } }, [])
-  assert.equal(trimmedEffort.ok, true, JSON.stringify(trimmedEffort.errors))
-  assert.equal(trimmedEffort.sanitized.antigravityCli.effort, "high", "落库必须是 trim 后的值")
-  const badTrimmedEffort = validateGlobalUserConfig({ antigravityCli: { effort: " high-x " } }, [])
-  assert.equal(badTrimmedEffort.ok, false, "trim 后不在枚举内仍必须拒绝")
-  assert.ok(badTrimmedEffort.errors.some((e) => e.includes("effort")), JSON.stringify(badTrimmedEffort.errors))
-
-  const merged = mergeGlobalConfig(
-    { antigravityCli: { proxyUrl: "http://base:1", model: "base-model" } },
-    { antigravityCli: { model: "user-model", strictReadOnly: true } },
-  )
-  assert.equal(merged.antigravityCli.proxyUrl, "http://base:1", "base 未覆盖字段保留")
-  assert.equal(merged.antigravityCli.model, "user-model", "user 覆盖 base")
-  assert.equal(merged.antigravityCli.strictReadOnly, true)
-
+test("T49-24e 设置页镜像：关键控件/端点源码在场，validateDraft 真调用（不依赖 engCoderMaxTokens）", () => {
   // 设置页镜像（浏览器 bundle 无法 import lib：以源码面锁住关键控件与端点）
   const clientSrc = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "lib", "client.js"), "utf8")
   for (const lit of ["antigravityCliCard", "\"/antigravity/models\"", "setAntigravityField", "strictReadOnly", "agentsMdPolicy", "proxyUrl"]) {
@@ -2116,7 +2269,9 @@ test("T49-24 配置面：antigravityCli 白名单/合并/PUT 校验 + 设置页�
   assert.ok(!emptyMt.some((e) => e.includes("engCoderMaxTokens")), "空 maxTokens 不得被当成非法值：" + JSON.stringify(emptyMt))
   const withMt = validateDraft({ advisor: {}, consultModels: [], engCoderMaxTokens: "65536", antigravityCli: { proxyUrl: "ftp://not-http" } })
   assert.ok(withMt.some((e) => e.includes("antigravityCli.proxyUrl")), "maxTokens 非空时同一校验仍在（两侧同口径）：" + JSON.stringify(withMt))
+})
 
+test("T49-24f /antigravity/models 的 executable 白名单（HTTP 入参不原样交给 spawn；codex 同口径）", () => {
   // 第四轮修复（🔵 #9）：/antigravity/models 的 ?executable= 走**白名单**——只接受等于生效配置
   // 或能解析成真实存在的可执行文件；其余回落生效值并 warn。HTTP 入参不得原样交给 spawn。
   const exe = fakeExe()
