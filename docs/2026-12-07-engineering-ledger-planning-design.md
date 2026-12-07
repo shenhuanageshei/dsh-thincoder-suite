@@ -4,7 +4,7 @@
 count-marks: 项|处|条|档|值|步|腿
 -->
 
-> **状态**：设计初稿（2026-12-07）· 已实施并合并 main（`16782f5`）· 代码评审 PASS（8 条非阻断建议）· 批 52 收口
+> **状态**：设计初稿（2026-12-07）· 已实施并合并 main（`0f49f47`，含尾巴）· 代码评审 PASS · 批 52 收口
 > **需求**：[2026-12-07-engineering-ledger-planning-requirements.md](2026-12-07-engineering-ledger-planning-requirements.md)
 > **来源**：backlog 批 52（上游 `plan_next` 约 740 行，不照搬）+ 用户 2026-12-06 裁定（v1 + 预留 v2 缝；升级防漂移 + 吸收任务台账）。
 > **基线**：`e05f0f0`（批 49 t-10 已合并）。
