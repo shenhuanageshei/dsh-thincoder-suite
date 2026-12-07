@@ -121,6 +121,14 @@
 //      disable/respect 端到端）/ T49-26b3（非法形状负控）。
 //   ⇒ 顶层用例 70 → 75（新增 3 条 + 拆分净增 2 条；台账 docs/test-lifecycle.md §三 计数格同批更新；
 //      T-E19 档清单面不变——无新增档）。
+// ★ t-33（2026-12-08，修 t-32 代码评审的 3 条代码项 #5/#6/#7；文档项归父侧）：
+//   ⑤ 任务 stdin 的兜底 'error' 监听移进 runGuardedTaskExecutor 包住的 executor：注入/自定义
+//      stdin 的 `.on` 抛错不再 reject，与其它 wiring 同一条 RUNNER_UNAVAILABLE 兜底（T49-42 补段）；
+//   ⑥ 启动清扫的候选根改 lstatSync 并跳过非 real directory：thincoder-antigravity-* 链接不再被按
+//      目标年龄清扫、不穿过链接去动目标里的 repo 条目（T49-26c 补段）；
+//   ⑦ 模型发现的 wiring 兜底只在**有 pid** 时 kill / 写「探测进程可能残留」note（T49-17 补段）。
+//   ⇒ 顶层用例数**不变（75）**——三条都是既有用例内的腿（台账 docs/test-lifecycle.md §三 计数格
+//   因此不动；T-E19 档清单面不变——无新增档）。
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
@@ -2002,6 +2010,32 @@ test("T49-17 模型列表解析（id/name）+ TTL 缓存 + 失败面不抛", asy
     "人话必须点名宿主侧判定（不把用户指去查 executable / 版本）：" + dWiring.error)
   assert.ok(String(dWiring.error).includes("is not a function"),
     "抛错原文必须可见（wiring 缺方法）：" + dWiring.error)
+
+  // ★ t-33 #7（t-32 代码评审 #7）：上面这个假子进程**没有 pid**（`{}`）。`killTree` 对无 pid 的 child
+  //   直接 resolve false（它自己没有可杀的东西），旧实现却无条件把返回值当「杀失败」⇒ error 里写出
+  //   「探测进程可能残留，pid ?」，与实现自己的注释（「极早抛错时……还没有东西可撤」）矛盾：读者会去
+  //   查一个**从未存在**的孤儿进程。现在只有真的带 pid 才 kill / 写 note。
+  //   变异自证：去掉 pid 判定（恢复无条件 killTree + note）⇒ 下面这条断言红。
+  assert.ok(!String(dWiring.error).includes("tree kill failed"),
+    "没有 pid（无需终止的探测子进程）时不得写「探测进程可能残留」note：" + dWiring.error)
+
+  // 同一纪律的 null 形态：spawn 返回 null（极早抛错，wiring.child 仍是 null）⇒ 同样不得写残留 note。
+  _resetAntigravityCachesForTests()
+  let nullReject = null
+  let dNull = null
+  try {
+    dNull = await discoverAntigravityModels(
+      { spawn: () => null, platform: "linux", env: { PATH: "" }, probeProxy: okProxy, config: {} },
+      { executable: "agy-null-child" },
+    )
+  } catch (e) { nullReject = e }
+  assert.equal(nullReject, null, "spawn 返回 null 的 wiring 抛错不得让模型发现 reject：" + (nullReject && nullReject.message))
+  assert.equal(dNull.ok, false, "spawn 返回 null 不得判成功：" + JSON.stringify(dNull))
+  assert.equal(dNull.code, "RUNNER_UNAVAILABLE", "仍走宿主侧内部异常码：" + JSON.stringify(dNull))
+  assert.ok(String(dNull.error).includes("宿主侧判定"),
+    "必须真的走到 wiring 兜底（否则本节空转）：" + dNull.error)
+  assert.ok(!String(dNull.error).includes("tree kill failed"),
+    "wiring.child 为 null 时不得写「探测进程可能残留」note：" + dNull.error)
 })
 
 // ————————————— T49-44：缓存键归一（t-31 #5） —————————————
@@ -2345,7 +2379,7 @@ test("T49-26c 悬挂链接的启动清扫：lstat 语义 ⇒ 先 unlink 链接�
     const sweepCalls = []
     // 探针 fs 的每一项委托都必须是本档 **node:fs 具名导入**里的真实函数（readdirSync / statSync /
     // lstatSync / rmSync / rmdirSync / unlinkSync 均已导入）。少了任何一个导入 ⇒ 该委托抛
-    // ReferenceError ⇒ sweepStaleAntigravityRoots 的 `try { statSync(root) } catch { continue }`
+    // ReferenceError ⇒ sweepStaleAntigravityRoots 的 `try { fsApi.lstatSync(root) } catch { continue }`
     // 把**每个候选根**静默跳过（swept = 0、sweepCalls = []）——**腿红但红在夹具自己的拼写错误上**，
     // 断言文本会误导成实现缺陷。★ t-27 宿主回归：旧夹具漏导入 `statSync` ⇒ 悬挂链接腿恒 0/1 红。
     const probeFs = {
@@ -2365,7 +2399,29 @@ test("T49-26c 悬挂链接的启动清扫：lstat 语义 ⇒ 先 unlink 链接�
     assert.ok(linkCallIdx >= 0, "悬挂链接必须被 unlink（existsSync 语义 ⇒ 跳过删链接）：" + JSON.stringify(sweepCalls))
     assert.ok(rmCallIdx > linkCallIdx,
       "必须先删链接再递归删根（设计档 §6.3/§9 的顺序契约）：" + JSON.stringify(sweepCalls))
-  } finally { rmTmp(tmpRoot) }
+
+    // ★ t-33 #6（t-32 代码评审 #6）：候选根**自身是链接**（thincoder-antigravity-* 指向别处）时必须跳过。
+    //   旧实现用 statSync（跟随链接）：年龄按**目标** mtime 算、isDirectory() 也为真 ⇒ discardCleanRoot
+    //   会穿过该链接去掉目标里的 `repo` 条目（违反设计档 §6.3/§9「绝不碰链接目标」）。现在 lstatSync +
+    //   跳过非 real directory：链接根原样保留、目标文件逐字未动。
+    //   变异自证：把 lstatSync 改回 statSync ⇒ sweptLink=1 且 victim/repo 被 unlink ⇒ 三条断言红。
+    const victim = join(tmpRoot, "victim-project")
+    mkdirSync(victim)
+    const victimRepo = join(victim, "repo")
+    writeFileSync(victimRepo, "victim repo payload")
+    utimesSync(victim, longAgo, longAgo)
+    const linkRoot = join(tmpRoot, "thincoder-antigravity-linked")
+    symlinkSync(victim, linkRoot, process.platform === "win32" ? "junction" : "dir")
+    assert.equal(lstatSync(linkRoot).isSymbolicLink(), true, "夹具：候选根必须是链接")
+    const sweptLink = sweepStaleAntigravityRoots({ sweepFs: probeFs }, { tmpDir: tmpRoot, olderThanMs: 0 })
+    assert.equal(sweptLink, 0, "链接形态的候选根不得计入清扫（lstat 语义）：" + JSON.stringify(sweepCalls))
+    assert.equal(lstatSync(linkRoot).isSymbolicLink(), true, "链接根必须原样保留（不得跟随进去删）")
+    assert.equal(existsSync(victimRepo), true, "绝不碰链接目标：目标里的 repo 条目必须完好")
+  } finally {
+    // ★ AGENTS.md §四.5：删临时基座前先删**链接本身**（非递归 ⇒ 不跟随 ReparsePoint 删目标）。
+    try { rmSync(join(tmpRoot, "thincoder-antigravity-linked"), { force: true }) } catch { /* 不存在 */ }
+    rmTmp(tmpRoot)
+  }
 })
 
 // ————————————— T49-26d：链接类型由 osPlatform 决定 —————————————
@@ -3750,6 +3806,58 @@ test("T49-42 stdin 异步 error（EPIPE）有兜底监听：不得成为未捕�
   const task = sp.calls.filter((c) => c.args.includes("--input-format"))[0]
   assert.ok(task, "任务子进程必须存在（否则本腿的空断言是空转）")
   assert.ok(task.stdinWrites.length > 0, "夹具必须真的写过 stdin（异步 error 由 write 触发）")
+
+  // ★ t-33 #5（t-32 代码评审 #5）：注入/自定义 stdin 的 `.on` **抛错**同样属 wiring 抛错。旧实现把
+  //   兜底监听的挂载点放在 runGuardedTaskExecutor **之前** ⇒ 该抛错直接 reject runAntigravityTask
+  //   （违反 t-20 #8「永不 reject：四个机制拿到的永远是 §7.1 信封」），且本次干净根不会被清理。
+  //   现在监听挂在 guard 包住的 executor 内 ⇒ 与其它 wiring 同一口径：先 dispose、再 killTree、
+  //   再清理，返回 RUNNER_UNAVAILABLE。
+  //   变异自证：把 adapter 里那一行移回 guard 之前（或去掉 guard）⇒ 本段在「不得 reject」上红。
+  _resetAntigravityCachesForTests()
+  const boomCalls = []
+  const boomSpawn = (file, args, options) => {
+    const rec = { file, args: args.slice(), options }
+    boomCalls.push(rec)
+    const child = new EventEmitter()
+    // 同 makeSpawn：pid 必须不可能命中真实进程组（killTree 的 POSIX 分支会先试 -pid）。
+    child.pid = 2_100_000_000 + boomCalls.length
+    child.stdout = new EventEmitter()
+    child.stderr = new EventEmitter()
+    if (args.includes("--version")) {
+      child.stdin = { write() {}, end() {} }
+      setImmediate(() => {
+        child.stdout.emit("data", Buffer.from("1.5.24\n"))
+        child.emit("exit", 0, null)
+        child.emit("close", 0, null)
+      })
+    } else {
+      // 任务子进程的 stdin：`.on` 抛错——这一抛错必须被 guard 接住，而不是 reject 整个调用。
+      child.stdin = { write() {}, end() {}, on() { throw new Error("stdin wiring boom") } }
+    }
+    child.kill = () => { child.killed = true; setImmediate(() => child.emit("exit", null, "SIGKILL")) }
+    return child
+  }
+  let boomReject = null
+  let envBoom = null
+  try {
+    envBoom = await runAntigravityTask(baseDeps(boomSpawn), {
+      taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
+      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+    })
+  } catch (e) { boomReject = e }
+  assert.equal(boomReject, null, "stdin 的 `.on` 抛错不得让 runAntigravityTask reject（永不 reject）："
+    + (boomReject && boomReject.message))
+  assert.equal(envBoom.ok, false, "stdin wiring 抛错不得判成功：" + JSON.stringify(envBoom))
+  assert.equal(envBoom.code, "RUNNER_UNAVAILABLE", "stdin wiring 抛错与其它宿主侧 wiring 同码："
+    + JSON.stringify(envBoom))
+  assert.ok(String(envBoom.diagnostics).includes("stdin wiring boom"),
+    "抛错原文必须可见：" + envBoom.diagnostics)
+  assert.ok(String(envBoom.userMessage).includes("宿主侧判定"),
+    "人话必须点名宿主侧判定（不把用户指去查 executable / 版本）：" + envBoom.userMessage)
+  const boomTask = boomCalls.filter((c) => c.args.includes("--input-format"))[0]
+  assert.ok(boomTask, "stdin 抛错前任务子进程必须已起（否则清理断言没有对象）")
+  assert.equal(existsSync(boomTask.options.cwd), false,
+    "stdin wiring 兜底路径仍须清理本次运行创建的干净根：" + boomTask.options.cwd)
 })
 
 // ————————————— t-25：#7 预检入口 abort —————————————
