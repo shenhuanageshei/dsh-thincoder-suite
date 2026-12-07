@@ -157,6 +157,45 @@ test("T3b: invalid effort in config is ignored with a warning (N4)", () => {
   assert.equal(r.ok, true)
   assert.equal(r.effort, null)
   assert.ok(r.warnings.some((w) => w.includes("advisor config warning") && w.includes("effort") && w.includes("turbo")))
+
+  // —— 批 49 第四轮修复（🟡 #7）的**运行时半**：组环 effort 的合法档位按**本组 runner kind** 选 ——
+  // PUT 面（lib/index.mjs 的 effortLevelsForRunner）已接受 antigravity 组/行的 xhigh；运行时此前仍按
+  // dsh 的 EFFORT_LEVELS 丢弃 ⇒「PUT 接受、运行时静默丢弃」。以下三条各自可转红。
+  const ag = resolveAdvisorRoute({
+    config: { advisor: { round1: { runner: { kind: "antigravity-cli", model: "gemini-x" }, effort: "xhigh" } } },
+    override: null, agentOpts: { provider: "x", model: "y" }, advisorRound: 0,
+  })
+  assert.equal(ag.ok, true)
+  assert.equal(ag.provider, "antigravity-cli")
+  assert.equal(ag.effort, "xhigh", "antigravity 组必须接受 CLI 原生 xhigh（否则 = PUT 接受而运行时静默丢弃）")
+  assert.equal(ag.effortSource, "global config")
+  assert.equal(ag.warnings.filter((w) => w.includes("xhigh")).length, 0,
+    "合法档位不得产生任何告警：" + JSON.stringify(ag.warnings))
+  const dshX = resolveAdvisorRoute({
+    config: { advisor: { round1: { provider: "A", model: "M", effort: "xhigh" } } },
+    override: null, agentOpts: { provider: "x", model: "y" }, advisorRound: 0,
+  })
+  assert.equal(dshX.effort, null, "dsh 组仍只认 EFFORT_LEVELS")
+  assert.ok(dshX.warnings.some((w) => w.includes("ignoring invalid round1.effort")
+    && w.includes('"xhigh"') && w.includes("expected one of off|low|medium|high|max")),
+    "dsh 组 xhigh 必须按 EFFORT_LEVELS 拒绝并点名合法档位：" + JSON.stringify(dshX.warnings))
+  // 会话覆盖的 runner 与全局组 effort 混搭：环序 = 覆盖 > 全局组（与路由选择同序）
+  const ovX = resolveAdvisorRoute({
+    config: { advisor: { round1: { provider: "A", model: "M", effort: "xhigh" } } },
+    override: { round1: { runner: { kind: "antigravity-cli", model: "gemini-x" } } },
+    agentOpts: { provider: "x", model: "y" }, advisorRound: 0,
+  })
+  assert.equal(ovX.effort, "xhigh", "会话覆盖把本组切成 antigravity ⇒ 组环 xhigh 可被接受")
+  assert.equal(ovX.runnerSource, "session override")
+  // —— 批 49 第四轮修复（🟡 #8）的运行时半：被丢弃字段的告警必须经 route.warnings 浮现 ——
+  // （runAdvisorReview 的 console.warn + warnPrefix 由此渲染；此前该告警在路由解析处被静默丢弃）
+  const dropped = resolveAdvisorRoute({
+    config: { advisor: { round1: { runner: { kind: "antigravity-cli", model: "gemini-x", sandbox: "workspace-write" } } } },
+    override: null, agentOpts: { provider: "x", model: "y" }, advisorRound: 0,
+  })
+  assert.equal(dropped.runner.sandbox, undefined, "codex 专属字段必须真的被丢弃（不静默保留）")
+  assert.ok(dropped.warnings.some((w) => w.includes("忽略 codex 专属字段") && w.includes("sandbox")),
+    "丢弃字段的告警必须上浮到 route.warnings：" + JSON.stringify(dropped.warnings))
 })
 
 // ————————————— T4 includeProjectGuide 记忆开关 —————————————
@@ -301,6 +340,31 @@ test("T9: advisor_config get/set/reset normal paths read & write the session ove
   out = runAdvisorConfigTool('{"action":"reset"}', deps)
   assert.ok(out.startsWith("advisor_config: reset all"))
   assert.equal(state.advisorOverride, null)
+
+  // —— 批 49 第四轮修复（🟡 #7/#8）的 advisor_config 面 ——
+  // ① antigravity runner：codex 专属字段被丢弃的告警**随 set 返回文本可见**（同一文本不静默改写）；
+  // ② 该组的 effort 枚举含 CLI 原生 xhigh，且 set 结果真的落进 advisorOverride（运行时持久化）；
+  // ③ dsh 组仍拒 xhigh 且零写入。
+  const agState = { advisorOverride: null }
+  const agDeps = {
+    config: { advisor: { round1: { provider: "A", model: "M" } } },
+    agentOpts: {}, state: agState, sessionId: "s1b",
+  }
+  let agOut = runAdvisorConfigTool('{"action":"set","path":"round1.runner","value":{"kind":"antigravity-cli","model":"gemini-x","sandbox":"workspace-write"}}', agDeps)
+  assert.ok(agOut.startsWith("advisor_config: set round1.runner ="), agOut)
+  assert.ok(agOut.includes("忽略 codex 专属字段"), "丢弃字段的告警必须随 advisor_config 返回文本可见：" + agOut)
+  assert.deepEqual(agState.advisorOverride.round1.runner, { kind: "antigravity-cli", model: "gemini-x" },
+    "归一化后落库（codex 专属字段不进 override）")
+  agOut = runAdvisorConfigTool('{"action":"set","path":"round1.effort","value":"xhigh"}', agDeps)
+  assert.ok(agOut.startsWith('advisor_config: set round1.effort = "xhigh"'), agOut)
+  assert.equal(agState.advisorOverride.round1.effort, "xhigh",
+    "antigravity 组的 xhigh 必须被接受并持久化（会话覆盖）")
+  const dshState = { advisorOverride: null }
+  const dshOut = runAdvisorConfigTool('{"action":"set","path":"round1.effort","value":"xhigh"}',
+    { config: agDeps.config, agentOpts: {}, state: dshState, sessionId: "s1c" })
+  assert.ok(dshOut.startsWith("advisor_config: invalid input — "), dshOut)
+  assert.ok(dshOut.includes("must be one of off|low|medium|high|max"), dshOut)
+  assert.equal(dshState.advisorOverride, null, "dsh 组拒收 xhigh ⇒ 零写入")
 })
 
 // ————————————— T10 advisor_config 非法输入不变量 —————————————
@@ -315,6 +379,8 @@ test("T10: advisor_config invalid input → error text and advisorOverride uncha
     ['{"action":"set"}', "set requires a path"],
     ['{"action":"set","path":"round1.bogus","value":"x"}', "is not settable"],
     ['{"action":"set","path":"round1.effort","value":"turbo"}', "must be one of off|low|medium|high|max"],
+    // 批 49 第四轮修复（🟡 #7）的运行时半：dsh 组（此处无 runner）仍拒 xhigh；档位按组 runner kind 选。
+    ['{"action":"set","path":"round1.effort","value":"xhigh"}', "must be one of off|low|medium|high|max"],
     ['{"action":"set","path":"round1.timeoutMs","value":"200000"}', "must be a number in 1000..3600000"],
     ['{"action":"set","path":"round1.timeoutMs","value":50}', "must be a number in 1000..3600000"],
     ['{"action":"set","path":"round1.timeoutMs","value":9999999999}', "must be a number in 1000..3600000"],

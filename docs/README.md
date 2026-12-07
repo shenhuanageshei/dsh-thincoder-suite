@@ -61,7 +61,7 @@
 | [2026-12-06-prompt-discipline-design.md](2026-12-06-prompt-discipline-design.md) | 2026-12-06 | **批 51 设计**：D1–D7（单一权威 / 硬门槛优先 / 测试例外 / 不新增锁 / 派活回执 / 语义合并）· 六条落 `discipline.md`、`engineering.md` 指针 · AC-1…AC-7 · R-51-1…R-51-5 · S1–S2。**设计复评 PASS；已签字；实施完成；代码评审 PASS；已合并 main（`db3a035`）；批 51 收口** |
 | [2026-12-07-engineering-ledger-planning-requirements.md](2026-12-07-engineering-ledger-planning-requirements.md) | 2026-12-07 | **批 52 需求（工程模式台账绑定 + 规划便签）**：**5 用户故事**（台账纪律 / 便签 / 软门 / v2 缝 / 跨切面）· **9 非功能标准** · AC-R1…AC-R5 · v1 纯确定性 · v2 只留缝。**已合并 main（`0f49f47`，含尾巴）；代码评审 PASS；批 52 收口** |
 | [2026-12-07-engineering-ledger-planning-design.md](2026-12-07-engineering-ledger-planning-design.md) | 2026-12-07 | **批 52 设计**：v1 台账便签（4–8 行/≤1200）并入既有 FR-3 注入行 · 工程提示词台账纪律 · eng_coder 软门 · v2 规划调用缝（默认关闭）· **T52-1…T52-16** · AC-1…AC-7 · R-52-1…R-52-5 · S1–S3。**已合并 main（`0f49f47`，含尾巴）；代码评审 PASS；批 52 收口** |
-| [2026-12-05-thincoder-suite-backlog.md](2026-12-05-thincoder-suite-backlog.md) | 2026-12-05 | **ThinCoder 待办与批次台账（LIVING）**：6 项（49 antigravity 已验收 / 50 advisor 评审修复包已合并 main（`5e6121d`） / 51 纪律层已合并 main（`db3a035`）；批 51 收口 / 52 规划步已合并 main (`0f49f47`，含尾巴) / lore repo_graph / doc_check 可选）· 批次号为建议值 · 任务台账 t-1…t-12 · goal 绑定 · 不吸收清单 · 已裁决 5 条。**活登记，随批次推进更新** |
+| [2026-12-05-thincoder-suite-backlog.md](2026-12-05-thincoder-suite-backlog.md) | 2026-12-05 | **ThinCoder 待办与批次台账（LIVING）**：6 项（49 antigravity 已验收 / 50 advisor 评审修复包已合并 main（`5e6121d`） / 51 纪律层已合并 main（`db3a035`）；批 51 收口 / 52 规划步已合并 main (`0f49f47`，含尾巴) / lore repo_graph / doc_check 可选）· 批次号为建议值 · 任务台账 t-1…t-13 · goal 绑定 · 不吸收清单 · 已裁决 5 条。**活登记，随批次推进更新** |
 
 ## 吸收面
 

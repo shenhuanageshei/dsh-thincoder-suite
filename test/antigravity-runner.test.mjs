@@ -19,6 +19,10 @@ import {
   prepareAntigravityWorkspace, cleanupAntigravityWorkspace, sweepStaleAntigravityRoots,
   antigravityRowLabel, _resetAntigravityCachesForTests, ANTIGRAVITY_MODEL_CACHE_TTL_MS,
   normalizeAntigravityRepoPath,
+  // 第四轮修复（🔵 #12）：PUT 面数值边界必须与 adapter 常量同源（一致性腿直接引用它们）。
+  ANTIGRAVITY_PROXY_PROBE_MIN_MS, ANTIGRAVITY_PROXY_PROBE_MAX_MS,
+  ANTIGRAVITY_TIMEOUT_MIN_MS, ANTIGRAVITY_TIMEOUT_MAX_MS,
+  ANTIGRAVITY_IDLE_MIN_MS, ANTIGRAVITY_MAX_CONCURRENT_MIN, ANTIGRAVITY_MAX_CONCURRENT_MAX,
 } from "../lib/antigravity-adapter.mjs"
 import { parseProxyUrl, probeProxy, maskProxyUrl } from "../lib/proxy-probe.mjs"
 import { snapshotWorkspace, diffWorkspace, scopeChangedPaths, formatChangeWarning, _walkFsForTests, _parseGitStatusZForTests } from "../lib/workspace-fingerprint.mjs"
@@ -34,15 +38,23 @@ import { randomUUID } from "node:crypto"
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 /**
- * 确定性就绪泵（修复 🔵 #16）：不设墙钟上界——按**事件循环回合**推进，
- * 就绪即停；超过固定回合数仍不就绪才 fail（那不是时序 flake，是真缺陷）。
+ * 确定性就绪泵（修复 🔵 #16 + 第四轮复查 🔵 #11 后续）：按**就绪条件**推进，就绪即停。
+ * ★ 旧实现以「500 次 setImmediate」为界——那是**回合数**上界，不是时间上界：setImmediate 回合
+ *   可以在几毫秒内跑完，而夹具的就绪依赖**真实计时器**（假子进程的 `sleep`、版本探测的 close）
+ *   与线程池 I/O（临时目录 / 链接）。全量跑（三十多个测试档并行）下这些真实等待被拉长 ⇒ 泵在
+ *   就绪前耗尽 ⇒ T49-10 / T49-11 偶发红（单档跑从不复现）。改为**真实墙钟预算**内轮询，每次
+ *   让出一整个事件循环回合（计时器相位 + 轮询相位都能推进）：满载只改变等多久，不改变结论。
  */
-async function pumpUntil(ready, label) {
-  for (let i = 0; i <= 500; i++) {
+const PUMP_BUDGET_MS = 20000
+async function pumpUntil(ready, label, budgetMs = PUMP_BUDGET_MS) {
+  const deadline = Date.now() + budgetMs
+  for (;;) {
     if (ready()) return
-    await new Promise((r) => setImmediate(r))
+    if (Date.now() > deadline) {
+      assert.fail("就绪等待超时（" + budgetMs + "ms 真实墙钟预算，非固定回合数）【" + label + "】")
+    }
+    await sleep(1)
   }
-  assert.fail("事件循环泵未到达就绪条件【" + label + "】")
 }
 const mkTmp = (prefix) => mkdtempSync(join(tmpdir(), prefix))
 const rmTmp = (dir) => { try { rmSync(dir, { recursive: true, force: true }) } catch { /* 已清理 */ } }
@@ -54,7 +66,10 @@ function makeSpawn(handler) {
     const rec = { file, args: args.slice(), options, stdinWrites: [] }
     calls.push(rec)
     const child = new EventEmitter()
-    child.pid = 4000 + calls.length
+    // 假 pid 必须**不可能**命中真实进程组：killTree 的 POSIX 分支会先试 process.kill(-pid)，
+    // 低段 pid（如 4002）在长跑主机上可能真的是某个进程组的 pgid ⇒ 既可能误杀真实进程、
+    // 也让「是否真的走了 child.kill 回落」变得不确定。超出 pid_max 的值恒 ESRCH ⇒ 回落确定。
+    child.pid = 2_100_000_000 + calls.length
     child.stdout = new EventEmitter()
     child.stderr = new EventEmitter()
     child.stdin = {
@@ -91,6 +106,51 @@ function makeSpawn(handler) {
 const okProxy = async () => ({ ok: true })
 function baseDeps(spawn, extra) {
   return { spawn, platform: "linux", env: { PATH: "" }, probeProxy: okProxy, ...(extra ?? {}) }
+}
+
+/**
+ * 确定性计时器/时钟（第四轮修复 🔵 #11）：只经 deps 注入给 **adapter 任务路径**
+ * （deps.now / setTimeout / setInterval / clear*）；夹具自己的事件泵仍用真实
+ * setImmediate / sleep，互不干扰。计时器只在测试点火时执行 ⇒ 超时判定不再与真实墙钟竞争。
+ */
+function makeFakeTimers(startAt = 1_000_000) {
+  let clock = startAt
+  let seq = 0
+  let nowCalls = 0
+  const timeouts = []
+  const intervals = []
+  const deps = {
+    now() { nowCalls += 1; return clock },
+    setTimeout(fn, ms) { const rec = { id: ++seq, fn, ms: Number(ms) || 0, cleared: false }; timeouts.push(rec); return rec.id },
+    clearTimeout(id) { const rec = timeouts.find((t) => t.id === id); if (rec) rec.cleared = true },
+    setInterval(fn, ms) { const rec = { id: ++seq, fn, ms: Number(ms) || 0, cleared: false }; intervals.push(rec); return rec.id },
+    clearInterval(id) { const rec = intervals.find((t) => t.id === id); if (rec) rec.cleared = true },
+  }
+  return {
+    deps,
+    advance(ms) { clock += ms },
+    get nowCalls() { return nowCalls },
+    pendingTimeout(ms) { return timeouts.find((t) => t.ms === ms && !t.cleared) },
+    activeInterval() { const live = intervals.filter((t) => !t.cleared); return live.length > 0 ? live[live.length - 1] : undefined },
+    fire(rec) { return rec.fn() },
+  }
+}
+
+/**
+ * 结算上界（只作**失败护栏**，不是结算机制）：假时钟腿若因子真缺陷没被点火/未命中判据，
+ * 直接 await 会永久挂住整个档；这里用一条真实计时器把「永不结算」变成明确失败。
+ * ★ 第四轮复查（🔵 #11 后续）：预算取**远大于**实际结算耗时（点火后只剩 killTree/结算的
+ * microtask 级工作），因此它不会成为「负载下会输」的时序断言——满载只是同一毫秒级工作的延迟。
+ */
+function settleWithin(promise, ms, label) {
+  return new Promise((resolve, reject) => {
+    // **不 unref**：护栏必须自己把事件循环撑住，否则「永挂」会退化成进程静默退出而不是明确失败。
+    const timer = setTimeout(() => reject(new Error("未在 " + ms + "ms 内结算【" + label + "】")), ms)
+    promise.then(
+      (v) => { clearTimeout(timer); resolve(v) },
+      (e) => { clearTimeout(timer); reject(e) },
+    )
+  })
 }
 
 /** 成功任务的 stream 事件（init + step_update + result）。 */
@@ -576,6 +636,35 @@ test("T49-14 改动检查：git/fs 快照 diff + scope + denied_actions 三层�
     )
     assert.equal(dp.partial, true)
     assert.equal(dp.changed.length, 0, "任一侧 partial ⇒ changed 不可判定（不得产伪 A/D）")
+
+    // 第四轮修复（🟡 #6）：快照记录 kind；before/after kind 不一致 ⇒ 不可比较（不产假 diff）。
+    const mixed = diffWorkspace(
+      { ok: true, kind: "git", files: { "a.js": { status: "M", size: 1, mtimeMs: 1 } }, partial: false },
+      { ok: true, kind: "fs", files: { "a.js": { status: "file", size: 1, mtimeMs: 1 } }, partial: false },
+    )
+    assert.equal(mixed.kindMismatch, true, "git/fs 两路快照必须判不可比较")
+    assert.equal(mixed.changed.length, 0, "kind 不一致 ⇒ 不得产假 changed（M ↔ file）")
+    assert.equal(mixed.beforeKind, "git")
+    assert.equal(mixed.afterKind, "fs")
+    // fs 兜底的条目 status 是 "file"（不是 git 的 M/A/D）——diff 对外必须归一成 M/A/D。
+    const fsMod = diffWorkspace(
+      { kind: "fs", files: { "n.txt": { status: "file", size: 1, mtimeMs: 1 } }, partial: false },
+      { kind: "fs", files: { "n.txt": { status: "file", size: 2, mtimeMs: 2 } }, partial: false },
+    )
+    assert.equal(fsMod.changed[0].status, "M", "fs 修改必须归一成 M：" + JSON.stringify(fsMod.changed))
+    const fsAdd = diffWorkspace(
+      { kind: "fs", files: {}, partial: false },
+      { kind: "fs", files: { "new.txt": { status: "file", size: 1, mtimeMs: 1 } }, partial: false },
+    )
+    assert.equal(fsAdd.changed[0].status, "A", "fs 新增必须归一成 A：" + JSON.stringify(fsAdd.changed))
+    const fsDel = diffWorkspace(
+      { kind: "fs", files: { "gone.txt": { status: "file", size: 1, mtimeMs: 1 } }, partial: false },
+      { kind: "fs", files: {}, partial: false },
+    )
+    assert.equal(fsDel.changed[0].status, "D", "fs 删除必须归一成 D：" + JSON.stringify(fsDel.changed))
+    // 第四轮修复（🔵 #8 收口）：formatChangeWarning 自己渲染 partial/truncated（不再由 adapter 拼接）。
+    const partialWarn = formatChangeWarning([], [], [], { partial: true })
+    assert.ok(partialWarn.includes("partial") && partialWarn.includes("截断"), partialWarn)
   } finally { rmTmp(cwd) }
 })
 
@@ -648,6 +737,47 @@ test("T49-15 strictReadOnly=false 只告警；=true 判失败且文本保留", a
   assert.equal(strictPartial.code, "STRICT_READ_ONLY")
   assert.ok(String(strictPartial.userMessage).includes("strictReadOnly"), strictPartial.userMessage)
   assert.ok(String(strictPartial.diagnostics).includes("partial"), strictPartial.diagnostics)
+
+  // 第四轮修复（🟡 #6）：before/after kind 不一致（git 超时降级成 fs）⇒ 非 strict 只告警、
+  // strict 走 snapshotError fail-closed（绝不把不可比当「无变化」放行）。
+  const runKind = async (strictFlag) => {
+    const sp = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : { events: successEvents("review body") }))
+    let n = 0
+    const kindSnap = () => (++n === 1
+      ? { ok: true, kind: "git", files: {}, partial: false }
+      : { ok: true, kind: "fs", files: {}, partial: false })
+    return runAntigravityTask(baseDeps(sp.spawn, { snapshotWorkspace: kindSnap }), {
+      taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000, changeCheck: true,
+      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy", strictReadOnly: strictFlag } },
+    })
+  }
+  const lenientKind = await runKind(false)
+  assert.equal(lenientKind.ok, true, "非 strict：kind 不一致仅告警、不判失败")
+  assert.ok(String(lenientKind.changeCheck.snapshotError).includes("kind mismatch"), lenientKind.changeCheck.snapshotError)
+  assert.ok(String(lenientKind.changeCheck.warning).includes("快照失败"), lenientKind.changeCheck.warning)
+  const strictKind = await runKind(true)
+  assert.equal(strictKind.ok, false, "strict + kind 不一致必须 fail-closed")
+  assert.equal(strictKind.code, "STRICT_READ_ONLY")
+
+  // 第四轮修复（🔵 #10）：spawn 前快照**抛错**不得让 Promise reject，也不得残留干净根。
+  const tmpRootsBefore = new Set(readdirSync(tmpdir()).filter((n) => String(n).startsWith("thincoder-antigravity-")))
+  const runBeforeThrow = async (strictFlag) => {
+    const sp = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : { events: successEvents("review body") }))
+    let n = 0
+    const throwSnap = () => { n += 1; if (n === 1) throw new Error("before snapshot boom"); return { ok: true, kind: "fs", files: {}, partial: false } }
+    return runAntigravityTask(baseDeps(sp.spawn, { snapshotWorkspace: throwSnap }), {
+      taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000, changeCheck: true,
+      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy", strictReadOnly: strictFlag } },
+    })
+  }
+  const lenientThrow = await runBeforeThrow(false)
+  assert.equal(lenientThrow.ok, true, "非 strict：spawn 前快照抛错仅告警（不得 reject）")
+  assert.ok(String(lenientThrow.changeCheck.snapshotError).includes("before snapshot boom"), lenientThrow.changeCheck.snapshotError)
+  const strictThrow = await runBeforeThrow(true)
+  assert.equal(strictThrow.ok, false, "strict + spawn 前快照抛错必须 fail-closed")
+  assert.equal(strictThrow.code, "STRICT_READ_ONLY")
+  const leaked = readdirSync(tmpdir()).filter((n) => String(n).startsWith("thincoder-antigravity-") && !tmpRootsBefore.has(n))
+  assert.deepEqual(leaked, [], "快照抛错后不得残留干净根：" + leaked.join(","))
 })
 
 // ————————————— T49-16：缓存模型校验 —————————————
@@ -697,6 +827,19 @@ test("T49-17 模型列表解析（id/name）+ TTL 缓存 + 失败面不抛", asy
   const d3 = await discoverAntigravityModels({ spawn: bad.spawn, platform: "linux", env: { PATH: "" }, probeProxy: okProxy, config: {} }, { executable: "agy" })
   assert.equal(d3.ok, false)
   assert.equal(d3.code, "PROCESS_ERROR")
+
+  // 第四轮修复（🟡 #3）负控：models 结算同样必须等 close——exit 之后冲刷的行必须被计入
+  // （旧实现按 exit 结算 ⇒ 模型列表被截断成前半段）。
+  _resetAntigravityCachesForTests()
+  const lateModels = makeSpawn((args) => (args.includes("models")
+    ? { events: [{ data: "m1\tM1\n" }], afterExit: [{ data: "m2\tM2\n" }] }
+    : {}))
+  const dLate = await discoverAntigravityModels(
+    { spawn: lateModels.spawn, platform: "linux", env: { PATH: "" }, probeProxy: okProxy, config: {} },
+    { executable: "agy-late-models" },
+  )
+  assert.equal(dLate.ok, true, JSON.stringify(dLate))
+  assert.deepEqual(dLate.models.map((m) => m.id), ["m1", "m2"], "exit 后冲刷的模型行必须被计入（close 结算）")
 
   // 修复（🔴 #1）：代理不可达 ⇒ 模型发现必须**零子进程**（旧实现无条件 spawn agy models）
   _resetAntigravityCachesForTests()
@@ -779,7 +922,7 @@ test("T49-26 干净根/链接生命周期：零拷贝、仅 repo 链接、先删
 
 // ————————————— 可执行解析：.cmd shim 拒绝 / 标签 —————————————
 
-test("T49 exe 解析：绝对 .exe 接受；.cmd / shim-only ⇒ RUNNER_UNAVAILABLE；标签 antigravity:<model|default>", () => {
+test("T49 exe 解析：只有 agy.exe 接受（其余 .exe 拒绝）；.cmd / shim-only ⇒ RUNNER_UNAVAILABLE；标签 antigravity:<model|default>", () => {
   const dir = mkTmp("thincoder-ag-resolve-")
   try {
     const exe = join(dir, "agy.exe")
@@ -793,6 +936,18 @@ test("T49 exe 解析：绝对 .exe 接受；.cmd / shim-only ⇒ RUNNER_UNAVAILA
     assert.ok(String(bad.reason).includes("agy.exe"), bad.reason)
     const missing = resolveAntigravityExecutable({ platform: "win32", env: { PATH: "" } }, join(dir, "nope.exe"))
     assert.equal(missing.ok, false)
+    // 第四轮修复（🟡 #9）：设计档 §4.1「解析后必须是 agy.exe」——旧实现只判 .exe 扩展名，
+    // 任意 other.exe（或重命名的 exe）都能通过。
+    const otherExe = join(dir, "other.exe")
+    writeFileSync(otherExe, "")
+    const other = resolveAntigravityExecutable({ platform: "win32", env: { PATH: "" } }, otherExe)
+    assert.equal(other.ok, false, "非 agy.exe 的 exe 必须被拒绝")
+    assert.ok(String(other.reason).includes("agy.exe"), other.reason)
+    // 大小写不敏感（AGY.EXE 在 Windows 上就是同一个文件）
+    const upperExe = join(dir, "AGY.EXE")
+    writeFileSync(upperExe, "")
+    const upper = resolveAntigravityExecutable({ platform: "win32", env: { PATH: "" } }, upperExe)
+    assert.equal(upper.ok, true, "basename 判定必须大小写不敏感：" + (upper.reason ?? upper.file))
   } finally { rmTmp(dir) }
   assert.equal(antigravityRowLabel({ model: "m" }), "antigravity:m")
   assert.equal(antigravityRowLabel({}, { model: "g" }), "antigravity:g")
@@ -824,6 +979,15 @@ test("T49 版本探测：解析 >=1.5 成功；过低失败；第二次走缓存
   assert.equal(v4.ok, true, "一次失败后环境已修好必须能恢复（旧实现永久缓存 ok:false）")
   assert.equal(v4.version, "1.6.1")
   assert.equal(fixed.calls.length, 1, "失败未缓存 ⇒ 重试真的重新探测")
+
+  // 第四轮修复（🟡 #3）负控：结算必须等 stdio **close**——「数据在 exit 之后才到达」的尾部分片
+  // 不得被 exit 结算吞掉（旧实现只看得到 "1.5"，三段式正则不匹配 ⇒ 误判 RUNNER_UNAVAILABLE）。
+  _resetAntigravityCachesForTests()
+  const lateSp = makeSpawn((args) => (args.includes("--version")
+    ? { events: [{ data: "1.5" }], afterExit: [{ data: ".24\n" }] }
+    : {}))
+  const vLate = await probeAntigravity({ spawn: lateSp.spawn, platform: "linux", env: { PATH: "" } }, "agy-late-version")
+  assert.deepEqual(vLate, { ok: true, version: "1.5.24" }, "exit 之后冲刷的 stdout 必须计入（close 结算）")
 })
 
 // ═══════════════ 集成腿：四个机制入口 ═══════════════
@@ -1094,6 +1258,25 @@ test("T49-21 escalate antigravity 写模式：成功合并 touched / 失败不�
         "followup 必须走 codex exec resume 原线程")
     } finally { clearCodexThread(sidSlot); dropSession(sidSlot) }
 
+    // 第四轮修复（🟡 #2）：行级 timeoutMs（120000）> budgetCapMs（60000）且 jobs 缺失 ⇒ 同步路径
+    // 必须以 budgetCap 结算（旧实现把行级 runner.timeoutMs 原样交给 adapter：adapter 优先级更高，
+    // effTimeout 被完全忽略 ⇒ 墙钟 120000，capNote 却在宣称「已截断」）。
+    const sidCap = "ag-esc-cap-" + randomUUID()
+    const spCap = makeSpawn((args) => versionOk(args) || { events: [], hang: true })
+    const capFake = makeFakeTimers()
+    const capDeps = { ...mkDeps(sidCap, cwd, spCap), ...capFake.deps }
+    capDeps.config.consultModels = [{ runner: { kind: "antigravity-cli", model: "m", timeoutMs: 120000 } }]
+    const capRun = runEscalate(capDeps, "long work")
+    capRun.catch(() => { /* noop：由 pumpUntil 断言失败定位 */ })
+    await pumpUntil(() => !!capFake.pendingTimeout(60000), "T49-21 同步墙钟必须取 budgetCap=60000")
+    assert.equal(capFake.pendingTimeout(120000), undefined, "行级 120000ms 不得成为同步墙钟（cap 必须生效）")
+    await capFake.fire(capFake.pendingTimeout(60000))
+    const outCap = await settleWithin(capRun, 10000, "T49-21 cap 点火")
+    assert.ok(outCap.includes("antigravity-cli TIMEOUT"), "cap 到点必须 TIMEOUT：" + outCap.slice(0, 300))
+    assert.ok(outCap.includes("已截断同步执行"), "capNote 必须与真实结算一致：" + outCap.slice(0, 300))
+    assert.equal((sessionState(sidCap).touchedFiles ?? []).length, 0, "超时不得合并 touched")
+    clearCodexThread(sidCap); dropSession(sidCap)
+
     // 修复（🟡 #4）：escalate 的 idle 全局值域 = 0 或 15000..3600000；非法（含超上界）回落 300000。
     assert.equal(resolveEscalateAntigravityIdleMs({ idleTimeoutMs: 0 }), 0)
     assert.equal(resolveEscalateAntigravityIdleMs({ idleTimeoutMs: 15000 }), 15000)
@@ -1192,6 +1375,45 @@ test("T49-24 配置面：antigravityCli 白名单/合并/PUT 校验 + 设置页�
   assert.ok(unknown.warnings.some((w) => w.includes("proxyURL")), JSON.stringify(unknown.warnings))
   assert.ok(unknown.warnings.some((w) => w.includes("executabl")), JSON.stringify(unknown.warnings))
   assert.equal(unknown.globals.proxyUrl, "http://127.0.0.1:7897", "未知键不得改变合法默认")
+
+  // 第四轮修复（🟡 #7）：antigravity 行/组的 effort 枚举必须**按 runner kind** 选（CLI 原生档位
+  // 含 xhigh）；dsh 的 EFFORT_LEVELS 不含它——此前统一 isValidEffort ⇒ 400 拒绝 / sanitize 丢弃。
+  const xhGroup = validateGlobalUserConfig({ advisor: { round1: { runner: { kind: "antigravity-cli", model: "m" }, effort: "xhigh" } } }, [])
+  assert.equal(xhGroup.ok, true, "antigravity 组的 xhigh 必须被接受：" + JSON.stringify(xhGroup.errors))
+  assert.equal(xhGroup.sanitized.advisor.round1.effort, "xhigh", "sanitize 不得丢弃 antigravity 行的 xhigh")
+  const xhRow = validateGlobalUserConfig({ consultModels: [{ runner: { kind: "antigravity-cli", model: "m" }, effort: "xhigh" }] }, [])
+  assert.equal(xhRow.ok, true, "antigravity 行的 xhigh 必须被接受：" + JSON.stringify(xhRow.errors))
+  assert.equal(xhRow.sanitized.consultModels[0].effort, "xhigh", "sanitize 不得丢弃行级 xhigh")
+  const xhDsh = validateGlobalUserConfig({ advisor: { round1: { provider: "p", model: "m", effort: "xhigh" } } })
+  assert.equal(xhDsh.ok, false, "dsh 组的 effort 枚举不得放宽（xhigh 仍非法）")
+  assert.ok(xhDsh.errors.some((e) => e.includes("effort")), JSON.stringify(xhDsh.errors))
+
+  // 第四轮修复（🟡 #8）：antigravity 行上的 codex 专属字段必须**可见地**被丢弃（PUT notes），
+  // 不得静默消失（设计档 §4.2「丢弃 + warn，与 app-server 同款纪律」）。
+  const agSandbox = validateGlobalUserConfig({ advisor: { round1: { runner: { kind: "antigravity-cli", model: "m", sandbox: "read-only" } } } }, [])
+  assert.equal(agSandbox.ok, true, JSON.stringify(agSandbox.errors))
+  assert.ok(agSandbox.notes.some((n) => n.includes("sandbox") && n.includes("忽略")), JSON.stringify(agSandbox.notes))
+  assert.equal(agSandbox.sanitized.advisor.round1.runner.sandbox, undefined, "丢弃后不得落库")
+  const agRowExec = validateGlobalUserConfig({ consultModels: [{ runner: { kind: "antigravity-cli", model: "m", executable: "x" } }] }, [])
+  assert.ok(agRowExec.notes.some((n) => n.includes("executable") && n.includes("忽略")), JSON.stringify(agRowExec.notes))
+
+  // 第四轮修复（🔵 #12）：PUT 面的数值边界必须来自 adapter 常量（同源），不得再写死字面量；
+  // 行为一致性断言：边界值接受、越界一步拒绝（常量漂移则本腿必红）。
+  const boundaryCases = [
+    ["proxyProbeTimeoutMs", ANTIGRAVITY_PROXY_PROBE_MIN_MS, ANTIGRAVITY_PROXY_PROBE_MAX_MS],
+    ["defaultTimeoutMs", ANTIGRAVITY_TIMEOUT_MIN_MS, ANTIGRAVITY_TIMEOUT_MAX_MS],
+    ["maxConcurrent", ANTIGRAVITY_MAX_CONCURRENT_MIN, ANTIGRAVITY_MAX_CONCURRENT_MAX],
+  ]
+  for (const [field, min, max] of boundaryCases) {
+    assert.equal(validateGlobalUserConfig({ antigravityCli: { [field]: min } }, []).ok, true, field + " 下界 " + min + " 必须接受")
+    assert.equal(validateGlobalUserConfig({ antigravityCli: { [field]: max } }, []).ok, true, field + " 上界 " + max + " 必须接受")
+    assert.equal(validateGlobalUserConfig({ antigravityCli: { [field]: min - 1 } }, []).ok, false, field + " 下界-1 必须拒绝")
+    assert.equal(validateGlobalUserConfig({ antigravityCli: { [field]: max + 1 } }, []).ok, false, field + " 上界+1 必须拒绝")
+  }
+  assert.equal(validateGlobalUserConfig({ antigravityCli: { idleTimeoutMs: 0 } }, []).ok, true, "idle 0 = 关，合法")
+  assert.equal(validateGlobalUserConfig({ antigravityCli: { idleTimeoutMs: ANTIGRAVITY_IDLE_MIN_MS } }, []).ok, true)
+  assert.equal(validateGlobalUserConfig({ antigravityCli: { idleTimeoutMs: ANTIGRAVITY_IDLE_MIN_MS - 1 } }, []).ok, false)
+  assert.equal(validateGlobalUserConfig({ antigravityCli: { idleTimeoutMs: ANTIGRAVITY_TIMEOUT_MAX_MS + 1 } }, []).ok, false)
 
   const merged = mergeGlobalConfig(
     { antigravityCli: { proxyUrl: "http://base:1", model: "base-model" } },

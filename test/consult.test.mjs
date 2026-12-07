@@ -1215,6 +1215,42 @@ async function b30PermissionSurfaceChecks() {
   // 连运行对象都没有 ⇒ 未验（不抛；取证面永不成为新的失败源）
   assert.equal(readChildModelToolSurface({ dshHome: home }, null, null).verified, false, "无 run/agent ⇒ 未验（不抛）")
 }
+// ═════════ 批 49 第四轮修复（🟡 #8）的**运行时半**：行级 runner 告警进 digest ═════════
+//
+// PUT 面已把 normalizeRunnerValue 丢弃字段的告警上浮到 notes；运行时（手编 config 绕过 PUT）
+// 此前在 consult 侧被静默丢弃。判据 = digest（settle 后唯一的生产消费面）里点名告警。
+async function b49RunnerWarningChecks() {
+  // ① 有告警的行（dsh 行上被忽略的 runner 字段）⇒ digest 可见且点名具体字段
+  {
+    const sub = makeSubagents({ delayMs: 5, reply: "dsh 行回复" })
+    const h = makeDeps({
+      subagents: sub,
+      config: { consultModels: [{ provider: "p", model: "m", runner: { kind: "dsh", executable: "codex-elsewhere" } }] },
+    })
+    try {
+      const r = await startConsultSession(h.deps, "问题", undefined)
+      assert.ok(r && r.id, "前置：dsh 行可派发：" + JSON.stringify(r).slice(0, 200))
+      const digest = await waitDigest(sessOf(h.state, r.id))
+      assert.ok(digest.includes("runner config warnings"),
+        "★ 行级 runner 告警必须在 digest 可见（运行时不得静默丢弃）：" + JSON.stringify(digest.slice(0, 320)))
+      assert.ok(digest.includes("忽略 codex 专属字段"), "点名告警种类：" + JSON.stringify(digest.slice(0, 320)))
+      assert.ok(digest.includes("executable"), "点名被忽略的具体字段（与 PUT notes 同口径）")
+      assert.ok(digest.includes("dsh 行回复"), "告警不顶替真实回复（结算面零变化）")
+    } finally { cleanup(h.sessionId, h.state) }
+  }
+  // ② 无告警的行 ⇒ 该段**不出现**（既有 digest 形状逐字不变）
+  {
+    const sub = makeSubagents({ delayMs: 5, reply: "无告警回复" })
+    const h = makeDeps({ subagents: sub })
+    try {
+      const r = await startConsultSession(h.deps, "问题", undefined)
+      const digest = await waitDigest(sessOf(h.state, r.id))
+      assert.ok(!digest.includes("runner config warnings"),
+        "无告警 ⇒ 不得出现该段（否则既有 digest 形状与断言被打穿）：" + JSON.stringify(digest.slice(0, 320)))
+      assert.ok(digest.includes("无告警回复"))
+    } finally { cleanup(h.sessionId, h.state) }
+  }
+}
 test("selectConsultModels（provider:model / 裸 provider / 裸 model / 未知）+ 批 15 交付与消化面（AC-1…AC-26 的腿）+ 修复轮补腿（AC-7 形状 · AC-16 正向锁 · AC-20 alreadySettled · AC-23/US-12）+ 收尾修复轮补腿（交付代码评审 #1 看门狗清除 · #2 终结事件 sessionId 与幽灵孤儿 · #3 落点路径字面锁）+ 批 30 / US-5 补腿（A30-8 注入面消毒 · A30-9 失败可诊断两形态 + codex 行 diagnostics）", async () => {
   const pool = [
     { provider: "a", model: "x" },
@@ -1243,6 +1279,8 @@ test("selectConsultModels（provider:model / 裸 provider / 裸 model / 未知�
   await b30InjectionAndDiagnosticsChecks()
   // 批 30 / US-6（D30-6 · A30-10）：权限面判据读模型请求头（无法收窄即如实标注）
   await b30PermissionSurfaceChecks()
+  // 批 49 第四轮修复（🟡 #8）：行级 runner 告警进 digest（折入既有块——台账 §三零改）
+  await b49RunnerWarningChecks()
 })
 
 // ═════════ D-52 / A29-7（批 29 单②）：会诊只读白名单的**对位锁** ═════════
