@@ -632,22 +632,31 @@ test("T49-11 空闲超时：有活动后静默触发（TIMEOUT，人话写空闲
 // ★ t-16 #1（t-15 代码评审 🟡 #1）：运行期诊断的**尾部配额**——长 stderr + 墙钟超时下
 // 「最后一条 CLI 输出」（stdoutTail）与阶段标记（timeoutMs=）必须存活。
 // 变异自证：把 diagnosticsOf 改回「整串拼完再 slice(0, 4000)」⇒ 头部
-// denied_actions(≤500)+usage(≤500)+init.cwd(≤300)+permission_mode(≤100) 已占 ~1600，
-// 其后 stderrTail(2000) + stdoutTail(1000) + extra 必然越过 4000 ⇒ 本腿两条断言同时红。
+// denied_actions(≤500)+usage(≥500)+init.cwd(≤300)+permission_mode(≤100) 已占 ~1600，
+// 其后 stderrTail(2000) + stdoutTail(1000) + extra 必然越过 4000 ⇒ 本腿尾部两条断言同时红。
+// ★ t-18 #3（t-17 代码评审 🔵 #3）：同一夹具还锁**头部**——init.cwd / permission_mode 必须
+// 完整存活（旧实现把它们排在 denied_actions/usage 之后 ⇒ 被挤出 1200 头部预算；把 init 的
+// push 挪回可变长段之后 ⇒ 本腿两条 init 断言必红）。
 test("T49 诊断尾部配额：长 stderr + 墙钟超时 ⇒ stdoutTail= 与 timeoutMs= 必须存活", async () => {
   _resetAntigravityCachesForTests()
   const marker = "LAST-STDOUT-MARKER-42"
+  // init.cwd 的原始值（>300 ⇒ 头部自截到 300；断言的是**截断后的完整字段**）。
+  const initCwdRaw = "C:/" + "d".repeat(320)
   const denied = Array.from({ length: 40 }, () => "Bash-command-blocked-by-plan-mode")
+  // ★ t-18 #3（t-17 代码评审 🔵 #3）：usage 也必须拉到与 denied_actions 同级的 ≥500 字符——
+  //   否则「denied(≤500)+usage(≤500) 合计占满头部 1200」这个形态在夹具里根本不成立，
+  //   下面新增的 init.cwd / permission_mode 断言就会在旧实现下**恒绿**（假腿）。
   const usage = {
     input_tokens: 111111111, output_tokens: 222222222, cache_read_input_tokens: 333333333,
     cache_write_input_tokens: 444444444, thinking_tokens: 555555555, total_tokens: 666666666,
+    ...Object.fromEntries(Array.from({ length: 24 }, (_, i) => ["quota_bucket_" + i, 123456789])),
   }
   const sp = makeSpawn((args) => (args.includes("--version")
     ? { events: [{ data: "1.5.24\n" }] }
     : {
       events: [
         // 头部字段拉满（旧实现把它们全部塞在尾部段之前）
-        { data: JSON.stringify({ event: "init", cwd: "C:/" + "d".repeat(320), permission_mode: "plan" }) + "\n" },
+        { data: JSON.stringify({ event: "init", cwd: initCwdRaw, permission_mode: "plan" }) + "\n" },
         { data: JSON.stringify({ event: "result", status: "SUCCESS", response: marker, denied_actions: denied, usage }) + "\n" },
         // stdout 尾部拉满（>1000）：marker 在最后
         { data: JSON.stringify({ event: "step_update", text_delta: "x".repeat(2500) + marker }) + "\n" },
@@ -662,6 +671,13 @@ test("T49 诊断尾部配额：长 stderr + 墙钟超时 ⇒ stdoutTail= 与 tim
     runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
   })
   await pumpUntil(() => !!fake.pendingTimeout(60000), "T49 诊断尾部配额：墙钟定时器已武装")
+  // ★ t-18 #3（实证：两档并跑时本腿曾随机红）：就绪泵以「假计时器已武装」为条件，而夹具的
+  //   stream 事件是在 **spawn 时的 setImmediate（check 相位）** 里投递的。若泵的 1ms 真实计时器
+  //   与夹具的 1ms 计时器落在同一 timers 相位，点火会早于事件投递 ⇒ 诊断退化成「零事件」形态
+  //   （无 init / status / stdoutTail），尾部与 init 断言同时红。这里再让出**一个 check 相位**：
+  //   夹具的 setImmediate 先入队（spawn 之前就排定）⇒ 它必在我们的之前执行，事件先全部送达
+  //   adapter 再点火。确定性就绪条件，不依赖固定 sleep。
+  await new Promise((r) => setImmediate(r))
   await fake.fire(fake.pendingTimeout(60000))
   const env = await settleWithin(run, 10000, "诊断尾部配额 墙钟点火")
   assert.equal(env.code, "TIMEOUT", env.diagnostics)
@@ -674,6 +690,13 @@ test("T49 诊断尾部配额：长 stderr + 墙钟超时 ⇒ stdoutTail= 与 tim
   assert.ok(diag.includes("STDERR-TAIL"), "stderr 必须保留其**尾部**内容（截断从远端吃）：" + diag.slice(-160))
   // 头部固定字段仍在（头部自截不影响最前面的 phase/elapsed）
   assert.ok(diag.includes("phase=running") && /elapsedMs=\d+/.test(diag), diag.slice(0, 200))
+  // ★ t-18 #3（t-17 代码评审 🔵 #3）：设计档 §4.5 的 init 两段在**同一夹具**下必须完整存活——
+  //   denied_actions(≤500)+usage(≥500) 拉满时，旧实现（init 排在两者之后）会把它们挤出
+  //   头部 1200 预算 ⇒ 断言红；新实现把固定字段前置、可变长段后置自截 ⇒ init 全文可见。
+  assert.ok(diag.includes("init.cwd=" + initCwdRaw.slice(0, 300)),
+    "设计档 §4.5：init.cwd 必须在头部预算下**完整**可见（旧实现被 denied_actions/usage 挤出）：" + diag.slice(0, 400))
+  assert.ok(diag.includes("permission_mode=plan"),
+    "设计档 §4.5：permission_mode 必须在头部预算下可见（旧实现被挤出）：" + diag.slice(0, 400))
 })
 
 // ————————————— T49-12：abort —————————————
@@ -1753,6 +1776,15 @@ test("T49 CLEANUP_FAILED：killTree 失败保住原失败码；清理失败 ⇒ 
     // t-17 #3：§4.7 的「可操作建议」必须进人话（旧实现只描述现象）。
     assert.ok(String(envOk.userMessage).includes("检查残留进程"), "清理失败人话必须给建议：" + envOk.userMessage)
     assert.ok(String(envOk.diagnostics).length <= 4000, "诊断仍须 ≤4000")
+    // ★ t-18 #1（t-17 代码评审 🟡 #1）：成功结算 + 清理失败时，清理原因**不是**诊断的全部——
+    //   §7.2 / US-7 的固定字段必须仍在（旧实现 base="" ⇒ 只剩清理原因，且随后的
+    //   `if (!env.diagnostics) …` 已不补 ⇒ 这条最常见的形态上固定字段全部缺席）。
+    //   变异自证（实测）：把 base 改回 `env.diagnostics ? … : ""` ⇒ 下面四条字段断言全红。
+    const diagOk = String(envOk.diagnostics)
+    for (const field of ["phase=", "elapsedMs=", "proxy=", "cwd="]) {
+      assert.ok(diagOk.includes(field), "CLEANUP_FAILED 诊断必须保留 §7.2 固定字段 " + field + "：" + diagOk)
+    }
+    assert.ok(/elapsedMs=\d+/.test(diagOk), "CLEANUP_FAILED 的 elapsedMs 必须是数字：" + diagOk)
   } finally { if (leakedRoot) rmTmp(leakedRoot) }
 })
 
