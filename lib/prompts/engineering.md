@@ -256,9 +256,11 @@ The **workspace task ledger** (`task_add` / `task_update` / `task_done` /
 `task_list` / `task_claim`) is the plan and the books across turns. Status
 changes always go through `task_done` (`to="已接手"` / `to="在做"` /
 `to="卡住"` / `to="完成"`); `task_update` only patches title / check / why /
-priority. Only the transitions in `lib/tasks.mjs` `ALLOWED_MIGRATIONS` are
-legal: 待办 → 已接手 → 在做 (a 待办 entry cannot jump straight to 在做), and
-在做 cannot go back to 待办 directly.
+priority. Legal migrations are governed by `lib/tasks.mjs`
+`ALLOWED_MIGRATIONS`; for example, the full table is: 待办 → 已接手 / 卡住 ·
+已接手 → 在做 / 待办 / 卡住 · 在做 → 完成 / 卡住 / 已接手 · 卡住 → 待办 /
+已接手 / 在做 · 完成 → 待办. Every state is listed, so this table is
+exhaustive — `ALLOWED_MIGRATIONS` stays the source of truth if it changes.
 
 | Flow step | Ledger action (mandatory) |
 |---|---|
@@ -269,9 +271,10 @@ legal: 待办 → 已接手 → 在做 (a 待办 entry cannot jump straight to �
 | Start of every turn | read the board first (`task_list` `view="board"`), then decide the next step |
 
 Every requirement / batch maps to exactly one ledger entry. When the injected
-planning note says there is no 在做 task, register one before dispatching any
-implementation work — the planning note is projected from this same ledger, so
-an empty ledger means an empty plan.
+planning note says there is no 在做 task, register one — or, if it names an
+existing 待办 entry, move that entry through `task_done to="已接手"` then
+`to="在做"` — before dispatching any implementation work; the planning note is
+projected from this same ledger, so an empty ledger means an empty plan.
 
 When `eng_coder` returns a **non-success** status (crashed / aborted / timed out / tool failure):
 **stop and report** — do not re-spawn on your own. Present the returned failure report

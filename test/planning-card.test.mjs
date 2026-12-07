@@ -7,7 +7,8 @@
 //   T52-1  有在做任务 ⇒ 当前行含 id/标题/在做；完成线含 check
 //   T52-2  有下一个待办 ⇒ 下一步行含该 id；无待办 ⇒ 「没有待办」；**只有决策项** ⇒ 「先处理待决策项或登记新任务」
 //   T52-3  有 blocked / decision ⇒ 卡住 / 待决策行列出
-//   T52-4  无在做任务 ⇒ 当前行提示 task_add；仍 4–8 行
+//   T52-4  无在做任务 ⇒ **已有待办**时当前行点名该 id + 合法两跳（task_done 已接手 → 在做）、
+//          不泛泛提示 task_add；连待办都没有 ⇒ 仍提示 task_add；仍 4–8 行
 //   T52-5  台账畸形 / 空 ⇒ 4 行兜底、不抛（多形态）；**判空按桶**（部分视图照常渲染，§15#5）
 //   T52-6  超长标题 / 多决策 / 超长 check ⇒ ≥4 且 ≤8 行、≤1200；check ≤140、标题 ≤80；保留当前与完成线；
 //          **末个 VERDICT** 决定「别做」行（正文引用历史 FAIL、当前 PASS ⇒ 无别做 —— §16#5）
@@ -15,8 +16,10 @@
 //          `ledger.mode=off` ⇒ 不构造便签、贡献逐字等于原贡献（§16#3）
 //   T52-8  工程模式 ⇒ 以原贡献段开头、只在尾部多出便签；空原段 ⇒ 贡献 = 便签本身；总 ≤1712
 //          （§14#3：base 一个字不裁 · 便签含分隔符 ≤1200 · 超限只裁便签的尾部可选行/正文）；
-//          **base=1150 最坏情况** ⇒ 按行截断后仍 ≥4 行且「完成线：」段头在（§16#2）
-//   T52-9  无在做任务派 eng_coder ⇒ **派发成功**回执（同步交付 / 后台 jobs 派发）含警告且仍成功
+//          **base=1150 最坏情况** ⇒ 按行截断后仍 ≥4 行且「完成线：」段头在（§16#2）；
+//          末级兜底为**逐行**截断（§17#6，4 个段头必活）；派生预算由导出常量现算，不写字面量
+//   T52-9  无在做任务派 eng_coder ⇒ **派发成功**回执（同步交付 / 后台 jobs 派发）含警告且仍成功；
+//          本会话已有待办 ⇒ 警告点名该 id + 两跳（§17#8），无待办 ⇒ 通用 task_add 文案
 //          （软门不拒绝）；失败回执（`Error:` / `eng_coder ended:` / `eng_coder failed to start:` /
 //          `eng_coder failed:` / abort / 超时 / `eng_coder error:`）**原样返回**；execute 接线到
 //          `withPlanningGate(`；`ledger.mode=off` ⇒ 软门整体跳过（§15#1/#6 + §16#3/#8，
@@ -48,7 +51,8 @@ import {
 // FR-3 注入面（T52-7/8/13）：分模式合流与软门都是 **lib/index.mjs 的导出纯函数**——
 // 抓的是生产实现本身，不是本档复制的一份等价物。
 import {
-  INJECT_CARD_PART_MAX_CHARS, INJECT_TOTAL_MAX_CHARS_ENGINEERING, assembleInjection, composeInjectionForMode,
+  INJECT_CARD_PART_MAX_CHARS, INJECT_TOTAL_MAX_CHARS, INJECT_TOTAL_MAX_CHARS_ENGINEERING, assembleInjection,
+  composeInjectionForMode,
   planningCardForInjection, planningSignalOf, withPlanningGate,
 } from "../lib/index.mjs"
 
@@ -174,9 +178,9 @@ test("T52-3: 本会话的 blocked 与工作区级 decision 都进「卡住/待�
   } finally { rmSync(ws, { recursive: true, force: true }) }
 })
 
-// ═════════════ T52-4：无在做任务 ⇒ 提示 task_add；仍 4–8 行 ═════════════
+// ═════════════ T52-4：无在做任务 ⇒ 已有待办点名该 id + 两跳；无待办才提示 task_add ═════════════
 
-test("T52-4: 无在做任务 ⇒ 当前行明确提示先 task_add 登记并写 check；行数仍 4–8", () => {
+test("T52-4: 无在做任务 ⇒ 已有待办则点名该 id + 合法两跳（不泛泛 task_add）；无待办才提示 task_add；行数仍 4–8", () => {
   const ws = freshWs()
   try {
     seedLedger(ws, [
@@ -185,10 +189,23 @@ test("T52-4: 无在做任务 ⇒ 当前行明确提示先 task_add 登记并写 
     ])
     const card = buildPlanningCard({ tasksView: readTasksView(ws), sessionId: "s-A" })
     const cur = lineStartingWith(card, PLANNING_CARD_HEAD)
-    assert.ok(cur && cur.includes("task_add"), "当前行必须指路 task_add：" + cur)
+    // ★ §17#8：本会话**已有待办**（t-1）⇒ 当前行点名该 id + 合法两跳（待办 → 已接手 → 在做），
+    //   **不得**泛泛提示 task_add（待办已在台账里，缺的只是迁移）。
+    assert.ok(cur && cur.includes("t-1"), "已有待办 ⇒ 当前行必须点名该 id：" + cur)
+    assert.ok(cur.includes('task_done to="已接手"') && cur.includes('to="在做"'),
+      "已有待办 ⇒ 当前行必须给合法两跳（已接手 → 在做）：" + cur)
+    assert.ok(!cur.includes("task_add"), "★ 已有待办时不得泛泛提示 task_add（§17#8）：" + cur)
     assert.ok(!cur.includes("t-2"), "★ 别人的在做不得冒充本会话的当前：" + cur)
     assert.ok(cur.includes("没有在做任务"), "必须如实说没有在做任务：" + cur)
     assertBounds(card, "T52-4")
+    // 阴性对照：连待办都没有（只有已完成）⇒ 通用「先 task_add」文案仍在（不把两跳文案变成万能句）
+    seedLedger(ws, [
+      task("t-3", { status: "完成", owner: "s-A", createdBy: "s-A", evidence: "跑过了" }),
+    ], 2)
+    const emptyCard = buildPlanningCard({ tasksView: readTasksView(ws), sessionId: "s-A" })
+    assert.ok(lineStartingWith(emptyCard, PLANNING_CARD_HEAD).includes("task_add"),
+      "无待办 ⇒ 当前行仍提示 task_add：" + lineStartingWith(emptyCard, PLANNING_CARD_HEAD))
+    assertBounds(emptyCard, "T52-4（无待办）")
     // 完成线：无当前项 ⇒ 如实「—」（不是编一个 check 出来）
     assert.equal(lineStartingWith(card, "完成线："), "完成线：—", "无当前项时完成线写「—」")
   } finally { rmSync(ws, { recursive: true, force: true }) }
@@ -401,35 +418,77 @@ test("T52-8: 工程模式 ⇒ 只在尾部多出便签；空原段 ⇒ 贡献 = 
       "大 base：便签（含分隔符）仍 ≤ " + INJECT_CARD_PART_MAX_CHARS)
     assert.ok(mid.length <= INJECT_TOTAL_MAX_CHARS_ENGINEERING,
       "大 base：总长仍 ≤ " + INJECT_TOTAL_MAX_CHARS_ENGINEERING + "，实测 " + mid.length)
-    // ★ §16#2 / §16#8 负控（预算最坏情况）：base = 1150（真实组装面硬顶）+ 3 条长决策 + 长 check
-    //   ⇒ 便签预算只剩 561 字符。丢完可选行后必须**按行截断**（先第 4 行、再第 3 行）：
-    //   4 行边界与「完成线：」段头都要活下来，**不得从行中间把必需行整条切掉**。
+    // ★ §16#2 / §16#8 负控（预算最坏情况）：base = INJECT_TOTAL_MAX_CHARS（真实组装面硬顶）+
+    //   3 条长决策 + 长 check ⇒ 便签预算 = min(INJECT_CARD_PART_MAX_CHARS − 1,
+    //   INJECT_TOTAL_MAX_CHARS_ENGINEERING − INJECT_TOTAL_MAX_CHARS − 1)（**现算，不写字面量**）。
+    //   丢完可选行后必须**按行截断**（先第 4 行、再第 3 行）：4 行边界与「完成线：」段头都要活下来，
+    //   **不得从行中间把必需行整条切掉**。
     const worstWs = freshWs()
     try {
       seedLedger(worstWs, [
         task("t-1", { status: "在做", owner: "s-A", createdBy: "s-A", title: "标".repeat(120), check: "检查".repeat(200) }),
-        // 一个长标题的「下一个待办」＋ 3 条长决策：4 条必需行的字符数把 561 的预算顶穿
+        // 一个长标题的「下一个待办」＋ 3 条长决策：4 条必需行的字符数把上面现算的预算顶穿
         task("t-2", { status: "待办", owner: "s-A", createdBy: "s-A", title: "下".repeat(120) }),
         task("t-10", { kind: "decision", status: "待办", owner: "s-A", createdBy: "s-A", title: "决".repeat(120) }),
         task("t-11", { kind: "decision", status: "待办", owner: "s-A", createdBy: "s-A", title: "决".repeat(120) }),
         task("t-12", { kind: "decision", status: "待办", owner: "s-A", createdBy: "s-A", title: "决".repeat(120) }),
       ], 4)
       const worstCard = buildPlanningCard({ tasksView: readTasksView(worstWs), sessionId: "s-A" })
-      const base1150 = "B".repeat(1150)
-      const worst = composeInjectionForMode(base1150, worstCard, true)
-      assert.ok(worst.startsWith(base1150), "base=1150 必须整段保留（一个字都不裁）")
-      const worstPart = worst.slice(base1150.length + 1)
+      // ★ §17#5：派生预算**从导出常量现算**（不写字面量）：base 上界 = INJECT_TOTAL_MAX_CHARS。
+      const worstBudget = Math.min(
+        INJECT_CARD_PART_MAX_CHARS - 1,
+        INJECT_TOTAL_MAX_CHARS_ENGINEERING - INJECT_TOTAL_MAX_CHARS - 1,
+      )
+      assert.ok(worstBudget > 0, "现算的最坏便签预算必须为正（实测 " + worstBudget + "）")
+      const worstBase = "B".repeat(INJECT_TOTAL_MAX_CHARS)
+      const worst = composeInjectionForMode(worstBase, worstCard, true)
+      assert.ok(worst.startsWith(worstBase), "base=" + INJECT_TOTAL_MAX_CHARS + " 必须整段保留（一个字都不裁）")
+      const worstPart = worst.slice(worstBase.length + 1)
       const worstLines = linesOf(worstPart)
       assert.ok(worstLines.length >= PLANNING_CARD_MIN_LINES,
-        "base=1150 最坏情况仍须 ≥" + PLANNING_CARD_MIN_LINES + " 行（实测 " + worstLines.length + "）：\n" + worstPart)
+        "base=" + INJECT_TOTAL_MAX_CHARS + " 最坏情况仍须 ≥" + PLANNING_CARD_MIN_LINES
+        + " 行（实测 " + worstLines.length + "）：\n" + worstPart)
       const worstFinish = worstLines.find((l) => l.startsWith("完成线："))
       assert.ok(worstFinish, "★ 完成线段必须存活（按行截断，不从行中间切掉必需行）：\n" + worstPart)
       assert.ok(worstFinish.endsWith("…"),
         "★ 完成线是**按行截断**（第 4 行先让字符），不是整行被切掉：\n" + worstPart)
       assert.ok(worstPart.length < worstCard.length,
         "夹具确实触发了便签裁剪（否则上面的断言是空转）：card=" + worstCard.length + " part=" + worstPart.length)
-      assert.ok(worstPart.length <= 561,
-        "fit 预算 = min(1200 − 1, 1712 − 1150 − 1) = 561 字符，实测 " + worstPart.length)
+      assert.ok(worstPart.length <= worstBudget,
+        "fit 预算 = min(" + INJECT_CARD_PART_MAX_CHARS + " − 1, " + INJECT_TOTAL_MAX_CHARS_ENGINEERING
+        + " − " + INJECT_TOTAL_MAX_CHARS + " − 1) = " + worstBudget + " 字符，实测 " + worstPart.length)
+      // ★ §17#6：末级兜底是**逐行**的（不是整串码点截断）。直接调用给一个预算小于「段头 + …」总长的
+      //   base（生产不可达：base ≤ INJECT_TOTAL_MAX_CHARS ⇒ 预算足够大）⇒ 仍必须 4 行、每行以
+      //   段头开头，「完成线：」不被从中间切断。
+      const CARD_LABELS = [PLANNING_CARD_HEAD + " ", "下一步：", "卡住/待决策：", "完成线："]
+      const labelFloor = CARD_LABELS.reduce((n, label) => n + label.length, 0) + (CARD_LABELS.length - 1)
+      const headFloor = labelFloor + CARD_LABELS.length // 每个段头后还可加一个 `…`
+      const headOnlyBudget = headFloor - 2 // 放不下「段头 + …」，但放得下纯段头
+      const narrowBase = "B".repeat(INJECT_TOTAL_MAX_CHARS_ENGINEERING - headOnlyBudget - 1)
+      const narrow = composeInjectionForMode(narrowBase, worstCard, true)
+      assert.ok(narrow.startsWith(narrowBase), "逐行兜底：base 仍整段保留")
+      const narrowPart = narrow.slice(narrowBase.length + 1)
+      const narrowLines = linesOf(narrowPart)
+      assert.equal(narrowLines.length, PLANNING_CARD_MIN_LINES,
+        "逐行兜底仍保留 4 个必需行（实测 " + narrowLines.length + "）：\n" + narrowPart)
+      for (let i = 0; i < CARD_LABELS.length; i++) {
+        assert.ok(narrowLines[i].startsWith(CARD_LABELS[i]),
+          "逐行兜底：第 " + (i + 1) + " 行必须以段头 " + JSON.stringify(CARD_LABELS[i]) + " 开头：" + narrowLines[i])
+      }
+      assert.equal(narrowLines[3], "完成线：", "★ 完成线段头不得被切成半句（整串码点截断才会这样）")
+      assert.ok(narrowPart.length <= headOnlyBudget,
+        "逐行兜底的输出仍 ≤ 现算预算 " + headOnlyBudget + "，实测 " + narrowPart.length)
+      // ★ §17#6：构建器的末级兜底同样是**逐行**的。读面只校验 id 形态 t-\d+（不封长度）⇒ 被篡改的
+      //   台账里可以有超长 id，使 4 条必需行合计超 1200 ⇒ 兜底必须保留 4 个段头、绝不整串截断。
+      seedLedger(worstWs, [
+        task("t-" + "9".repeat(1500), { status: "在做", owner: "s-A", createdBy: "s-A" }),
+      ], 5)
+      const giantIdCard = buildPlanningCard({ tasksView: readTasksView(worstWs), sessionId: "s-A" })
+      const giantIdLines = linesOf(giantIdCard)
+      assertBounds(giantIdCard, "T52-8（超长 id 兜底）")
+      assert.equal(giantIdLines.length, PLANNING_CARD_MIN_LINES, "超长 id 兜底仍恰 4 个必需行")
+      assert.ok(giantIdLines[0].startsWith(PLANNING_CARD_HEAD + " "), "第 1 行段头仍在：" + giantIdLines[0])
+      assert.ok(giantIdLines[3].startsWith("完成线："), "★ 兜底不得把完成线段头从中间切掉：" + giantIdLines[3])
     } finally { rmSync(worstWs, { recursive: true, force: true }) }
     // base 自身已超总限（真实组装面硬顶 1150 ⇒ 不可达）⇒ 贡献 = base 本身：**绝不裁 base**
     const hugeBase = "X".repeat(4000)
@@ -445,12 +504,19 @@ test("T52-9: 无在做任务派 eng_coder ⇒ 派发成功回执含警告且仍�
   const agent = { session: { id: "s-A", header: { cwd: ws } } }
   const receipt = "eng_coder delivery (dsh):\n实现完成\n\nTouched files: lib/a.mjs"
   try {
-    // ① 有台账但本会话没有「在做」项 ⇒ **同步交付报告**（成功形态①）末尾追加警告
+    // ① 有台账但本会话没有「在做」项、且**已有待办** ⇒ **同步交付报告**（成功形态①）末尾追加警告；
+    //    警告必须点名该待办 id + 合法两跳（§17#8），**不得**泛泛提示 task_add。
     seedLedger(ws, [task("t-1", { status: "待办", owner: "s-A", createdBy: "s-A" })])
+    const pendingWarning = planningGateWarning({ tasksView: readTasksView(ws), sessionId: "s-A" })
+    assert.ok(pendingWarning.includes("t-1"), "已有待办 ⇒ 警告必须点名该 id：" + pendingWarning)
+    assert.ok(pendingWarning.includes('task_done to="已接手"') && pendingWarning.includes('to="在做"'),
+      "已有待办 ⇒ 警告必须给合法两跳（已接手 → 在做）：" + pendingWarning)
+    assert.ok(!pendingWarning.includes("task_add"),
+      "★ 已有待办时不得泛泛提示 task_add（§17#8）：" + pendingWarning)
     const out = withPlanningGate(receipt, agent)
     assert.ok(out.startsWith(receipt), "原回执必须**逐字保留**在前（不改写、不拒绝）")
-    assert.ok(out.includes(PLANNING_GATE_WARNING), "回执末尾必须含软门警告：\n" + out)
-    assert.ok(out.trimEnd().endsWith(PLANNING_GATE_WARNING), "警告追加在**回执末尾**")
+    assert.ok(out.includes(pendingWarning), "回执末尾必须含软门警告：\n" + out)
+    assert.ok(out.trimEnd().endsWith(pendingWarning), "警告追加在**回执末尾**")
     assert.ok(!/^Error:/.test(out), "★ 软门不是硬门：不得变成拒绝")
     // ①' **后台 jobs 派发回执**（成功形态②，§15#1）同样是「已派发」⇒ 追加警告；
     //    两条通道前缀（dsh 无后缀 / codex 带 `(<channel>)`）都必须认。
@@ -458,7 +524,7 @@ test("T52-9: 无在做任务派 eng_coder ⇒ 派发成功回执含警告且仍�
       "eng_coder started as background job job-abc123（预算 900s）。完成通知只含一行指针。",
       "eng_coder (codex) started as background job job-def456（预算 540s · codex 默认模型）。",
     ]) {
-      assert.equal(withPlanningGate(dispatched, agent), dispatched + "\n\n" + PLANNING_GATE_WARNING,
+      assert.equal(withPlanningGate(dispatched, agent), dispatched + "\n\n" + pendingWarning,
         "后台派发回执（已派发成功）必须追加警告：" + dispatched)
     }
     // ② 「在做」项缺 check ⇒ 同样警告（设计 §2.4 的两条件之一）
