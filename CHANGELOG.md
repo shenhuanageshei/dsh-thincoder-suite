@@ -2,6 +2,32 @@
 
 本插件遵循语义化版本。完整设计文档见 [`docs/`](./docs/)，工程方法论见 [METHODOLOGY.md](./METHODOLOGY.md)。
 
+## [0.43.0] — 2026-12-08
+
+> **一句话（人话）**：这一版让工程模式真正把任务台账当账本——每个模型步末尾多一张 4–8 行的「下一步便签」（当前 / 下一步 / 待接手 / 卡住 / 完成线 / 别做），派 `eng_coder` 前有软门；同时把 advisor 评审修复、提示词纪律六条、antigravity 通道的一串健壮性修复一起收进主线。
+
+**【计数行】**：最后一次全量 `node --test` **762/758**（4 条既存 CRLF）。**2026-12-08 起按用户授权只跑窄档**（doc-hygiene/test-lifecycle + 相关测试档），不再跑全量。
+
+**一、本版包含**
+
+- 批 50：advisor 评审修复包（范围键 / 报告定形 / 设计背景 / F41）；设计/代码评审 PASS。
+- 批 51：提示词纪律层 —— Work discipline 六条 + 硬门槛 lead-in（`discipline.md` / `engineering.md`）。
+- 批 52：工程模式台账绑定 + 规划便签（4–8 行 / ≤1200；并入既有 FR-3 单条注入；`eng_coder` 软门；v2 规划调用缝默认关闭）；设计/代码评审 PASS。
+- 批 49 尾部：antigravity 通道 t-10 / t-12 / t-13 共 21 条修复（mode fail-closed、repo 归一、fs 异步、partial strict、executable 白名单、模型/版本探测按 close、快照 kind、xhigh、warnings 可见、agy.exe basename、beforeSnap 清理、超时腿、git 单截止、digest 分层等）；t-12 #11 超时 flake 由用户裁定接受并登记 `docs/test-lifecycle.md` §五。
+- t-6：doc_check 评估结论 **不做**（与本仓 doc-hygiene 重叠 + 部分检查字面撞提示词禁字）。
+
+**二、你会看到什么**
+
+- 工程模式下每步注入行末尾多一张规划便签；标准模式逐字节不变。
+- 工程提示词写入台账真实路径（待办 → 已接手 → 在做）；评审 FAIL 卡住带 `blockedBy`。
+- antigravity 通道更稳：close 结算、只认 `agy.exe`、partial/快照失败分层、失败信封字段、`xhigh`、warnings 可见、git 快照单 5s 截止。
+- 会诊 digest 的改动检查分层（denied / partial / 快照失败 / 变化各自文案）；会诊仍只读（工具白名单），不能自行开会诊或写。
+
+**三、验证**
+
+- 窄档：doc-hygiene/test-lifecycle 31（T4 既存）、advisor-config 70、consult 15、antigravity 29。
+- 最后一次全量 762/758（4 条既存 CRLF）；用户 2026-12-08 授权后不再跑全量。
+
 ## [0.42.0] — 2026-12-05
 
 > **一句话（人话）**：这一版多了一条可选的执行通道——本机装的 antigravity CLI（`agy`）。评审与会诊让它**只读**跑（plan 模式），飞刀与 eng_coder 让它**动手写**；每次启动先探代理，代理没开就**秒级失败、不创建子进程、也不偷偷换回别的模型**。评审期间仓库被并发会话改了，默认**只告警不误杀**。不配置它时，dsh / codex 两条路一个字节都不变。
