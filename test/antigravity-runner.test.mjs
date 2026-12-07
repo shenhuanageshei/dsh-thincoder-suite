@@ -145,6 +145,21 @@
 //      补一条无 pid 的腿（两条否定断言：无「可能有残留进程」、无占位 `pid ?`）。
 //   ⇒ 顶层用例数**不变（75）**——两条都是既有用例内的腿（台账 docs/test-lifecycle.md §三 计数格
 //   因此不动；T-E19 档清单面不变——无新增档）。
+// ★ t-36（2026-12-08，修 t-35 代码评审的代码/测试面 #2/#3/#4/#5；文档项 #6 N-4 口径归父侧）：
+//   ② 代理门不再把时间上界交给注入的 probeFn——任务路径与模型发现都在 adapter 侧与
+//      `proxyProbeTimeoutMs` 做 race（永不 settle ⇒ PROXY_UNREACHABLE、零子进程）——T49-3 补一条
+//      假时钟驱动的「探活永不 settle」腿（变异自证：删掉 race ⇒ 结算护栏红）；
+//   ③ T49-17 那条约 130 行、**七段互不相关**的巨型用例按批 42 / t-21 / t-31 先例拆成 **T49-17a…e**
+//      （解析 + TTL / 失败面 / close 结算 / 代理门 + 探活抛错 / wiring 兜底 + null child），断言逐条
+//      保留 ⇒ 拆分净增 4；
+//   ④ `_resetAntigravityCachesForTests` 不再清零 `activeAntigravityTasks`（它是 CONCURRENCY_LIMIT 的
+//      **唯一**判定输入），计数另出 `_resetAntigravityConcurrencyForTests`——T49-13 补两条行为腿
+//      （缓存复位后并发上限仍生效 / 结算后计数自然归零）；
+//   ⑤「现在」统一到 `deps.now`（函数）一种形状：模型发现接受函数、旧 `opts.now` **数值**形兼容一次
+//      并 warn；`getCachedAntigravityModels` 的缺省也取 `deps.now()`——T49-17 / T49-47 改用
+//      `deps.now`，T49-47 补「旧数值形仍驱动 TTL + 按对象去重告警」两条腿。
+//   ⇒ 顶层用例数 **75 → 79**（拆出净增 4；其余三条是既有用例内的腿）——台账
+//   docs/test-lifecycle.md §三 计数格与 §七 的 t-36 行同批更新；T-E19 档清单面不变（无新增档）。
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
@@ -160,7 +175,8 @@ import {
   resolveAntigravityCliGlobals, resolveAntigravityExecutable, probeAntigravity,
   parseAntigravityModels, discoverAntigravityModels, getCachedAntigravityModels,
   prepareAntigravityWorkspace, cleanupAntigravityWorkspace, sweepStaleAntigravityRoots,
-  antigravityRowLabel, _resetAntigravityCachesForTests, ANTIGRAVITY_MODEL_CACHE_TTL_MS,
+  antigravityRowLabel, _resetAntigravityCachesForTests, _resetAntigravityConcurrencyForTests,
+  activeAntigravityTaskCount, ANTIGRAVITY_MODEL_CACHE_TTL_MS,
   normalizeAntigravityRepoPath,
   // 第四轮修复（🔵 #12）：PUT 面数值边界必须与 adapter 常量同源（一致性腿直接引用它们）。
   ANTIGRAVITY_PROXY_PROBE_MIN_MS, ANTIGRAVITY_PROXY_PROBE_MAX_MS, ANTIGRAVITY_PROXY_PROBE_DEFAULT_MS,
@@ -717,6 +733,39 @@ test("T49-3 代理不可达 ⇒ PROXY_UNREACHABLE、零任务 spawn", async () =
       "代理门必须 ≤ " + ANTIGRAVITY_PROXY_PROBE_MAX_MS + "ms（N-4 / 设计档 T49-3「代理门 ≤3s」）")
     assert.equal(ANTIGRAVITY_PROXY_PROBE_DEFAULT_MS, 1500, "N-4 / 设计档 §4.1：探活默认 1500ms 不得漂移")
     assert.equal(spGate.calls.length, 0, "代理门失败 ⇒ 零子进程")
+
+    // ★ t-36 #2（t-35 代码评审 🔵 #2）：注入/自定义探活**永不 settle** 时，时间上界不得只靠
+    //   probeFn 自己——旧实现把上界完全交给注入实现 ⇒ 整段预检永久挂住、任务路径一直占着并发槽
+    //   （§5.2 的 fail-fast 与 N-4「失败快、超时有界」同时失效）。现在 adapter 侧按
+    //   proxyProbeTimeoutMs 做 race：预算到点 ⇒ PROXY_UNREACHABLE + 零子进程。
+    //   假时钟驱动（无新增时序 flake）；变异自证：删掉 race ⇒ settleWithin 护栏在「未结算」上红。
+    _resetAntigravityCachesForTests()
+    let neverSettleCalls = 0
+    const spNever = makeSpawn(() => ({}))
+    const fakeGate = makeFakeTimers()
+    const runNever = runAntigravityTask(
+      {
+        spawn: spNever.spawn, platform: process.platform, env: { PATH: "" }, ...fakeGate.deps,
+        probeProxy: () => { neverSettleCalls += 1; return new Promise(() => {}) },
+      },
+      {
+        taskText: "x", cwd: exe.dir, mode: "plan", timeoutMs: 5000, runner: { kind: "antigravity-cli" },
+        config: { antigravityCli: { executable: exe.file, proxyProbeTimeoutMs: 200 } },
+      },
+    )
+    await pumpUntil(() => !!fakeGate.pendingTimeout(200),
+      "T49-3 代理门的 adapter 侧上界计时器必须出现在注入面", 2000)
+    await fakeGate.fire(fakeGate.pendingTimeout(200))
+    const envNever = await settleWithin(runNever, 5000, "T49-3 探活永不 settle 时的 adapter 侧兜底")
+    assert.equal(neverSettleCalls, 1, "注入的探活必须真的被走到（否则本节空转）：" + neverSettleCalls)
+    assert.equal(envNever.ok, false, "探活永不 settle 不得判成功")
+    assert.equal(envNever.code, "PROXY_UNREACHABLE", "adapter 侧预算到点 = 代理门失败：" + envNever.code)
+    assert.ok(String(envNever.diagnostics).includes("adapter 侧上界"),
+      "诊断必须点名这是 adapter 侧兜底（不是代理真的拒连）：" + envNever.diagnostics)
+    assert.ok(String(envNever.diagnostics).includes("200ms"),
+      "诊断必须点名实际预算值：" + envNever.diagnostics)
+    assertPreflightDiag(envNever, "PROXY_UNREACHABLE(probe-never-settles)")
+    assert.equal(spNever.calls.length, 0, "探活不 settle ⇒ 零子进程（含版本探测）")
   } finally { rmTmp(exe.dir) }
 })
 
@@ -1353,7 +1402,9 @@ test("T49-12 abort ⇒ kill + ABORTED", async () => {
 // ————————————— T49-13：并发上限 —————————————
 
 test("T49-13 并发上限 fail-fast（不排队）", async () => {
+  // ★ t-36 #4：缓存复位缝与并发复位缝**拆分**后，计数复位要显式点名（本用例起始无在飞任务）。
   _resetAntigravityCachesForTests()
+  _resetAntigravityConcurrencyForTests()
   const sp = makeSpawn((args) => (args.includes("--version")
     ? { events: [{ data: "1.5.24\n" }] }
     : { events: [], hang: true }))
@@ -1371,8 +1422,28 @@ test("T49-13 并发上限 fail-fast（不排队）", async () => {
   // t-17 #3：§4.7 的「可操作建议」必须进**人话**（旧实现只在 diagnostics 尾巴可见）。
   assert.ok(String(second.userMessage).includes("等任务完成"), "并发上限人话必须给建议：" + second.userMessage)
   assert.ok(String(second.userMessage).includes("maxConcurrent"), "建议必须点名 maxConcurrent：" + second.userMessage)
+
+  // ★ t-36 #4（t-35 代码评审 🔵 #4）：`_resetAntigravityCachesForTests` 此前顺手把
+  //   `activeAntigravityTasks` 归零，而它是 CONCURRENCY_LIMIT 的**唯一**判定输入 ⇒ 任务在飞时
+  //   调用它会把并发上限静默绕过且无告警。现在缓存缝只清两处 Map，计数另有显式缝。
+  //   变异自证：把 `activeAntigravityTasks = 0` 放回缓存缝 ⇒ 下面第三条请求会被放行（本腿红）。
+  _resetAntigravityCachesForTests()
+  assert.equal(activeAntigravityTaskCount(), 1,
+    "缓存复位不得动活跃计数（在飞任务仍占槽）：" + activeAntigravityTaskCount())
+  const third = await runAntigravityTask(deps, {
+    taskText: "c", cwd: tmpdir(), mode: "plan", timeoutMs: 20000,
+    runner: { kind: "antigravity-cli" }, config: cfg,
+  })
+  assert.equal(third.code, "CONCURRENCY_LIMIT", "缓存复位后并发上限仍须生效（旧实现静默清零 ⇒ 放行）："
+    + third.code)
+  assertPreflightDiag(third, "CONCURRENCY_LIMIT(after-cache-reset)")
+
   ctrl.abort()
   await first
+  assert.equal(activeAntigravityTaskCount(), 0, "在飞任务结算后计数必须自然归零：" + activeAntigravityTaskCount())
+  // 无在飞任务时显式复位是安全的（缝独立存在；生产路径零调用）。
+  _resetAntigravityConcurrencyForTests()
+  assert.equal(activeAntigravityTaskCount(), 0, "无在飞时显式复位仍是 0：" + activeAntigravityTaskCount())
 })
 
 // ————————————— T49-14：改动检查三层（t-21 #10：按批 42 先例拆成独立顶层用例） —————————————
@@ -1951,7 +2022,7 @@ test("T49-16 模型缓存命中且非法 ⇒ MODEL_INVALID、零任务 spawn", a
 test("T49-47 模型缓存 TTL 由 deps.now 驱动：过期前 MODEL_INVALID、过期后跳过（旧实现写死 Date.now）", async () => {
   // ★ t-32 #4（t-31 代码评审 #4）：预检的模型缓存 TTL 此前写死 Date.now()（本模块其余计时面都走
   //   deps.now / taskTimers）⇒ 注入了 deps.now 的用例无法确定性驱动「缓存过期 ⇒ 跳过 MODEL_INVALID」。
-  //   这里用**同一个注入时钟**写缓存（discover 的 `now`）再读缓存（任务的 deps.now）：
+  //   这里用**同一个注入时钟**写缓存（发现路径的 deps.now）再读缓存（任务的 deps.now）：
   //   TTL 边界（严格大于才过期）⇒ 仍 MODEL_INVALID；TTL + 1ms ⇒ 缓存过期 ⇒ 任务正常启动。
   //   变异自证：把读取端改回 Date.now() ⇒ 第 1 条腿先红（真实墙钟远大于注入的 fetchedAt ⇒ 缓存被判过期、
   //   不再 MODEL_INVALID），第 2 条腿随之失去意义。
@@ -1960,8 +2031,10 @@ test("T49-47 模型缓存 TTL 由 deps.now 驱动：过期前 MODEL_INVALID、�
   const seam = { platform: "linux", env: { PATH: "" } }
   try {
     const modelSpawn = makeSpawn((args) => (args.includes("models") ? { events: [{ data: "m1\tM1\n" }] } : {}))
-    const disc = await discoverAntigravityModels({ ...seam, spawn: modelSpawn.spawn, probeProxy: okProxy, config: {} },
-      { executable: "agy", now: base })
+    // ★ t-36 #5：时钟只有 deps.now（函数）一种形状（旧 `opts.now` 数值形见本用例末段的兼容腿）。
+    const disc = await discoverAntigravityModels(
+      { ...seam, spawn: modelSpawn.spawn, probeProxy: okProxy, config: {}, now: () => base },
+      { executable: "agy" })
     assert.equal(disc.ok, true, JSON.stringify(disc))
     const sp = makeSpawn((args) => (args.includes("--version")
       ? { events: [{ data: "1.5.24\n" }] }
@@ -1979,6 +2052,40 @@ test("T49-47 模型缓存 TTL 由 deps.now 驱动：过期前 MODEL_INVALID、�
     assert.equal(expired.ok, true, "注入时钟推进过 TTL ⇒ 缓存过期、跳过模型校验（旧实现写死 Date.now ⇒ 仍 MODEL_INVALID）："
       + expired.code + " | " + expired.diagnostics)
     assert.equal(sp.calls.filter((c) => c.args.includes("--input-format")).length, 1, "缓存过期后恰起一次任务子进程")
+
+    // ★ t-36 #5（t-35 代码评审 🔵 #5）：旧 `opts.now` **数值**形（第二种「现在」形状）按旧形兼容
+    //   **一次并 warn**——绝不静默按真实墙钟跑（那会让 TTL 读数不确定）。三条断言：
+    //   ① 同一 deps 对象只告警一次且点名 deps.now；② 旧数值形**真的驱动** TTL（换了时钟的 deps
+    //   推进过 TTL ⇒ 必须重新发现；若数值形被忽略、退回真实墙钟，缓存会被判为「远未过期」⇒ 红）；
+    //   ③ 第二次用的仍是新的 deps 对象 ⇒ 各自一条告警（按对象去重，不跨对象静默）。
+    _resetAntigravityCachesForTests()
+    const legacySpawn = makeSpawn((args) => (args.includes("models") ? { events: [{ data: "legacy-1\tL1\n" }] } : {}))
+    const legacyDepsShape = () => ({ platform: "linux", env: { PATH: "" }, spawn: legacySpawn.spawn, probeProxy: okProxy, config: {} })
+    const legacyDeps = legacyDepsShape()
+    const legacyWarns = []
+    const realWarn = console.warn
+    let dLegacy = null
+    let dLegacyExpired = null
+    try {
+      console.warn = (m) => { legacyWarns.push(String(m)) }
+      dLegacy = await discoverAntigravityModels(legacyDeps, { executable: "agy-legacy", now: base })
+      // 同一 deps 对象再跑一次（缓存已热）⇒ 不得重复告警（一次性按对象去重）
+      await discoverAntigravityModels(legacyDeps, { executable: "agy-legacy", now: base + 1 })
+      // 新 deps 对象（新去重键）+ 数值时钟推进过 TTL ⇒ 缓存过期、必须重新发现
+      dLegacyExpired = await discoverAntigravityModels(legacyDepsShape(),
+        { executable: "agy-legacy", now: base + ANTIGRAVITY_MODEL_CACHE_TTL_MS + 1 })
+    } finally { console.warn = realWarn }
+    assert.equal(dLegacy.ok, true, "旧数值形仍被兼容（不得静默失效）：" + JSON.stringify(dLegacy))
+    assert.equal(dLegacyExpired.ok, true, JSON.stringify(dLegacyExpired))
+    assert.equal(dLegacyExpired.source, "agy models",
+      "旧 `opts.now` 数值形必须真的驱动 TTL（若被忽略而退回真实墙钟，缓存会被判为远未过期）："
+      + dLegacyExpired.source)
+    assert.equal(legacyWarns.length, 2,
+      "告警按 deps 对象去重（同一对象一次；两个对象各一次）：" + JSON.stringify(legacyWarns))
+    assert.ok(String(legacyWarns[0]).includes("deps.now"),
+      "告警必须点名**新**形状 deps.now：" + JSON.stringify(legacyWarns))
+    assert.ok(String(legacyWarns[0]).includes("已弃用"),
+      "告警必须明说数值形已弃用（不是静默兼容）：" + JSON.stringify(legacyWarns))
   } finally {
     // 缓存是进程级快照：本腿写完就清（不把夹具的时钟读数留给后续用例）。
     _resetAntigravityCachesForTests()
@@ -1986,35 +2093,49 @@ test("T49-47 模型缓存 TTL 由 deps.now 驱动：过期前 MODEL_INVALID、�
 })
 
 // ————————————— T49-17：模型列表解析 + 缓存 + 失败面 —————————————
+// ★ t-36 #3（t-35 代码评审 🟡 #3）：T49-17 原是一条约 130 行、**七个互不相关的段**（解析 / TTL /
+//   失败面 / close 结算 / 代理门零 spawn / 探活抛错 / wiring 兜底 + null child）的巨型用例。按批 42 /
+//   t-21 / t-31 先例（首段一红 ⇒ 后续腿全不执行，「删实现即红」对后续腿不可达）拆成五个独立顶层用例，
+//   断言逐条保留，只换承载用例：17a 解析 + TTL / 17b 失败面 / 17c close 结算 / 17d 代理门 + 探活抛错 /
+//   17e wiring 兜底 + null child。台账 docs/test-lifecycle.md §三 计数格同批更新（75 → 79）。
 
-test("T49-17 模型列表解析（id/name）+ TTL 缓存 + 失败面不抛", async () => {
+test("T49-17a 模型列表解析（id/name）+ TTL 缓存（进程内快照，过期重新发现）", async () => {
   _resetAntigravityCachesForTests()
   assert.deepEqual(parseAntigravityModels("a\tA Name\nb\tB\n\nc\n"), [
     { id: "a", name: "A Name" }, { id: "b", name: "B" }, { id: "c", name: "c" },
   ])
   const sp = makeSpawn((args) => (args.includes("models") ? { events: [{ data: "m1\tM1\n" }] } : {}))
-  const deps = { spawn: sp.spawn, platform: "linux", env: { PATH: "" }, probeProxy: okProxy, config: {} }
+  // ★ t-36 #5：时钟只经 deps.now（函数）注入（旧 `opts.now` 数值形的兼容腿见 T49-47）。
+  const depsAt = (at) => ({ spawn: sp.spawn, platform: "linux", env: { PATH: "" }, probeProxy: okProxy, config: {}, now: () => at })
   const base = 1_000_000
-  const d1 = await discoverAntigravityModels(deps, { executable: "agy", now: base })
+  const d1 = await discoverAntigravityModels(depsAt(base), { executable: "agy" })
   assert.equal(d1.ok, true)
   assert.equal(d1.source, "agy models")
   const callsAfterFirst = sp.calls.length
-  const d2 = await discoverAntigravityModels(deps, { executable: "agy", now: base + ANTIGRAVITY_MODEL_CACHE_TTL_MS - 1 })
+  const d2 = await discoverAntigravityModels(depsAt(base + ANTIGRAVITY_MODEL_CACHE_TTL_MS - 1), { executable: "agy" })
   assert.equal(d2.ok, true)
   assert.equal(d2.source, "cache")
   assert.equal(sp.calls.length, callsAfterFirst, "TTL 内必须走缓存（不再 spawn）")
   // 修复（🟡 #10）：TTL 过期必须重新 spawn（时钟注入 ⇒ 确定性的，不靠真实墙钟）
-  const dExp = await discoverAntigravityModels(deps, { executable: "agy", now: base + ANTIGRAVITY_MODEL_CACHE_TTL_MS + 1 })
+  const dExp = await discoverAntigravityModels(depsAt(base + ANTIGRAVITY_MODEL_CACHE_TTL_MS + 1), { executable: "agy" })
   assert.equal(dExp.ok, true)
   assert.equal(dExp.source, "agy models", "TTL 过期必须重新发现")
   assert.equal(sp.calls.length, callsAfterFirst + 1, "TTL 过期恰重新 spawn 一次")
+})
 
+// ————————————— T49-17b：模型发现的失败面 —————————————
+
+test("T49-17b 模型发现失败面：exit 1 ⇒ PROCESS_ERROR（不抛、不判成功）", async () => {
   _resetAntigravityCachesForTests()
   const bad = makeSpawn(() => ({ events: [{ data: "oops" }], exitCode: 1 }))
   const d3 = await discoverAntigravityModels({ spawn: bad.spawn, platform: "linux", env: { PATH: "" }, probeProxy: okProxy, config: {} }, { executable: "agy" })
   assert.equal(d3.ok, false)
   assert.equal(d3.code, "PROCESS_ERROR")
+})
 
+// ————————————— T49-17c：models 结算等 stdio close —————————————
+
+test("T49-17c close 结算：exit 之后冲刷的模型行必须被计入", async () => {
   // 第四轮修复（🟡 #3）负控：models 结算同样必须等 close——exit 之后冲刷的行必须被计入
   // （旧实现按 exit 结算 ⇒ 模型列表被截断成前半段）。
   _resetAntigravityCachesForTests()
@@ -2027,7 +2148,11 @@ test("T49-17 模型列表解析（id/name）+ TTL 缓存 + 失败面不抛", asy
   )
   assert.equal(dLate.ok, true, JSON.stringify(dLate))
   assert.deepEqual(dLate.models.map((m) => m.id), ["m1", "m2"], "exit 后冲刷的模型行必须被计入（close 结算）")
+})
 
+// ————————————— T49-17d：模型发现的代理门（零 spawn）+ 探活抛错 —————————————
+
+test("T49-17d 代理门：不可达 / URL 不可解析 / 探活抛错 ⇒ PROXY_UNREACHABLE、零 spawn", async () => {
   // 修复（🔴 #1）：代理不可达 ⇒ 模型发现必须**零子进程**（旧实现无条件 spawn agy models）
   _resetAntigravityCachesForTests()
   const spGate = makeSpawn(() => ({ events: [{ data: "m1\tM1\n" }] }))
@@ -2062,7 +2187,11 @@ test("T49-17 模型列表解析（id/name）+ TTL 缓存 + 失败面不抛", asy
   assert.equal(dThrowProbe.code, "PROXY_UNREACHABLE", "探活失败属于代理门失败：" + JSON.stringify(dThrowProbe))
   assert.ok(String(dThrowProbe.error).includes("probe boom"), "抛错原文必须可见：" + dThrowProbe.error)
   assert.equal(spThrowProbe.calls.length, 0, "探活抛错 ⇒ models 发现零 spawn")
+})
 
+// ————————————— T49-17e：wiring 兜底 + null child —————————————
+
+test("T49-17e wiring 兜底：spawn 缺 .on / 返回 null ⇒ 信封不 reject、无残留 note", async () => {
   // ★ t-30 #1（t-29 代码评审 🟡 #1）：executor 的 **wiring** 抛错同样不得逃逸——注入的 spawn 返回
   //   `{}`（缺 `.on`）时，`child.on(...)` 在 try 之外抛 ⇒ 旧实现让该 Promise **reject**，
   //   `/antigravity/models` 于是落到 lib/index.mjs 的通用兜底 500 `{ ok:false, error }`（缺 `code`、
