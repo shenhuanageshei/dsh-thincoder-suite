@@ -4,7 +4,7 @@
 count-marks: 项|处|条|档|值|步|腿
 -->
 
-> **状态**：设计评审 PASS（2026-12-05）· 用户已签字（2026-12-05）· **已验收（v0.42.0，2026-12-05；4 条 CRLF 已追认；设计+代码评审 PASS）** · t-13 已合并；0.43.0 已含尾部修复；余 6 条非阻断在 t-14；待宿主回归
+> **状态**：设计评审 PASS（2026-12-05）· 用户已签字（2026-12-05）· **已验收（v0.42.0，2026-12-05；4 条 CRLF 已追认；设计+代码评审 PASS）** · t-13 已合并；0.43.0/0.43.1 已含尾部修复；t-14 完成；待宿主回归
 > **日期**：2026-12-04
 > **需求**：[2026-12-04-antigravity-runner-requirements.md](2026-12-04-antigravity-runner-requirements.md)
 > **一句话**：给插件加第四个 runner——antigravity CLI（`agy`）。评审/会诊用只读档，飞刀/eng_coder 用写档；启动前强制检查代理，代理不通秒失败；失败带结构化原因；评审期间的仓变化只告警（可开严格模式）。
@@ -639,7 +639,7 @@ probeProxy({host, port, timeoutMs}) -> Promise<{ok, error?}>
 | **R-49-9** | CLI 版本漂移（stream-json 字段） | `--version` 下限 1.5；解析失败报 PROTOCOL_ERROR 并带原始行 |
 | **R-49-10** | 干净根祖先目录也可能有规则文件（如用户主目录） | 实测干净根下未加载主目录规则（UNKNOWN）；不同版本可能变化，预检可扫描祖先并告警 |
 | **R-49-11** | 干净根/链接残留与误删风险 | 清理顺序固定：先删链接再删目录；崩溃残留由启动清扫处理；绝不递归删链接目标；干净根无项目副本，磁盘风险仅来自代理在根内写的草稿 |
-| **R-49-12** | disable 下路径多一层 `repo/` | 提示语统一用 `repo/`；写机制的 touched files 由宿主按真实项目根归一——单点 helper `normalizeAntigravityRepoPath` 覆盖 `repo/` · `./repo/` · `repo\` · 前导 `./` 与（disable 下）项目根内的绝对路径；respect 模式不做绝对路径换算 |
+| **R-49-12**（**`repo/` 前缀归一仅 disable 模式**：respect 下项目真有 `repo/` 子目录时不得改写） | disable 下路径多一层 `repo/` | 提示语统一用 `repo/`；写机制的 touched files 由宿主按真实项目根归一——单点 helper `normalizeAntigravityRepoPath` 覆盖 `repo/` · `./repo/` · `repo\` · 前导 `./` 与（disable 下）项目根内的绝对路径；respect 模式不做绝对路径换算 |
 | **R-49-13** | shim-only 发行版（只有 .cmd、无 agy.exe） | 明确 fail-closed：RUNNER_UNAVAILABLE + 指引配绝对路径；不解析 shim（E19 本机有 exe） |
 | **R-49-14** | 设置页 `proxyUrl` 镜像仍是前缀校验 | 后端/运行时已用 `parseProxyUrl`；UI 同源为后续项（见 §4.10） |
 

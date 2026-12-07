@@ -2,13 +2,18 @@
 //
 // node:test 零依赖：adapter 用假子进程（deps.spawn 注入）与假代理探活，不碰真实 agy / 不出网。
 // 设计档 docs/2026-12-04-antigravity-runner-design.md §10 是本档的验收矩阵。
+//
+// ★ t-16（2026-12-08，t-15 代码评审修复）：按批 42 先例把 T49-21 里七条互不相关的腿拆成
+// 六个独立顶层用例（T49-21 / T49-23 / 简写标签 / codex 线程槽 / budgetCap / idle 值域），
+// 并新增「诊断尾部配额」「NO_OUTPUT」「CLEANUP_FAILED」三条顶层腿 ⇒ 顶层用例 29 → 37
+// （台账 docs/test-lifecycle.md：§三 的计数格与 §六 的 t-16 行同批更新）。
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, mkdirSync, utimesSync } from "node:fs"
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, mkdirSync, utimesSync, rmdirSync, unlinkSync } from "node:fs"
 import * as fsp from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join, dirname } from "node:path"
+import { join, dirname, basename } from "node:path"
 import { fileURLToPath } from "node:url"
 process.env.DSH_HOME = ""
 
@@ -23,6 +28,8 @@ import {
   ANTIGRAVITY_PROXY_PROBE_MIN_MS, ANTIGRAVITY_PROXY_PROBE_MAX_MS,
   ANTIGRAVITY_TIMEOUT_MIN_MS, ANTIGRAVITY_TIMEOUT_MAX_MS,
   ANTIGRAVITY_IDLE_MIN_MS, ANTIGRAVITY_MAX_CONCURRENT_MIN, ANTIGRAVITY_MAX_CONCURRENT_MAX,
+  // t-16 #9 / #11：结果宽限常量（假计时器腿点名点火）+ idle 值域谓词（唯一权威的单元腿）。
+  ANTIGRAVITY_RESULT_SETTLE_GRACE_MS, isValidAntigravityIdleTimeoutMs,
 } from "../lib/antigravity-adapter.mjs"
 import { parseProxyUrl, probeProxy, maskProxyUrl } from "../lib/proxy-probe.mjs"
 import { snapshotWorkspace, diffWorkspace, scopeChangedPaths, formatChangeWarning, _walkFsForTests, _parseGitStatusZForTests } from "../lib/workspace-fingerprint.mjs"
@@ -302,6 +309,25 @@ test("T49-3 代理不可达 ⇒ PROXY_UNREACHABLE、零任务 spawn", async () =
     assert.ok(envTok.diagnostics.includes("token=***"), "token 必须被掩码：" + envTok.diagnostics)
     assert.ok(envTok.diagnostics.includes("x=keep"), "非敏感 query 原样保留：" + envTok.diagnostics)
     assert.equal(spTok.calls.length, 0, "不可解析 ⇒ 零子进程（代理门仍 fail-closed）")
+
+    // ★ t-16 #3（t-15 代码评审 🟡 #3）：**任务路径**的探活抛错同样必须收敛成 PROXY_UNREACHABLE
+    //   信封（旧实现没有 try/catch ⇒ runAntigravityTask reject，四个机制拿不到 §7.1 的码与
+    //   「零子进程」保证）。负控：注入自定义 probeProxy 直接抛。
+    _resetAntigravityCachesForTests()
+    const spThrow = makeSpawn(() => ({}))
+    const envThrow = await runAntigravityTask(
+      {
+        spawn: spThrow.spawn, platform: process.platform, env: { PATH: "" },
+        probeProxy: async () => { throw new Error("probe boom 42") },
+      },
+      { taskText: "x", cwd: exe.dir, mode: "plan", timeoutMs: 5000, runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: exe.file } } },
+    )
+    assert.equal(envThrow.ok, false, "探活抛错不得判成功")
+    assert.equal(envThrow.code, "PROXY_UNREACHABLE", "探活抛错 = 代理门失败（不得让 Promise reject）：" + envThrow.code)
+    assert.ok(String(envThrow.diagnostics).includes("probe boom 42"), "抛错原文必须可见：" + envThrow.diagnostics)
+    assert.ok(String(envThrow.diagnostics).includes("proxy="), "掩码 proxy 必须可见：" + envThrow.diagnostics)
+    assertPreflightDiag(envThrow, "PROXY_UNREACHABLE(probe-throw)")
+    assert.equal(spThrow.calls.length, 0, "探活抛错 ⇒ 零子进程（含版本探测）")
   } finally { rmTmp(exe.dir) }
 })
 
@@ -421,7 +447,13 @@ test("T49-7 result SUCCESS ⇒ text / usage / conversationId / numTurns", async 
   assert.ok(taskCall, "任务子进程确实起了")
   assert.ok(taskCall.args.includes("--mode") && taskCall.args[taskCall.args.indexOf("--mode") + 1] === "plan")
   assert.ok(!taskCall.args.some((a) => String(a).includes("do it")), "任务正文绝不能进 argv")
-  assert.notEqual(taskCall.options.cwd, tmpdir(), "默认 disable ⇒ cwd 是干净临时根，不是项目根")
+  // ★ t-16 #10（t-15 代码评审 🔵 #10）：旧断言只排除 tmpdir() 本身（任何别的值都通过，
+  // 包括误传项目根）⇒ 锁不住「干净临时根」语义。改为形态断言：系统临时目录的**直接子目录**，
+  // 且名字带 prepareAntigravityWorkspace 的 mkdtemp 固定前缀。
+  assert.equal(dirname(taskCall.options.cwd), tmpdir(), "干净根必须是系统临时目录的直接子目录：" + taskCall.options.cwd)
+  assert.ok(basename(taskCall.options.cwd).startsWith("thincoder-antigravity-"),
+    "干净根名必须带本插件前缀：" + taskCall.options.cwd)
+  assert.notEqual(taskCall.options.cwd, tmpdir(), "干净根不是临时目录本身")
   assert.equal(taskCall.options.env.HTTPS_PROXY, "http://127.0.0.1:7897")
 
   // 修复（🟡 #6）：response 纯空白但 text_delta 有真实文本 ⇒ 不得误判 NO_OUTPUT。
@@ -453,19 +485,23 @@ test("T49-7 result SUCCESS ⇒ text / usage / conversationId / numTurns", async 
   assert.equal(envLate.conversationId, "conv-late")
 
   // 第三轮评审 🟡 #2（b）：result 已到但进程**不退出**（无 exit / close）⇒ 短宽限内结算，
-  // 不得等满墙钟（timeoutMs=60000 是负控：若仍等墙钟，本腿会读到 TIMEOUT）。
+  // 不得等满墙钟。★ t-16 #9（t-15 代码评审 🔵 #9）：**不再用真实墙钟断言**（负载下唯一的新时序腿）
+  // ——改注入假计时器，点名点火 ANTIGRAVITY_RESULT_SETTLE_GRACE_MS，并断言该宽限定时器确实
+  // 被武装过（不是「反正很快结算」的恒真形态）；墙钟定时器同时在场（宽限不是唯一守卫）。
   _resetAntigravityCachesForTests()
   const spNoExit = makeSpawn((args) => (args.includes("--version")
     ? { events: [{ data: "1.5.24\n" }] }
     : { events: [{ data: JSON.stringify({ event: "result", status: "SUCCESS", response: "no exit yet" }) + "\n" }], hang: true }))
-  const startedNoExit = Date.now()
-  const envNoExit = await runAntigravityTask(baseDeps(spNoExit.spawn), {
+  const graceFake = makeFakeTimers()
+  const runNoExit = runAntigravityTask(baseDeps(spNoExit.spawn, { ...graceFake.deps }), {
     taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 60000,
     runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
   })
-  const elapsedNoExit = Date.now() - startedNoExit
+  await pumpUntil(() => !!graceFake.pendingTimeout(ANTIGRAVITY_RESULT_SETTLE_GRACE_MS), "T49-7 result 宽限定时器已武装")
+  assert.ok(graceFake.pendingTimeout(60000), "墙钟定时器仍须在（宽限只负责「result 后不退出」）")
+  await graceFake.fire(graceFake.pendingTimeout(ANTIGRAVITY_RESULT_SETTLE_GRACE_MS))
+  const envNoExit = await settleWithin(runNoExit, 10000, "T49-7 result 宽限点火")
   assert.equal(envNoExit.code, "OK", "result 后的短宽限必须结算：" + envNoExit.code + " " + envNoExit.diagnostics)
-  assert.ok(elapsedNoExit < 5000, "必须在短宽限内结算，不得等满 60000ms 墙钟（实测 " + elapsedNoExit + "ms）")
 })
 
 // ————————————— T49-8：result ERROR（exit 0） —————————————
@@ -589,6 +625,53 @@ test("T49-11 空闲超时：有活动后静默触发（TIMEOUT，人话写空闲
     "非法行级 idle（60）不得生效 ⇒ 只剩墙钟：" + envIllegalRow.diagnostics)
   assert.ok(!envIllegalRow.diagnostics.includes("空闲超时"),
     "60 不在设计档 §4.1 值域（0 或 15000..3600000）⇒ 必须被拒（旧实现只判 >= 0 会误接受）：" + envIllegalRow.diagnostics)
+})
+
+// ★ t-16 #1（t-15 代码评审 🟡 #1）：运行期诊断的**尾部配额**——长 stderr + 墙钟超时下
+// 「最后一条 CLI 输出」（stdoutTail）与阶段标记（timeoutMs=）必须存活。
+// 变异自证：把 diagnosticsOf 改回「整串拼完再 slice(0, 4000)」⇒ 头部
+// denied_actions(≤500)+usage(≤500)+init.cwd(≤300)+permission_mode(≤100) 已占 ~1600，
+// 其后 stderrTail(2000) + stdoutTail(1000) + extra 必然越过 4000 ⇒ 本腿两条断言同时红。
+test("T49 诊断尾部配额：长 stderr + 墙钟超时 ⇒ stdoutTail= 与 timeoutMs= 必须存活", async () => {
+  _resetAntigravityCachesForTests()
+  const marker = "LAST-STDOUT-MARKER-42"
+  const denied = Array.from({ length: 40 }, () => "Bash-command-blocked-by-plan-mode")
+  const usage = {
+    input_tokens: 111111111, output_tokens: 222222222, cache_read_input_tokens: 333333333,
+    cache_write_input_tokens: 444444444, thinking_tokens: 555555555, total_tokens: 666666666,
+  }
+  const sp = makeSpawn((args) => (args.includes("--version")
+    ? { events: [{ data: "1.5.24\n" }] }
+    : {
+      events: [
+        // 头部字段拉满（旧实现把它们全部塞在尾部段之前）
+        { data: JSON.stringify({ event: "init", cwd: "C:/" + "d".repeat(320), permission_mode: "plan" }) + "\n" },
+        { data: JSON.stringify({ event: "result", status: "SUCCESS", response: marker, denied_actions: denied, usage }) + "\n" },
+        // stdout 尾部拉满（>1000）：marker 在最后
+        { data: JSON.stringify({ event: "step_update", text_delta: "x".repeat(2500) + marker }) + "\n" },
+        // stderr 也拉满（>2000）
+        { stream: "stderr", data: "E".repeat(9000) + "STDERR-TAIL-END" },
+      ],
+      hang: true,
+    }))
+  const fake = makeFakeTimers()
+  const run = runAntigravityTask(baseDeps(sp.spawn, { ...fake.deps }), {
+    taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 60000,
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+  })
+  await pumpUntil(() => !!fake.pendingTimeout(60000), "T49 诊断尾部配额：墙钟定时器已武装")
+  await fake.fire(fake.pendingTimeout(60000))
+  const env = await settleWithin(run, 10000, "诊断尾部配额 墙钟点火")
+  assert.equal(env.code, "TIMEOUT", env.diagnostics)
+  const diag = String(env.diagnostics)
+  assert.ok(diag.length <= 4000, "诊断总长必须 ≤4000（实测 " + diag.length + "）")
+  assert.ok(diag.includes("timeoutMs=60000"), "阶段标记 timeoutMs= 必须存活（尾部优先级最高）：" + diag.slice(-260))
+  assert.ok(diag.includes("stdoutTail="), "最后一条 CLI 输出段必须存活：" + diag.slice(-260))
+  assert.ok(diag.includes(marker), "stdout 尾部内容必须可见：" + diag.slice(-260))
+  assert.ok(diag.includes("stderrTail="), "stderr 尾部段必须仍在（设计档 §7.2 字段清单）：" + diag.slice(-260))
+  assert.ok(diag.includes("STDERR-TAIL"), "stderr 必须保留其**尾部**内容（截断从远端吃）：" + diag.slice(-160))
+  // 头部固定字段仍在（头部自截不影响最前面的 phase/elapsed）
+  assert.ok(diag.includes("phase=running") && /elapsedMs=\d+/.test(diag), diag.slice(0, 200))
 })
 
 // ————————————— T49-12：abort —————————————
@@ -1366,9 +1449,14 @@ test("T49-20 consult antigravity 行：子会话结算 + digest 标签/改动检
   }
 })
 
-test("T49-21 escalate antigravity 写模式：成功合并 touched / 失败不合并", async () => {
-  _resetAntigravityCachesForTests()
-  const mkDeps = (sid, cwd, sp) => ({
+// ————————————— escalate antigravity（t-16 #7：按批 42 先例拆成独立顶层用例） —————————————
+/**
+ * escalate antigravity 用例的共享夹具（**每个顶层用例各自建**，不共用可变状态）。
+ * 批 42 先例（docs/test-lifecycle.md §二）：一个顶层用例塞多条互不相关的腿 ⇒ 前面一红、
+ * 后面的腿全部不执行，「删实现即红」对后面的腿不可达。因此这里只抽**无状态**的夹具构造。
+ */
+function escalateAgDeps(sid, cwd, sp) {
+  return {
     ctx: { get: () => null },
     agent: { session: { id: sid, header: { cwd, delegationDepth: 0 }, deriveMessages: () => [] }, options: {} },
     config: {
@@ -1379,13 +1467,17 @@ test("T49-21 escalate antigravity 写模式：成功合并 touched / 失败不�
     state: sessionState(sid),
     signal: undefined,
     spawn: sp.spawn, platform: "linux", env: { PATH: "" }, probeProxy: okProxy,
-  })
+  }
+}
+
+test("T49-21 escalate antigravity 写模式：成功合并 touched / 失败不合并", async () => {
+  _resetAntigravityCachesForTests()
   const cwd = mkTmp("thincoder-ag-esc-")
   const sidOk = "ag-esc-ok-" + randomUUID()
   const sidBad = "ag-esc-bad-" + randomUUID()
   try {
     const spOk = makeSpawn((args) => versionOk(args) || { events: successEvents("done\nTouched files: a.js, ./repo/lib/b.js") })
-    const out = await runEscalate(mkDeps(sidOk, cwd, spOk), "do the work")
+    const out = await runEscalate(escalateAgDeps(sidOk, cwd, spOk), "do the work")
     assert.ok(out.includes("post-op report"), out.slice(0, 200))
     assert.ok(sessionState(sidOk).touchedFiles.includes("a.js"), "成功必须合并 touched")
     // 第四轮修复（🔵 #6）：escalate 的 touched 归一必须覆盖 ./repo/ 形态（旧实现只剥 repo/）。
@@ -1393,144 +1485,240 @@ test("T49-21 escalate antigravity 写模式：成功合并 touched / 失败不�
     assert.ok(!sessionState(sidOk).touchedFiles.some((p) => String(p).includes("repo/")), "不得把 repo/ 形态留在 touched 里")
     const task = taskCallOf(spOk)
     assert.ok(!task.args.includes("--mode"), "escalate 是写模式（不传 --mode）")
-    clearCodexThread(sidOk)
 
     const spBad = makeSpawn((args) => versionOk(args) || { events: [{ data: JSON.stringify({ event: "result", status: "ERROR", error: "fail" }) + "\n" }] })
-    const outBad = await runEscalate(mkDeps(sidBad, cwd, spBad), "do the work")
+    const outBad = await runEscalate(escalateAgDeps(sidBad, cwd, spBad), "do the work")
     assert.ok(outBad.includes("antigravity-cli PROCESS_ERROR"), outBad.slice(0, 200))
     assert.ok(!(sessionState(sidBad).touchedFiles ?? []).includes("a.js"), "失败不得合并 touched")
-    clearCodexThread(sidBad)
-
-    // 修复（🟡 #10 / T49-23）：默认路由零变化——未配置 antigravity 时飞刀仍走 dsh，零 agy 子进程。
-    const sidDsh = "ag-esc-dsh-" + randomUUID()
-    let agSpawns = 0
-    const dshSub = {
-      getProvider: () => ({ name: "spawn", capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true }, async prepareContinuable() { return {} } }),
-      agents: { get: (id) => ({ id }) },
-      async startActivation() {
-        return {
-          childId: "dsh-child",
-          result: Promise.resolve({ output: [{ type: "text", text: "dsh done\n\nTouched files: none" }], stopReason: "completed" }),
-          dispose: async () => { },
-        }
-      },
-    }
-    const dshDeps = {
-      ctx: { get: () => null, subagents: dshSub },
-      agent: { session: { id: sidDsh, header: { cwd, delegationDepth: 0 }, deriveMessages: () => [] }, options: {} },
-      config: { consultModels: [{ provider: "p", model: "m" }], codexCli: { budgetCapMs: 60000 } },
-      state: sessionState(sidDsh), signal: undefined,
-      // 任何 agy spawn 都是回归（未配置 antigravity 却启动了它）
-      spawn: () => { agSpawns += 1; const c = new EventEmitter(); c.pid = 1; c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.stdin = { write() { }, end() { } }; c.kill = () => { }; return c },
-      platform: "linux", env: { PATH: "" }, probeProxy: okProxy,
-    }
-    const outDsh = await runEscalate(dshDeps, "do dsh work")
-    assert.ok(outDsh.includes("post-op report"), "默认 dsh 路线必须照常交付：" + outDsh.slice(0, 200))
-    assert.equal(agSpawns, 0, "未配置 antigravity ⇒ 默认路由零 agy 子进程（零变化）")
-    dropSession(sidDsh)
-
-    // 修复（🟡 #1）：设计档 §4.2 的字符串简写 runner="antigravity-cli" 与对象形态等价——
-    // labelOf 必须先归一化再判 kind（旧实现落到 provider:model ⇒ undefined:undefined）。
-    const sidShort = "ag-esc-short-" + randomUUID()
-    const spShort = makeSpawn((args) => versionOk(args) || { events: successEvents("done\nTouched files: none") })
-    const shortDeps = mkDeps(sidShort, cwd, spShort)
-    shortDeps.config.consultModels = [{ runner: "antigravity-cli" }]
-    shortDeps.config.antigravityCli = { executable: "agy", model: "m" }
-    try {
-      // 点名 antigravity:m 能命中 ⇒ 标签已被归一成 antigravity:<model>
-      const outShort = await runEscalate(shortDeps, "do it", "antigravity:m")
-      assert.ok(outShort.includes("escalate (antigravity:m)"), "简写行标签必须是 antigravity:<model>：" + outShort.slice(0, 200))
-      const taskShort = taskCallOf(spShort)
-      assert.equal(taskShort.args[taskShort.args.indexOf("--model") + 1], "m", "antigravity 行 model 必须透传")
-    } finally { clearCodexThread(sidShort); dropSession(sidShort) }
-
-    // 修复（🟡 #4）：codex 线程后再跑 antigravity，codex followup 仍可用——antigravity 只记
-    // 独立 marker，绝不改写 codexThreads 的线程槽（旧实现会覆盖 threadId ⇒ followup 失效）。
-    const sidSlot = "ag-esc-slot-" + randomUUID()
-    const slotCalls = []
-    const slotSpawn = (file, args) => {
-      slotCalls.push({ file, args: args.slice() })
-      const child = new EventEmitter()
-      child.pid = 7000 + slotCalls.length
-      child.stdout = new EventEmitter()
-      child.stderr = new EventEmitter()
-      child.stdin = { writes: [], write(d) { this.writes.push(String(d)) }, end() {} }
-      child.kill = () => { child.killed = true; setImmediate(() => child.emit("exit", null, "SIGKILL")) }
-      const isAgy = /agy/.test(String(file))
-      setImmediate(async () => {
-        if (args.includes("--version")) {
-          child.stdout.emit("data", Buffer.from(isAgy ? "1.5.24\n" : "codex-cli 0.150.1\n"))
-          child.emit("exit", 0)
-          child.emit("close", 0)
-          return
-        }
-        if (isAgy) {
-          for (const ev of successEvents("antigravity done\n\nTouched files: none")) child.stdout.emit("data", Buffer.from(ev.data))
-          child.emit("exit", 0)
-          // 第三轮评审 🟡 #2：结算由 stdio close 驱动 ⇒ 自建夹具必须发 close（否则只能靠 500ms 宽限）。
-          child.emit("close", 0)
-          return
-        }
-        child.stdout.emit("data", Buffer.from(JSON.stringify({ type: "thread.started", thread_id: "codex-tid-slot" }) + "\n"))
-        const oi = args.indexOf("-o")
-        if (oi >= 0) writeFileSync(args[oi + 1], "codex done\n\nTouched files: none")
-        await sleep(5)
-        child.emit("exit", 0)
-      })
-      return child
-    }
-    const slotConfig = {
-      consultModels: [{ runner: { kind: "codex-cli", model: "codex-model-a" } }],
-      codexCli: { executable: process.execPath, agentsMdPolicy: "disable", budgetCapMs: 60000 },
-      antigravityCli: { executable: "agy" },
-    }
-    const slotDeps = mkDeps(sidSlot, cwd, { spawn: slotSpawn })
-    slotDeps.config = slotConfig
-    try {
-      const slotFirst = await runEscalate(slotDeps, "codex first")
-      assert.ok(slotFirst.includes("post-op report"), slotFirst.slice(0, 200))
-      slotConfig.consultModels = [{ runner: { kind: "antigravity-cli", model: "m" } }]
-      const slotSecond = await runEscalate(slotDeps, "antigravity work")
-      assert.ok(slotSecond.includes("escalate (antigravity:m)"), slotSecond.slice(0, 200))
-      const slotThird = await runEscalate(slotDeps, "continue codex", undefined, true)
-      assert.ok(slotThird.includes("resume) post-op report"), "codex followup 必须仍然可用：" + slotThird.slice(0, 300))
-      assert.ok(slotCalls.some((c) => c.file === process.execPath && c.args.includes("resume") && c.args.includes("codex-tid-slot")),
-        "followup 必须走 codex exec resume 原线程")
-    } finally { clearCodexThread(sidSlot); dropSession(sidSlot) }
-
-    // 第四轮修复（🟡 #2）：行级 timeoutMs（120000）> budgetCapMs（60000）且 jobs 缺失 ⇒ 同步路径
-    // 必须以 budgetCap 结算（旧实现把行级 runner.timeoutMs 原样交给 adapter：adapter 优先级更高，
-    // effTimeout 被完全忽略 ⇒ 墙钟 120000，capNote 却在宣称「已截断」）。
-    const sidCap = "ag-esc-cap-" + randomUUID()
-    const spCap = makeSpawn((args) => versionOk(args) || { events: [], hang: true })
-    const capFake = makeFakeTimers()
-    const capDeps = { ...mkDeps(sidCap, cwd, spCap), ...capFake.deps }
-    capDeps.config.consultModels = [{ runner: { kind: "antigravity-cli", model: "m", timeoutMs: 120000 } }]
-    const capRun = runEscalate(capDeps, "long work")
-    capRun.catch(() => { /* noop：由 pumpUntil 断言失败定位 */ })
-    await pumpUntil(() => !!capFake.pendingTimeout(60000), "T49-21 同步墙钟必须取 budgetCap=60000")
-    assert.equal(capFake.pendingTimeout(120000), undefined, "行级 120000ms 不得成为同步墙钟（cap 必须生效）")
-    await capFake.fire(capFake.pendingTimeout(60000))
-    const outCap = await settleWithin(capRun, 10000, "T49-21 cap 点火")
-    assert.ok(outCap.includes("antigravity-cli TIMEOUT"), "cap 到点必须 TIMEOUT：" + outCap.slice(0, 300))
-    assert.ok(outCap.includes("已截断同步执行"), "capNote 必须与真实结算一致：" + outCap.slice(0, 300))
-    assert.equal((sessionState(sidCap).touchedFiles ?? []).length, 0, "超时不得合并 touched")
-    clearCodexThread(sidCap); dropSession(sidCap)
-
-    // 修复（🟡 #4）：escalate 的 idle 全局值域 = 0 或 15000..3600000；非法（含超上界）回落 300000。
-    assert.equal(resolveEscalateAntigravityIdleMs({ idleTimeoutMs: 0 }), 0)
-    assert.equal(resolveEscalateAntigravityIdleMs({ idleTimeoutMs: 15000 }), 15000)
-    assert.equal(resolveEscalateAntigravityIdleMs({ idleTimeoutMs: 3600000 }), 3600000)
-    assert.equal(resolveEscalateAntigravityIdleMs({ idleTimeoutMs: 3600001 }), 300000, "超上界必须回落 300000")
-    assert.equal(resolveEscalateAntigravityIdleMs({ idleTimeoutMs: 99999999 }), 300000, "大数不得透传 adapter")
-    assert.equal(resolveEscalateAntigravityIdleMs({ idleTimeoutMs: 14999 }), 300000)
-    assert.equal(resolveEscalateAntigravityIdleMs(undefined), 300000)
   } finally {
+    clearCodexThread(sidOk); clearCodexThread(sidBad)
     dropSession(sidOk); dropSession(sidBad); rmTmp(cwd)
   }
 })
 
+test("T49-23 默认零变化：未配置 antigravity 时飞刀仍走 dsh、零 agy 子进程", async () => {
+  _resetAntigravityCachesForTests()
+  const cwd = mkTmp("thincoder-ag-esc-")
+  const sidDsh = "ag-esc-dsh-" + randomUUID()
+  let agSpawns = 0
+  const dshSub = {
+    getProvider: () => ({ name: "spawn", capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true }, async prepareContinuable() { return {} } }),
+    agents: { get: (id) => ({ id }) },
+    async startActivation() {
+      return {
+        childId: "dsh-child",
+        result: Promise.resolve({ output: [{ type: "text", text: "dsh done\n\nTouched files: none" }], stopReason: "completed" }),
+        dispose: async () => { },
+      }
+    },
+  }
+  const dshDeps = {
+    ctx: { get: () => null, subagents: dshSub },
+    agent: { session: { id: sidDsh, header: { cwd, delegationDepth: 0 }, deriveMessages: () => [] }, options: {} },
+    config: { consultModels: [{ provider: "p", model: "m" }], codexCli: { budgetCapMs: 60000 } },
+    state: sessionState(sidDsh), signal: undefined,
+    // 任何 agy spawn 都是回归（未配置 antigravity 却启动了它）
+    spawn: () => { agSpawns += 1; const ch = new EventEmitter(); ch.pid = 1; ch.stdout = new EventEmitter(); ch.stderr = new EventEmitter(); ch.stdin = { write() { }, end() { } }; ch.kill = () => { }; return ch },
+    platform: "linux", env: { PATH: "" }, probeProxy: okProxy,
+  }
+  try {
+    const outDsh = await runEscalate(dshDeps, "do dsh work")
+    assert.ok(outDsh.includes("post-op report"), "默认 dsh 路线必须照常交付：" + outDsh.slice(0, 200))
+    assert.equal(agSpawns, 0, "未配置 antigravity ⇒ 默认路由零 agy 子进程（零变化）")
+  } finally { dropSession(sidDsh); rmTmp(cwd) }
+})
 
+test("T49 简写标签：字符串 runner=antigravity-cli 与对象形态等价", async () => {
+  _resetAntigravityCachesForTests()
+  const cwd = mkTmp("thincoder-ag-esc-")
+  const sidShort = "ag-esc-short-" + randomUUID()
+  try {
+    // 修复（🟡 #1）：设计档 §4.2 的字符串简写与对象形态等价——labelOf 必须先归一化再判 kind
+    // （旧实现落到 provider:model ⇒ undefined:undefined）。
+    const spShort = makeSpawn((args) => versionOk(args) || { events: successEvents("done\nTouched files: none") })
+    const shortDeps = escalateAgDeps(sidShort, cwd, spShort)
+    shortDeps.config.consultModels = [{ runner: "antigravity-cli" }]
+    shortDeps.config.antigravityCli = { executable: "agy", model: "m" }
+    // 点名 antigravity:m 能命中 ⇒ 标签已被归一成 antigravity:<model>
+    const outShort = await runEscalate(shortDeps, "do it", "antigravity:m")
+    assert.ok(outShort.includes("escalate (antigravity:m)"), "简写行标签必须是 antigravity:<model>：" + outShort.slice(0, 200))
+    const taskShort = taskCallOf(spShort)
+    assert.equal(taskShort.args[taskShort.args.indexOf("--model") + 1], "m", "antigravity 行 model 必须透传")
+  } finally { clearCodexThread(sidShort); dropSession(sidShort); rmTmp(cwd) }
+})
+
+test("T49 codex 线程槽：antigravity 行不覆盖 codex followup 线程", async () => {
+  _resetAntigravityCachesForTests()
+  const cwd = mkTmp("thincoder-ag-esc-")
+  const sidSlot = "ag-esc-slot-" + randomUUID()
+  const slotCalls = []
+  const slotSpawn = (file, args) => {
+    slotCalls.push({ file, args: args.slice() })
+    const child = new EventEmitter()
+    child.pid = 7000 + slotCalls.length
+    child.stdout = new EventEmitter()
+    child.stderr = new EventEmitter()
+    child.stdin = { writes: [], write(d) { this.writes.push(String(d)) }, end() {} }
+    child.kill = () => { child.killed = true; setImmediate(() => child.emit("exit", null, "SIGKILL")) }
+    const isAgy = /agy/.test(String(file))
+    setImmediate(async () => {
+      if (args.includes("--version")) {
+        child.stdout.emit("data", Buffer.from(isAgy ? "1.5.24\n" : "codex-cli 0.150.1\n"))
+        child.emit("exit", 0)
+        child.emit("close", 0)
+        return
+      }
+      if (isAgy) {
+        for (const ev of successEvents("antigravity done\n\nTouched files: none")) child.stdout.emit("data", Buffer.from(ev.data))
+        child.emit("exit", 0)
+        // 第三轮评审 🟡 #2：结算由 stdio close 驱动 ⇒ 自建夹具必须发 close（否则只能靠 500ms 宽限）。
+        child.emit("close", 0)
+        return
+      }
+      child.stdout.emit("data", Buffer.from(JSON.stringify({ type: "thread.started", thread_id: "codex-tid-slot" }) + "\n"))
+      const oi = args.indexOf("-o")
+      if (oi >= 0) writeFileSync(args[oi + 1], "codex done\n\nTouched files: none")
+      await sleep(5)
+      child.emit("exit", 0)
+    })
+    return child
+  }
+  const slotConfig = {
+    consultModels: [{ runner: { kind: "codex-cli", model: "codex-model-a" } }],
+    codexCli: { executable: process.execPath, agentsMdPolicy: "disable", budgetCapMs: 60000 },
+    antigravityCli: { executable: "agy" },
+  }
+  const slotDeps = escalateAgDeps(sidSlot, cwd, { spawn: slotSpawn })
+  slotDeps.config = slotConfig
+  try {
+    // 修复（🟡 #4）：codex 线程后再跑 antigravity，codex followup 仍可用——antigravity 只记
+    // 独立 marker，绝不改写 codexThreads 的线程槽（旧实现会覆盖 threadId ⇒ followup 失效）。
+    const slotFirst = await runEscalate(slotDeps, "codex first")
+    assert.ok(slotFirst.includes("post-op report"), slotFirst.slice(0, 200))
+    slotConfig.consultModels = [{ runner: { kind: "antigravity-cli", model: "m" } }]
+    const slotSecond = await runEscalate(slotDeps, "antigravity work")
+    assert.ok(slotSecond.includes("escalate (antigravity:m)"), slotSecond.slice(0, 200))
+    const slotThird = await runEscalate(slotDeps, "continue codex", undefined, true)
+    assert.ok(slotThird.includes("resume) post-op report"), "codex followup 必须仍然可用：" + slotThird.slice(0, 300))
+    assert.ok(slotCalls.some((c) => c.file === process.execPath && c.args.includes("resume") && c.args.includes("codex-tid-slot")),
+      "followup 必须走 codex exec resume 原线程")
+  } finally { clearCodexThread(sidSlot); dropSession(sidSlot); rmTmp(cwd) }
+})
+
+test("T49 budgetCap：行级 timeoutMs 超过 budgetCap 且无 jobs ⇒ 同步墙钟取 cap", async () => {
+  _resetAntigravityCachesForTests()
+  const cwd = mkTmp("thincoder-ag-esc-")
+  const sidCap = "ag-esc-cap-" + randomUUID()
+  const spCap = makeSpawn((args) => versionOk(args) || { events: [], hang: true })
+  const capFake = makeFakeTimers()
+  const capDeps = { ...escalateAgDeps(sidCap, cwd, spCap), ...capFake.deps }
+  capDeps.config.consultModels = [{ runner: { kind: "antigravity-cli", model: "m", timeoutMs: 120000 } }]
+  try {
+    // 第四轮修复（🟡 #2）：行级 timeoutMs（120000）> budgetCapMs（60000）且 jobs 缺失 ⇒ 同步
+    // 路径必须以 budgetCap 结算（旧实现把行级 runner.timeoutMs 原样交给 adapter：adapter 优先级
+    // 更高，effTimeout 被完全忽略 ⇒ 墙钟 120000，capNote 却在宣称「已截断」）。
+    const capRun = runEscalate(capDeps, "long work")
+    capRun.catch(() => { /* noop：由 pumpUntil 断言失败定位 */ })
+    await pumpUntil(() => !!capFake.pendingTimeout(60000), "T49 budgetCap 同步墙钟必须取 budgetCap=60000")
+    assert.equal(capFake.pendingTimeout(120000), undefined, "行级 120000ms 不得成为同步墙钟（cap 必须生效）")
+    await capFake.fire(capFake.pendingTimeout(60000))
+    const outCap = await settleWithin(capRun, 10000, "T49 budgetCap 点火")
+    assert.ok(outCap.includes("antigravity-cli TIMEOUT"), "cap 到点必须 TIMEOUT：" + outCap.slice(0, 300))
+    assert.ok(outCap.includes("已截断同步执行"), "capNote 必须与真实结算一致：" + outCap.slice(0, 300))
+    assert.equal((sessionState(sidCap).touchedFiles ?? []).length, 0, "超时不得合并 touched")
+  } finally { clearCodexThread(sidCap); dropSession(sidCap); rmTmp(cwd) }
+})
+
+test("T49 idle 值域：escalate antigravity idle 只接受 0 或 15000..3600000", () => {
+  // 修复（🟡 #4）：非法（含超上界）回落 300000；t-16 #11 起值域判定只有 adapter 一处权威。
+  assert.equal(resolveEscalateAntigravityIdleMs({ idleTimeoutMs: 0 }), 0)
+  assert.equal(resolveEscalateAntigravityIdleMs({ idleTimeoutMs: 15000 }), 15000)
+  assert.equal(resolveEscalateAntigravityIdleMs({ idleTimeoutMs: 3600000 }), 3600000)
+  assert.equal(resolveEscalateAntigravityIdleMs({ idleTimeoutMs: 3600001 }), 300000, "超上界必须回落 300000")
+  assert.equal(resolveEscalateAntigravityIdleMs({ idleTimeoutMs: 99999999 }), 300000, "大数不得透传 adapter")
+  assert.equal(resolveEscalateAntigravityIdleMs({ idleTimeoutMs: 14999 }), 300000)
+  assert.equal(resolveEscalateAntigravityIdleMs(undefined), 300000)
+  // t-16 #11（t-15 代码评审 🔵 #11）：值域谓词本身是**唯一权威**（eng / escalate / PUT 三面
+  // import 它，不再各写一份同域表达式）——这里直接锁它的域边界。
+  assert.equal(isValidAntigravityIdleTimeoutMs(0), true, "0 = 关，合法")
+  assert.equal(isValidAntigravityIdleTimeoutMs(ANTIGRAVITY_IDLE_MIN_MS), true)
+  assert.equal(isValidAntigravityIdleTimeoutMs(ANTIGRAVITY_TIMEOUT_MAX_MS), true)
+  assert.equal(isValidAntigravityIdleTimeoutMs(ANTIGRAVITY_IDLE_MIN_MS - 1), false)
+  assert.equal(isValidAntigravityIdleTimeoutMs(ANTIGRAVITY_TIMEOUT_MAX_MS + 1), false)
+  assert.equal(isValidAntigravityIdleTimeoutMs(15000.5), false, "非整数必须拒绝")
+})
+
+
+
+
+// ★ t-16 #12（t-15 代码评审 🔵 #12）：设计档 §4.5 定义「SUCCESS 但 response trim 为空且无
+// 文本块 ⇒ NO_OUTPUT」，§7.1 也列出 CLEANUP_FAILED —— 此前 29 条腿里**没有**任何一条断言它们。
+test("T49 NO_OUTPUT：SUCCESS + 空白 response + 无 text_delta ⇒ NO_OUTPUT", async () => {
+  _resetAntigravityCachesForTests()
+  const sp = makeSpawn((args) => (args.includes("--version")
+    ? { events: [{ data: "1.5.24\n" }] }
+    // 只有 result，**没有** step_update ⇒ 没有可回落的 text_delta（与 T49-7 的回落腿互补）
+    : { events: [{ data: JSON.stringify({ event: "result", status: "SUCCESS", response: "   " }) + "\n" }] }))
+  const env = await runAntigravityTask(baseDeps(sp.spawn), {
+    taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+  })
+  assert.equal(env.ok, false, "空白 response 不得判成功：" + env.code)
+  assert.equal(env.code, "NO_OUTPUT", env.diagnostics)
+  assert.equal(env.text, "", "NO_OUTPUT 不得伪造正文")
+  assert.ok(String(env.diagnostics).includes("status=SUCCESS but response is empty"), env.diagnostics)
+  assert.ok(String(env.userMessage).includes("未产出有效输出"), env.userMessage)
+})
+
+test("T49 CLEANUP_FAILED：killTree 失败保住原失败码；清理失败 ⇒ CLEANUP_FAILED 且有界", async () => {
+  // ① 已结算 TIMEOUT + killTree 失败 ⇒ code 仍是 TIMEOUT（t-16 #2 的 code 规则；旧实现覆写成
+  //    CLEANUP_FAILED，用户看到的是「清理失败」而不是真实原因）。
+  _resetAntigravityCachesForTests()
+  const spHang = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : { events: [], hang: true }))
+  const fakeKill = makeFakeTimers()
+  const killDeps = baseDeps((file, args, options) => {
+    const ch = spHang.spawn(file, args, options)
+    // POSIX 分支：process.kill(-pid) 必 ESRCH（假 pid 超 pid_max）⇒ 回落到 child.kill；
+    // 让它抛错 ⇒ killTree 返回 false（真实的生产失败形态）。
+    if (args.includes("--input-format")) ch.kill = () => { throw new Error("kill boom") }
+    return ch
+  }, { ...fakeKill.deps })
+  const runKill = runAntigravityTask(killDeps, {
+    taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 60000,
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+  })
+  await pumpUntil(() => !!fakeKill.pendingTimeout(60000), "T49 CLEANUP_FAILED：墙钟定时器已武装")
+  await fakeKill.fire(fakeKill.pendingTimeout(60000))
+  const envKill = await settleWithin(runKill, 10000, "CLEANUP_FAILED 墙钟点火")
+  assert.equal(envKill.code, "TIMEOUT", "已结算的失败码不得被清理失败覆写（旧实现 ⇒ CLEANUP_FAILED）：" + envKill.code)
+  assert.ok(String(envKill.diagnostics).includes("进程树终止失败"), "清理失败必须写进诊断：" + envKill.diagnostics)
+  assert.ok(String(envKill.diagnostics).length <= 4000, "诊断仍须 ≤4000（旧实现只拼接不截断）")
+
+  // ② 成功结算 + 干净根清理失败 ⇒ CLEANUP_FAILED（§5.1 Killing→Failed / §7.1 的「终止/清理失败」）。
+  _resetAntigravityCachesForTests()
+  let leakedRoot = null
+  const spOk = makeSpawn((args, calls) => {
+    if (args.includes("--version")) return { events: [{ data: "1.5.24\n" }] }
+    leakedRoot = calls[calls.length - 1].options.cwd
+    // 把 repo 链接换成「非空真实目录」：清理时 rmdir 失败、unlink 也失败（先删链接的顺序不可回退）
+    const link = join(leakedRoot, "repo")
+    try { rmdirSync(link) } catch { try { unlinkSync(link) } catch { /* 已不可删 */ } }
+    mkdirSync(link)
+    writeFileSync(join(link, "keep.txt"), "1")
+    return { events: successEvents("done") }
+  })
+  try {
+    const envOk = await runAntigravityTask(baseDeps(spOk.spawn), {
+      taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
+      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+    })
+    assert.equal(envOk.ok, false, "清理失败必须判失败")
+    assert.equal(envOk.code, "CLEANUP_FAILED", "成功结算 + 清理失败 ⇒ CLEANUP_FAILED：" + envOk.code)
+    assert.ok(String(envOk.diagnostics).includes("repo 链接删除失败"), envOk.diagnostics)
+    assert.ok(String(envOk.userMessage).includes("清理失败"), envOk.userMessage)
+    assert.ok(String(envOk.diagnostics).length <= 4000, "诊断仍须 ≤4000")
+  } finally { if (leakedRoot) rmTmp(leakedRoot) }
+})
 
 test("T49-22 eng_coder antigravity 分支：写模式 + checkMode subagent + 簿记一次", async () => {
   _resetAntigravityCachesForTests()
@@ -1577,6 +1765,39 @@ test("T49-22 eng_coder antigravity 分支：写模式 + checkMode subagent + 簿
     assert.notEqual(respectAbs, "lib/a.js", "respect 模式不做绝对路径换算")
     assert.ok(String(respectAbs).includes("lib/a.js"))
     assert.equal(normalizeAntigravityRepoPath(null), null, "非字符串原样返回")
+    // ★ t-16 #4（t-15 代码评审 🟡 #4）：`repo/` 前缀归一**仅 disable 模式**——respect 下 cwd
+    //   就是项目根，项目本身可以真有 repo/ 子目录（旧实现无条件剥 ⇒ 真实路径被改写）。
+    assert.equal(normalizeAntigravityRepoPath("repo/lib/a.js", { cwd, disabled: false }), "repo/lib/a.js",
+      "respect 模式不得剥 repo/ 前缀（真实子目录路径）")
+    assert.equal(normalizeAntigravityRepoPath("./repo/lib/a.js", { cwd, disabled: false }), "repo/lib/a.js",
+      "respect 模式只剥前导 ./，保留 repo/ 子目录名")
+    assert.equal(normalizeAntigravityRepoPath("repo/lib/a.js", { cwd, disabled: true }), "lib/a.js",
+      "disable 模式仍剥 repo/ 前缀（负控：门控不能把 disable 一起关掉）")
+
+    // ★ t-16 #4 端到端：respect 模式跑一次 eng_coder，touched 的 repo/ 子目录路径必须原样合并。
+    const sidRespect = "ag-eng-respect-" + randomUUID()
+    const stateRespect = sessionState(sidRespect)
+    const configRespect = {
+      engTokenTtlMs: 600000,
+      codexCli: { engCoderRunner: "antigravity-cli", budgetCapMs: 60000 },
+      antigravityCli: { executable: "agy", agentsMdPolicy: "respect" },
+    }
+    const tokenRespect = generateDesignToken(configRespect)
+    stateRespect.designToken = tokenRespect
+    const spRespect = makeSpawn((args) => versionOk(args) || { events: successEvents("implemented\nTouched files: repo/lib/c.js") })
+    try {
+      const outRespect = await runEngCoder({
+        ctx: { get: () => null },
+        agent: { session: { id: sidRespect, header: { cwd }, deriveMessages: () => [] }, options: {} },
+        config: configRespect, state: stateRespect, signal: undefined, configDefaultEngineering: true,
+        spawn: spRespect.spawn, platform: "linux", env: { PATH: "" }, probeProxy: okProxy,
+      }, { task: "implement it", designToken: tokenRespect })
+      assert.ok(String(outRespect).includes("eng_coder delivery (antigravity-cli)"), String(outRespect).slice(0, 300))
+      assert.ok((stateRespect.touchedFiles ?? []).includes("repo/lib/c.js"),
+        "respect 模式必须保留真实 repo/ 子目录路径：" + JSON.stringify(stateRespect.touchedFiles))
+      assert.ok(!(stateRespect.touchedFiles ?? []).includes("lib/c.js"),
+        "respect 模式不得把 repo/ 前缀归一掉")
+    } finally { stateRespect.designToken = null; dropSession(sidRespect) }
   } finally {
     state.designToken = null
     dropSession(sid); rmTmp(cwd)
