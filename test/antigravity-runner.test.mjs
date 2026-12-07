@@ -535,6 +535,10 @@ test("T49-10 墙钟超时 ⇒ kill + TIMEOUT + 最后事件", { timeout: 30000 }
   const taskCall = sp.calls.filter((c) => c.args.includes("--input-format"))[0]
   assert.ok(taskCall, "任务子进程存在")
   assert.ok(env.diagnostics.includes("timeoutMs=80"), env.diagnostics)
+  // ★ t-15 #5（US-7 / 设计档 §4.7）：TIMEOUT 人话必须带**可操作建议**（旧实现只写现象）。
+  assert.ok(String(env.userMessage).includes("调大超时"), "TIMEOUT 建议缺「调大超时」：" + env.userMessage)
+  assert.ok(String(env.userMessage).includes("缩小任务") && String(env.userMessage).includes("最后事件"),
+    "TIMEOUT 建议必须同时含「缩小任务」与「看最后事件」：" + env.userMessage)
 })
 
 // ————————————— T49-11：空闲超时 —————————————
@@ -561,6 +565,9 @@ test("T49-11 空闲超时：有活动后静默触发（TIMEOUT，人话写空闲
   assert.equal(env.code, "TIMEOUT")
   assert.ok(env.diagnostics.includes("空闲超时"), "行级 idle 必须生效：" + env.diagnostics)
   assert.ok(env.diagnostics.includes("idleTimeoutMs=15000"), "实际生效值必须是行级 15000：" + env.diagnostics)
+  // ★ t-15 #5：空闲超时人话同样必须带可操作建议（调大 idleTimeoutMs / 看最后事件）。
+  assert.ok(String(env.userMessage).includes("调大 idleTimeoutMs"), "空闲超时建议缺「调大 idleTimeoutMs」：" + env.userMessage)
+  assert.ok(String(env.userMessage).includes("最后事件"), "空闲超时建议缺「看最后事件」：" + env.userMessage)
 
   // ★ t-14 #4 的反向腿（直接调用面）：行级值**低于 §4.1 下界**时必须被拒、不得生效——
   //   旧夹具的 60 只有「任务路径只判 >= 0」时才可能生效，因此这正是旧实现与契约的差集。
@@ -743,6 +750,11 @@ test("T49-14 改动检查：git/fs 快照 diff + scope + denied_actions 三层�
     const over = _parseGitStatusZForTests(Array.from({ length: 4 }, (_, i) => row(i)).join(""), 3)
     assert.equal(Object.keys(over.files).length, 3)
     assert.equal(over.truncated, true, "存在第 maxFiles+1 个候选才标 partial")
+    // ★ t-15 #9：计数器判据的边界——maxFiles=0 且存在候选 ⇒ 零收录 + 立即截断
+    // （「先计数再判上限」被写反成「收满再判」时，本腿与上面的 over 腿都会红）。
+    const zero = _parseGitStatusZForTests(row(0), 0)
+    assert.equal(Object.keys(zero.files).length, 0, "maxFiles=0 ⇒ 不得收录任何档")
+    assert.equal(zero.truncated, true, "maxFiles=0 且存在候选 ⇒ 必须截断")
     // fs 侧：恰好 maxFiles 个文件 + 栈里只剩空目录 ⇒ false；多一个文件 ⇒ true
     const partialRoot = mkTmp("thincoder-ag-partial-")
     try {
@@ -757,6 +769,41 @@ test("T49-14 改动检查：git/fs 快照 diff + scope + denied_actions 三层�
       assert.equal(Object.keys(overFs.files).length, 2)
       assert.equal(overFs.partial, true, "第 maxFiles+1 个文件出现才标 partial")
     } finally { rmTmp(partialRoot) }
+
+    // ★ t-15 #6（第六轮评审 🟡 #6）负控：readdir 失败不得被当成「空目录」——
+    //   根读失败 / 任一子目录读失败都必须让快照标记 partial（strict 才能 fail-closed）；
+    //   旧实现 catch 后 continue ⇒ partial=false ⇒ 不可读的仓被 diff 判成「无变化」放行。
+    const unreadableRoot = mkTmp("thincoder-ag-unreadable-")
+    try {
+      writeFileSync(join(unreadableRoot, "a.txt"), "1")
+      mkdirSync(join(unreadableRoot, "sub"))
+      writeFileSync(join(unreadableRoot, "sub", "b.txt"), "2")
+      const eacces = () => Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" })
+      const rootFail = await _walkFsForTests(unreadableRoot, 10, {
+        readdir: async () => { throw eacces() },
+        stat: fsp.stat,
+      })
+      assert.equal(rootFail.partial, true, "根目录 readdir 失败 ⇒ partial（旧实现当空目录 ⇒ false）")
+      assert.deepEqual(Object.keys(rootFail.files), [], "根读失败时零条目（不得伪造空快照）")
+      const subFail = await _walkFsForTests(unreadableRoot, 10, {
+        readdir: async (dir, options) => {
+          if (String(dir).endsWith("sub")) throw eacces()
+          return fsp.readdir(dir, options)
+        },
+        stat: fsp.stat,
+      })
+      assert.equal(subFail.partial, true, "任一子目录 readdir 失败 ⇒ partial（不得静默跳过子树）")
+      assert.ok(Object.keys(subFail.files).includes("a.txt"), "可读条目仍要收录：" + JSON.stringify(subFail.files))
+      // snapshotWorkspace 必须把该 partial 透出（adapter 的 strict fail-closed 通道）。
+      const unreadableSnap = await snapshotWorkspace({
+        platform: "linux",
+        execFile: async () => { throw new Error("no git") },
+        fs: { readdir: async () => { throw eacces() }, stat: fsp.stat },
+      }, { cwd: unreadableRoot })
+      assert.equal(unreadableSnap.ok, true)
+      assert.equal(unreadableSnap.kind, "fs")
+      assert.equal(unreadableSnap.partial, true, "快照读不到目录 ⇒ partial 必须透出给 adapter")
+    } finally { rmTmp(unreadableRoot) }
 
     // 第四轮修复（🔵 #8）：任一侧 partial ⇒ 不可判定的 diff 不得产出伪 A/D（负控）。
     const dp = diffWorkspace(
@@ -846,6 +893,9 @@ test("T49-15 strictReadOnly=false 只告警；=true 判失败且文本保留", a
   assert.equal(strict.code, "STRICT_READ_ONLY", "宿主侧判定用语义准确的码（非 CLI PROCESS_ERROR）")
   assert.equal(strict.text, "review body", "失败信封保留评审正文（partial/原文可读）")
   assert.ok(String(strict.userMessage).includes("strictReadOnly"), strict.userMessage)
+  // ★ t-15 #5（US-7 / 设计档 §4.7）：STRICT_READ_ONLY 人话必须带可操作建议。
+  assert.ok(String(strict.userMessage).includes("复核并发会话改动") && String(strict.userMessage).includes("重跑"),
+    "STRICT_READ_ONLY（changed）建议缺「复核并发会话改动 / 重跑」：" + strict.userMessage)
 
   // 修复（🟡 #7）：strict + 快照失败（无法判断）⇒ fail-closed（旧行为 changed 恒空 ⇒ 静默放行）。
   const runSnapFail = async (strictFlag) => {
@@ -862,6 +912,7 @@ test("T49-15 strictReadOnly=false 只告警；=true 判失败且文本保留", a
   assert.equal(strictSnap.ok, false, "strict + 快照失败必须 fail-closed")
   assert.equal(strictSnap.code, "STRICT_READ_ONLY")
   assert.ok(String(strictSnap.userMessage).includes("strictReadOnly"), strictSnap.userMessage)
+  assert.ok(String(strictSnap.userMessage).includes("复核并发会话改动"), strictSnap.userMessage)
   assert.ok(String(strictSnap.diagnostics).includes("snapshot failure"), strictSnap.diagnostics)
 
   // 第四轮修复（🔵 #8）：partial 快照（任一侧被截断）⇒ 增删不可判定——不产出伪 A/D；
@@ -883,7 +934,31 @@ test("T49-15 strictReadOnly=false 只告警；=true 判失败且文本保留", a
   assert.equal(strictPartial.ok, false, "strict + partial 必须走 cannot-determine/fail-closed")
   assert.equal(strictPartial.code, "STRICT_READ_ONLY")
   assert.ok(String(strictPartial.userMessage).includes("strictReadOnly"), strictPartial.userMessage)
+  assert.ok(String(strictPartial.userMessage).includes("复核并发会话改动"), strictPartial.userMessage)
   assert.ok(String(strictPartial.diagnostics).includes("partial"), strictPartial.diagnostics)
+
+  // ★ t-15 #6：**真实快照链路**的负控——fs readdir 抛错（目录读不到）⇒ snapshotWorkspace
+  //   返回 partial ⇒ strict 走既有 partial fail-closed（旧实现 partial=false ⇒ 被当成
+  //   「无变化」放行）。这里不注入 snapshotWorkspace，走 adapter 的默认快照函数。
+  const runUnreadable = async (strictFlag) => {
+    const sp = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : { events: successEvents("review body") }))
+    const eacces = () => Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" })
+    return runAntigravityTask(baseDeps(sp.spawn, {
+      execFile: async () => { throw new Error("no git") },
+      fs: { readdir: async () => { throw eacces() }, stat: fsp.stat },
+    }), {
+      taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000, changeCheck: true,
+      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy", strictReadOnly: strictFlag } },
+    })
+  }
+  const lenientUnreadable = await runUnreadable(false)
+  assert.equal(lenientUnreadable.ok, true, "非 strict：快照读不到目录仅告警、不判失败")
+  assert.equal(lenientUnreadable.changeCheck.partial, true, "读不到目录 ⇒ partial 必须进 changeCheck")
+  assert.ok(String(lenientUnreadable.changeCheck.warning).includes("截断"), lenientUnreadable.changeCheck.warning)
+  const strictUnreadable = await runUnreadable(true)
+  assert.equal(strictUnreadable.ok, false, "strict + 快照读不到（partial）必须 fail-closed")
+  assert.equal(strictUnreadable.code, "STRICT_READ_ONLY")
+  assert.ok(String(strictUnreadable.diagnostics).includes("partial"), strictUnreadable.diagnostics)
 
   // 第四轮修复（🟡 #6）：before/after kind 不一致（git 超时降级成 fs）⇒ 非 strict 只告警、
   // strict 走 snapshotError fail-closed（绝不把不可比当「无变化」放行）。
