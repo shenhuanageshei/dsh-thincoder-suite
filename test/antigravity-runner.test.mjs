@@ -37,6 +37,20 @@
 // adapter，而 t-21 #12 让启动清扫 sweepStaleAntigravityRoots **有意**保留同步 readdirSync/statSync
 // （进程启动期单线程、只 readdir 一个临时目录）⇒ 锁面与实现打架。现在锁面显式收敛成
 // 「**快照路径零豁免** + adapter 里**按函数体**豁免该清扫」——见 T49-14c 与它的谓词自证。
+// ★ t-23（2026-12-08，修 t-22 代码评审的 4 条代码/测试项）：
+//   ① **版本探测**（第三条子进程）改走 buildAntigravityProxyEnv（probeAntigravity 接受
+//      {force, proxyUrl}）⇒ T49-29 扩到三条路径 + 「缺省 proxyUrl 也不继承宿主 env」两条腿；
+//   ② normalizeAntigravityRepoPath 的 `/repo/` 干净根视角收敛到「本插件干净根」或调用方给的
+//      tempRoot（外部绝对路径原样返回）⇒ T49-22b 补四条负控/边界腿；
+//   ③ adapter 头注释与各函数 jsdoc 的注入缝清单补齐 deps.fs / deps.osPlatform / deps.netConnect，
+//      并写明 platform（spawn/kill）与 osPlatform（链接类型）分工（文档面，无新腿）；
+//   ④ 三处「共享 tmpdir 前后差集」的干净根断言改成**按本次运行实际创建的根**断言已清理
+//      （T49-12 用本次独占临时基座里的读数 · T49-15f / T49-40 用任务子进程的 options.cwd）
+//      —— `node --test` 默认并行多档，差集会把它测试进程的 thincoder-antigravity-* 算进来 ⇒ 假红；
+//   ⑤ **基线红修复（与本批改动无关）**：T49-14c 的「注入异步 fs 必须被走到」腿在**空**临时目录上
+//      恒假（walkFs 只对有文件的条目 stat ⇒ 实测 1/0；在 `git archive HEAD` 的干净导出里复跑同样红）
+//      ⇒ 夹具补一个文件让 stat 腿真的有对象。
+//      顶层用例数**不变（61）**（无新增档、无增删用例；docs/test-lifecycle.md §三 的计数格因此不动）。
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
@@ -56,6 +70,8 @@ import {
   normalizeAntigravityRepoPath,
   // 第四轮修复（🔵 #12）：PUT 面数值边界必须与 adapter 常量同源（一致性腿直接引用它们）。
   ANTIGRAVITY_PROXY_PROBE_MIN_MS, ANTIGRAVITY_PROXY_PROBE_MAX_MS, ANTIGRAVITY_PROXY_PROBE_DEFAULT_MS,
+  // t-23 #4：版本探测的缺省代理地址必须与配置缺省同源（不继承宿主 env）。
+  ANTIGRAVITY_PROXY_URL_DEFAULT,
   ANTIGRAVITY_TIMEOUT_MIN_MS, ANTIGRAVITY_TIMEOUT_MAX_MS,
   ANTIGRAVITY_IDLE_MIN_MS, ANTIGRAVITY_MAX_CONCURRENT_MIN, ANTIGRAVITY_MAX_CONCURRENT_MAX,
   // t-16 #9 / #11：结果宽限常量（假计时器腿点名点火）+ idle 值域谓词（唯一权威的单元腿）。
@@ -97,6 +113,34 @@ async function pumpUntil(ready, label, budgetMs = PUMP_BUDGET_MS) {
 }
 const mkTmp = (prefix) => mkdtempSync(join(tmpdir(), prefix))
 const rmTmp = (dir) => { try { rmSync(dir, { recursive: true, force: true }) } catch { /* 已清理 */ } }
+
+/**
+ * 本次运行**独占**的临时基座（★ t-23 #7，t-22 代码评审 🔵 #7）。
+ * 把 TEMP/TMP/TMPDIR 重定向到一个新建空目录 ⇒ 适配器的 `mkdtemp(tmpdir(), "thincoder-antigravity-")`
+ * 只能落在这里，「本插件干净根」因此可以**按本次运行**断言（存在过、且已被清理），不再需要
+ * 「共享 tmpdir 前后差集」——那种差集会把它测试进程的干净根算进来（`node --test` 默认并行多档 ⇒ 假红）。
+ * 必须在 finally 里 restore()（环境变量是进程级状态；同档用例串行执行，故不会互相踩）。
+ */
+function isolatedTmpBase() {
+  const base = mkdtempSync(join(tmpdir(), "thincoder-ag-tmpbase-"))
+  const saved = { TEMP: process.env.TEMP, TMP: process.env.TMP, TMPDIR: process.env.TMPDIR }
+  process.env.TEMP = base
+  process.env.TMP = base
+  process.env.TMPDIR = base
+  return {
+    base,
+    roots() {
+      try { return readdirSync(base).filter((n) => String(n).startsWith("thincoder-antigravity-")) } catch { return [] }
+    },
+    restore() {
+      for (const key of ["TEMP", "TMP", "TMPDIR"]) {
+        if (saved[key] === undefined) delete process.env[key]
+        else process.env[key] = saved[key]
+      }
+      rmTmp(base)
+    },
+  }
+}
 
 // —————— 源码级锁的小工具（T49-14c 专用；与夹具无关，故住文件顶部） ——————
 // ★ t-22 宿主回归：T49-14c 的「源码零 readdirSync/statSync」只能锁**快照路径**，不能把 adapter 里
@@ -641,20 +685,21 @@ test("T49-7 result SUCCESS ⇒ text / usage / conversationId / numTurns", async 
 // HTTPS_PROXY/HTTP_PROXY/NO_PROXY 挡不住宿主残留的小写形态与 ALL_PROXY/all_proxy（POSIX 的
 // Node 生态可能优先采用它们）⇒ 预检 URL 与实际运行 URL 可能不同（设计档 §6.1 的核心承诺）。
 // 任务路径与模型发现路径必须走同一条 env 构造。
-test("T49-29 代理 env：ALL_PROXY/all_proxy 清除 + 大小写形态同 URL（任务与模型发现两条路径）", async () => {
+test("T49-29 代理 env：ALL_PROXY/all_proxy 清除 + 大小写形态同 URL（任务 / 模型发现 / 版本探测三条路径）", async () => {
   _resetAntigravityCachesForTests()
   const proxyUrl = "http://127.0.0.1:7897"
   const hostile = {
     PATH: "",
-    ALL_PROXY: "socks5://10.9.9.9:1080", all_proxy: "socks5://10.9.9.9:1080",
-    https_proxy: "http://old:9999", http_proxy: "http://old:9999", no_proxy: "*",
+    HTTPS_PROXY: "http://stale-host:9999", https_proxy: "http://old:9999",
+    HTTP_PROXY: "http://stale-host:9999", http_proxy: "http://old:9999",
+    ALL_PROXY: "socks5://10.9.9.9:1080", all_proxy: "socks5://10.9.9.9:1080", no_proxy: "*",
   }
-  const assertProxyEnv = (childEnv, label) => {
+  const assertProxyEnv = (childEnv, label, expected = proxyUrl) => {
     for (const key of ["ALL_PROXY", "all_proxy"]) {
       assert.ok(!(key in childEnv), label + "：子进程 env 必须删除 " + key + "（否则运行时可能绕过代理门）")
     }
     for (const key of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"]) {
-      assert.equal(childEnv[key], proxyUrl, label + "：" + key + " 必须与预检探活同一 URL")
+      assert.equal(childEnv[key], expected, label + "：" + key + " 必须与预检探活同一 URL")
     }
     for (const key of ["NO_PROXY", "no_proxy"]) {
       assert.equal(childEnv[key], "localhost,127.0.0.1,::1", label + "：" + key + " 必须是同一 no-proxy 集合")
@@ -679,6 +724,27 @@ test("T49-29 代理 env：ALL_PROXY/all_proxy 清除 + 大小写形态同 URL（
   const modelsCall = spModels.calls.find((c) => c.args.includes("models"))
   assert.ok(modelsCall, "模型发现子进程必须存在")
   assertProxyEnv(modelsCall.options.env, "模型发现路径")
+
+  // ★ t-23 #4（t-22 代码评审 🔵 #4）：**版本探测**是第三条子进程，旧实现直接 {...deps.env} ⇒
+  //   宿主残留的 ALL_PROXY / 小写代理键原样继承（§6.1「预检与运行同一 URL」在探测上出现缺口）。
+  _resetAntigravityCachesForTests()
+  const explicitProxy = "http://127.0.0.1:7123"
+  const spVer = makeSpawn(() => ({ events: [{ data: "1.5.24\n" }] }))
+  const vp = await probeAntigravity({ spawn: spVer.spawn, platform: "linux", env: hostile }, "agy", { proxyUrl: explicitProxy })
+  assert.equal(vp.ok, true, JSON.stringify(vp))
+  const verCall = spVer.calls.find((c) => c.args.includes("--version"))
+  assert.ok(verCall, "版本探测子进程必须存在")
+  assertProxyEnv(verCall.options.env, "版本探测路径", explicitProxy)
+  assert.equal(verCall.options.env.PATH, "", "env 构造只动代理键，其它宿主变量原样保留")
+
+  // 未给 proxyUrl 时不得回落到宿主 env（旧实现正是把宿主键全量摊开）——取配置缺省值。
+  _resetAntigravityCachesForTests()
+  const spVerDefault = makeSpawn(() => ({ events: [{ data: "1.5.24\n" }] }))
+  const vpDefault = await probeAntigravity({ spawn: spVerDefault.spawn, platform: "linux", env: hostile }, "agy")
+  assert.equal(vpDefault.ok, true, JSON.stringify(vpDefault))
+  const verDefaultCall = spVerDefault.calls.find((c) => c.args.includes("--version"))
+  assert.ok(verDefaultCall, "版本探测子进程必须存在（缺省 proxyUrl 分支）")
+  assertProxyEnv(verDefaultCall.options.env, "版本探测路径（缺省 proxyUrl）", ANTIGRAVITY_PROXY_URL_DEFAULT)
 })
 
 // ————————————— T49-8：result ERROR（exit 0） —————————————
@@ -912,24 +978,37 @@ test("T49-12 abort ⇒ kill + ABORTED", async () => {
 
   // t-13 #7（第五轮评审 🔵 #7）：abort 在 **beforeSnap 期间**到达 ⇒ spawn 前必须再查一次：
   // 零任务子进程 + 干净根被清理（旧实现会起一个已取消的任务子进程，直到运行期才 kill）。
+  // ★ t-23 #7（t-22 代码评审 🔵 #7）：干净根断言**只针对本次运行实际创建的那一个根**。
+  //   旧实现对共享 tmpdir 做前后差集 ⇒ 并行测试进程的干净根会被算进来（假红）。这条腿
+  //   abort 发生在 spawn 之前 ⇒ 拿不到任务子进程的 options.cwd，因此用 isolatedTmpBase() 把
+  //   临时基座换成本次独占的空目录：里面出现的 thincoder-antigravity-* 只可能由本次调用创建
+  //   （在注入的快照里记录「此刻已创建」，再断言它已被清理——非空转）。
   _resetAntigravityCachesForTests()
   const spSnapAbort = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : { events: [], hang: true }))
   const ctrlSnap = new AbortController()
-  const rootsBefore = new Set(readdirSync(tmpdir()).filter((n) => String(n).startsWith("thincoder-antigravity-")))
-  const envSnapAbort = await runAntigravityTask(baseDeps(spSnapAbort.spawn, {
-    snapshotWorkspace: async () => {
-      ctrlSnap.abort(new Error("abort during before snapshot"))
-      return { ok: true, kind: "fs", files: {}, partial: false }
-    },
-  }), {
-    taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 20000, signal: ctrlSnap.signal, changeCheck: true,
-    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
-  })
-  assert.equal(envSnapAbort.code, "ABORTED", envSnapAbort.diagnostics)
-  assert.equal(spSnapAbort.calls.filter((c) => c.args.includes("--input-format")).length, 0,
-    "beforeSnap 期间 abort ⇒ 不得再起任务子进程")
-  const leakedRoots = readdirSync(tmpdir()).filter((n) => String(n).startsWith("thincoder-antigravity-") && !rootsBefore.has(n))
-  assert.deepEqual(leakedRoots, [], "abort 后不得残留干净根：" + leakedRoots.join(","))
+  const iso = isolatedTmpBase()
+  try {
+    let rootsDuringRun = null
+    const envSnapAbort = await runAntigravityTask(baseDeps(spSnapAbort.spawn, {
+      snapshotWorkspace: async () => {
+        // 干净根在 beforeSnap 之前已创建（预检第 6 步）⇒ 此刻的读数就是本次运行创建的根。
+        rootsDuringRun = iso.roots()
+        ctrlSnap.abort(new Error("abort during before snapshot"))
+        return { ok: true, kind: "fs", files: {}, partial: false }
+      },
+    }), {
+      taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 20000, signal: ctrlSnap.signal, changeCheck: true,
+      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+    })
+    assert.equal(envSnapAbort.code, "ABORTED", envSnapAbort.diagnostics)
+    assert.equal(spSnapAbort.calls.filter((c) => c.args.includes("--input-format")).length, 0,
+      "beforeSnap 期间 abort ⇒ 不得再起任务子进程")
+    assert.ok(Array.isArray(rootsDuringRun), "beforeSnap 必须真的被执行（否则本腿的空断言是空转）")
+    assert.equal(rootsDuringRun.length, 1, "本次运行必须恰创建一个干净根（否则下面的清理断言是空转）：" + JSON.stringify(rootsDuringRun))
+    assert.equal(existsSync(join(iso.base, rootsDuringRun[0])), false,
+      "abort 后不得残留本次运行创建的干净根：" + join(iso.base, rootsDuringRun[0]))
+    assert.deepEqual(iso.roots(), [], "独占基座里不得残留任何本插件干净根")
+  } finally { iso.restore() }
 })
 
 // ————————————— T49-13：并发上限 —————————————
@@ -1027,6 +1106,11 @@ test("T49-14b 快照读取面：fs 兜底新增档并入 diff；git status 路�
 
 test("T49-14c 快照异步注入：异步 execFile / fs 真的被走；快照路径源码零 sync fs（启动清扫按函数体豁免）", async () => {
   const cwd = mkTmp("thincoder-ag-async-")
+  // ★ t-23 宿主回归（**基线就红**，与本批改动无关）：空临时目录里 walkFs 只 readdir、**零 stat**
+  //   （walkFs 只对文件调 stat），而下面断言「注入的异步 readdir 与 stat 都必须被走到」⇒ 恒假。
+  //   在 git archive HEAD 的干净导出里复跑同一用例同样红（实测 1/0）。补一个文件让 stat 腿
+  //   真的有对象；快照面语义不变（同一 cwd、同一注入缝、同一断言）。
+  writeFileSync(join(cwd, "a.js"), "a")
   try {
     // 修复（🔵 #7）：异步注入口必须被使用（生产默认 node:child_process.execFile，不阻塞事件循环）
     let asyncCalls = 0
@@ -1374,16 +1458,22 @@ test("T49-15e strictReadOnly：before/after 快照 kind 不一致 ⇒ 非 strict
 
 test("T49-15f strictReadOnly：spawn 前快照抛错不 reject、无残留干净根；strict fail-closed", async () => {
   // 第四轮修复（🔵 #10）：spawn 前快照**抛错**不得让 Promise reject，也不得残留干净根。
+  // ★ t-23 #7（t-22 代码评审 🔵 #7）：残留断言只针对**本次运行实际创建**的干净根——来源是
+  //   任务子进程的 options.cwd（这条腿快照抛错后仍会 spawn 任务），不再对共享 tmpdir 做前后
+  //   差集（并行测试进程的干净根会被算进来 ⇒ 假红）。
   _resetAntigravityCachesForTests()
-  const tmpRootsBefore = new Set(readdirSync(tmpdir()).filter((n) => String(n).startsWith("thincoder-antigravity-")))
+  const createdRoots = []
   const runBeforeThrow = async (strictFlag) => {
     const sp = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : { events: successEvents("review body") }))
     let n = 0
     const throwSnap = () => { n += 1; if (n === 1) throw new Error("before snapshot boom"); return { ok: true, kind: "fs", files: {}, partial: false } }
-    return runAntigravityTask(baseDeps(sp.spawn, { snapshotWorkspace: throwSnap }), {
+    const env = await runAntigravityTask(baseDeps(sp.spawn, { snapshotWorkspace: throwSnap }), {
       taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000, changeCheck: true,
       runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy", strictReadOnly: strictFlag } },
     })
+    const task = sp.calls.find((c) => c.args.includes("--input-format"))
+    if (task && task.options && typeof task.options.cwd === "string") createdRoots.push(task.options.cwd)
+    return env
   }
   const lenientThrow = await runBeforeThrow(false)
   assert.equal(lenientThrow.ok, true, "非 strict：spawn 前快照抛错仅告警（不得 reject）")
@@ -1391,8 +1481,11 @@ test("T49-15f strictReadOnly：spawn 前快照抛错不 reject、无残留干净
   const strictThrow = await runBeforeThrow(true)
   assert.equal(strictThrow.ok, false, "strict + spawn 前快照抛错必须 fail-closed")
   assert.equal(strictThrow.code, "STRICT_READ_ONLY")
-  const leaked = readdirSync(tmpdir()).filter((n) => String(n).startsWith("thincoder-antigravity-") && !tmpRootsBefore.has(n))
-  assert.deepEqual(leaked, [], "快照抛错后不得残留干净根：" + leaked.join(","))
+  assert.equal(createdRoots.length, 2, "两次运行都必须真的起了任务子进程（否则下面的清理断言是空转）")
+  for (const root of createdRoots) {
+    assert.ok(basename(root).startsWith("thincoder-antigravity-"), "干净根名必须带本插件前缀：" + root)
+    assert.equal(existsSync(root), false, "快照抛错后不得残留本次运行创建的干净根：" + root)
+  }
 })
 
 // ————————————— T49-16：缓存模型校验 —————————————
@@ -2182,6 +2275,28 @@ test("T49-22b normalizeAntigravityRepoPath 形态表：disable 归一 / respect 
       "respect 模式只剥前导 ./，保留 repo/ 子目录名")
     assert.equal(normalizeAntigravityRepoPath("repo/lib/a.js", { cwd, disabled: true }), "lib/a.js",
       "disable 模式仍剥 repo/ 前缀（负控：门控不能把 disable 一起关掉）")
+
+    // ★ t-23 #5（t-22 代码评审 🔵 #5）：干净根视角**不是**「最后一个 /repo/ 段」——旧实现把任意
+    //   外部绝对路径都按该段截断（D:/x/repo/y.js ⇒ y.js），touched 簿记会指向错文件。
+    //   界 = 本插件的干净根（系统临时目录 + mkdtemp 前缀），或调用方显式给的 tempRoot。
+    assert.equal(normalizeAntigravityRepoPath("D:/x/repo/y.js", { cwd, disabled: true }), "D:/x/repo/y.js",
+      "外部绝对路径（不在本插件干净根内）必须原样返回，不得按 /repo/ 段截断")
+    const notOurRoot = join(tmpdir(), "someone-else", "repo", "y.js")
+    assert.equal(normalizeAntigravityRepoPath(notOurRoot, { cwd, disabled: true }), notOurRoot,
+      "系统临时目录下的**别人**的目录同样不是干净根视角")
+    // 显式 tempRoot：只在该根下归一；前缀相近的兄弟根不认（不是字符串前缀匹配就行）。
+    const ownRoot = join(tmpdir(), "thincoder-antigravity-run-" + randomUUID())
+    assert.equal(normalizeAntigravityRepoPath(join(ownRoot, "repo", "lib", "a.js"), { cwd, disabled: true, tempRoot: ownRoot }),
+      "lib/a.js", "显式 tempRoot 下的 repo/ 视角必须归一")
+    const siblingRoot = ownRoot + "-sibling"
+    assert.equal(
+      normalizeAntigravityRepoPath(join(siblingRoot, "repo", "a.js"), { cwd, disabled: true, tempRoot: ownRoot }),
+      join(siblingRoot, "repo", "a.js"),
+      "tempRoot 的兄弟根（名字前缀相同但不同根）不得被归一",
+    )
+    assert.equal(normalizeAntigravityRepoPath(join(ownRoot, "sub", "repo", "a.js"), { cwd, disabled: true, tempRoot: ownRoot }),
+      join(ownRoot, "sub", "repo", "a.js"),
+      "repo 链接必须紧贴干净根（干净根内的更深一层 repo 不是链接）")
   } finally { rmTmp(cwd) }
 })
 
@@ -2470,7 +2585,6 @@ test("T49-40 wiring 抛错兜底：dispose 先清计时器/撤 abort 监听再 k
   _resetAntigravityCachesForTests()
   const sp = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : { events: [] }))
   const fake = makeFakeTimers()
-  const rootsBefore = new Set(readdirSync(tmpdir()).filter((n) => String(n).startsWith("thincoder-antigravity-")))
   let removed = 0
   let added = 0
   const fakeSignal = {
@@ -2502,7 +2616,13 @@ test("T49-40 wiring 抛错兜底：dispose 先清计时器/撤 abort 监听再 k
   assert.equal(removed, 1, "guard 兜底必须在 killTree 之前撤销 abort 监听")
   assert.equal(fake.pendingTimeout(60000), undefined, "watchdog 计时器必须被清掉")
   assert.equal(fake.activeInterval(), undefined, "idle 轮询计时器必须被清掉")
-  const leakedRoots = readdirSync(tmpdir()).filter((n) => String(n).startsWith("thincoder-antigravity-") && !rootsBefore.has(n))
-  assert.deepEqual(leakedRoots, [], "兜底路径仍须清理干净根：" + leakedRoots.join(","))
+  // ★ t-23 #7（t-22 代码评审 🔵 #7）：只断言**本次运行创建**的干净根（任务子进程的 options.cwd）
+  //   已被清理 —— 共享 tmpdir 的前后差集会把它测试进程的根算进来（并行多档 ⇒ 假红）。
+  const wiringTask = taskCallOf(sp)
+  assert.ok(wiringTask, "wiring 抛错前任务子进程必须已起（否则清理断言没有对象）")
+  const wiringRoot = wiringTask.options && wiringTask.options.cwd
+  assert.equal(typeof wiringRoot, "string", "任务子进程必须带 cwd（干净根）：" + JSON.stringify(wiringRoot))
+  assert.ok(basename(wiringRoot).startsWith("thincoder-antigravity-"), "干净根名必须带本插件前缀：" + wiringRoot)
+  assert.equal(existsSync(wiringRoot), false, "兜底路径仍须清理本次运行创建的干净根：" + wiringRoot)
 })
 
