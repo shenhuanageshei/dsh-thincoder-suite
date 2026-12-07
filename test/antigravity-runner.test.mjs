@@ -1,7 +1,7 @@
 // antigravity-runner.test.mjs — 批 49 antigravity CLI runner 单元/集成腿。
 // 锚 id = 设计档 §10 的 T49-1…T49-28 ⊕ t-16/t-19/t-20 补登的 T49-29…T49-38 ⊕ t-21 拆分的
-// T49-14a…g / T49-15a…f / T49-22d / T49-24a…f（每条顶层用例都带稳定 id 前缀，id ↔ 用例名的
-// 映射因此可机检）。
+// T49-14a…g / T49-15a…f / T49-22d / T49-24a…f ⊕ t-22 补登的 T49-39 / T49-40（每条顶层用例都
+// 带稳定 id 前缀，id ↔ 用例名的映射因此可机检）。
 //
 // node:test 零依赖：adapter 用假子进程（deps.spawn 注入）与假代理探活，不碰真实 agy / 不出网。
 // 设计档 docs/2026-12-04-antigravity-runner-design.md §10 是本档的验收矩阵。
@@ -27,6 +27,16 @@
 // 面：ERROR ⇒ 失败文本 + touched 不写 + 交付簿记四字段不动）；④ T49-14 拆成 a…g、T49-15 拆成
 // a…f、T49-24 拆成 a…f（批 42 先例：巨型用例首个红遮蔽后续腿，删实现即红不可达）⇒ 顶层用例
 // 42 → 59（台账 docs/test-lifecycle.md：§三 计数格同批更新；T-E19 档清单面不变）。
+// ★ t-22（2026-12-08，修 t-21 代码评审的 3 条代码项）：#3 去掉 `const startedAt = preflight.startedAt`
+// 的同名局部（唯一计时原点只经 `preflight.startedAt` 读取）· #4 `runGuardedTaskExecutor` 兜底
+// **先 dispose**（清 watchdog/idle/grace + removeEventListener("abort")）**再 killTree**，phase 标
+// `running(wiring)` · #5 预检期 `--version` 5s 与 `agy models` 15s 计时器改走 taskTimers 注入面
+// ⇒ 新增 T49-39 / T49-40 两条顶层腿 ⇒ 顶层用例 59 → 61（台账 docs/test-lifecycle.md：§三 计数格
+// 同批更新；T-E19 档清单面不变——t-22 无新增档）。
+// ★ t-22 宿主回归（T49-14c 的锁面）：快照路径的「源码零 readdirSync/statSync」锁此前被读成覆盖整个
+// adapter，而 t-21 #12 让启动清扫 sweepStaleAntigravityRoots **有意**保留同步 readdirSync/statSync
+// （进程启动期单线程、只 readdir 一个临时目录）⇒ 锁面与实现打架。现在锁面显式收敛成
+// 「**快照路径零豁免** + adapter 里**按函数体**豁免该清扫」——见 T49-14c 与它的谓词自证。
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
@@ -87,6 +97,84 @@ async function pumpUntil(ready, label, budgetMs = PUMP_BUDGET_MS) {
 }
 const mkTmp = (prefix) => mkdtempSync(join(tmpdir(), prefix))
 const rmTmp = (dir) => { try { rmSync(dir, { recursive: true, force: true }) } catch { /* 已清理 */ } }
+
+// —————— 源码级锁的小工具（T49-14c 专用；与夹具无关，故住文件顶部） ——————
+// ★ t-22 宿主回归：T49-14c 的「源码零 readdirSync/statSync」只能锁**快照路径**，不能把 adapter 里
+//   唯一有意的同步 I/O（启动清扫 sweepStaleAntigravityRoots，t-21 #12）一起判红。豁免因此**绑在
+//   真实函数边界上**（花括号配对算出），而不是绑在可随手改宽的标记注释上——「把 sync fs 挪进别的
+//   函数」会让锁转红，而清扫自己的同步实现不再误红。
+/** 把注释与字符串/模板字面量换成**等长空白**（换行原样保留：索引与行号在原文上仍然成立）。 */
+function maskJsNonCode(src) {
+  const s = String(src ?? "")
+  const n = s.length
+  let out = ""
+  let i = 0
+  // 只把非换行字符换成空格：行号因此仍可直接用于报错（JSDoc 里的大量换行不得被吃掉）。
+  const blank = (from, to) => {
+    for (let k = from; k < to; k++) out += s[k] === "\n" ? "\n" : " "
+  }
+  while (i < n) {
+    const ch = s[i]
+    const nx = s[i + 1]
+    if (ch === "/" && nx === "/") {
+      const j = s.indexOf("\n", i)
+      const end = j < 0 ? n : j
+      blank(i, end); i = end; continue
+    }
+    if (ch === "/" && nx === "*") {
+      const j = s.indexOf("*/", i + 2)
+      const end = j < 0 ? n : j + 2
+      blank(i, end); i = end; continue
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      let j = i + 1
+      while (j < n) {
+        if (s[j] === "\\") { j += 2; continue }
+        if (s[j] === ch) { j += 1; break }
+        j += 1
+      }
+      const end = Math.min(j, n)
+      blank(i, end); i = end; continue
+    }
+    out += ch; i += 1
+  }
+  return out
+}
+/** 取 `function <name>(...) {...}` 的**函数体**区间（定位在掩码文本上做，索引对原文成立）。 */
+function functionBodyRange(src, name) {
+  const masked = maskJsNonCode(src)
+  const head = new RegExp("function\\s+" + name + "\\s*\\(").exec(masked)
+  if (!head) return null
+  let p = head.index + head[0].length - 1 // 形参表的 "("
+  let depth = 0
+  let closeParen = -1
+  for (; p < masked.length; p++) {
+    const c = masked[p]
+    if (c === "(") depth += 1
+    else if (c === ")") { depth -= 1; if (depth === 0) { closeParen = p; break } }
+  }
+  if (closeParen < 0) return null
+  const open = masked.indexOf("{", closeParen)
+  if (open < 0) return null
+  let braces = 0
+  for (let j = open; j < masked.length; j++) {
+    const c = masked[j]
+    if (c === "{") braces += 1
+    else if (c === "}") {
+      braces -= 1
+      if (braces === 0) return { start: open, end: j + 1 }
+    }
+  }
+  return null
+}
+/** 同步 fs 的**调用点**（`readdirSync(` / `statSync(`）——导入绑定与对象简写不算「使用了同步 I/O」。 */
+function syncFsCallSites(masked) {
+  const hits = []
+  const re = /(?<![\w$])(readdirSync|statSync)\s*\(/g
+  let m
+  while ((m = re.exec(masked)) !== null) hits.push({ index: m.index, token: m[1] + "(" })
+  return hits
+}
 
 /** 假子进程：handler(args, calls) → { events, afterExit, exitCode, hang, exitDelay, close, closeDelay }。 */
 function makeSpawn(handler) {
@@ -937,7 +1025,7 @@ test("T49-14b 快照读取面：fs 兜底新增档并入 diff；git status 路�
   } finally { rmTmp(cwd) }
 })
 
-test("T49-14c 快照异步注入：异步 execFile / fs 真的被走，源码零 readdirSync/statSync", async () => {
+test("T49-14c 快照异步注入：异步 execFile / fs 真的被走；快照路径源码零 sync fs（启动清扫按函数体豁免）", async () => {
   const cwd = mkTmp("thincoder-ag-async-")
   try {
     // 修复（🔵 #7）：异步注入口必须被使用（生产默认 node:child_process.execFile，不阻塞事件循环）
@@ -954,7 +1042,7 @@ test("T49-14c 快照异步注入：异步 execFile / fs 真的被走，源码零
     assert.equal(asyncSnap.kind, "fs")
 
     // 第四轮修复（🔵 #7）：fs 兜底也必须全异步——注入只带异步 readdir/stat 的缝（同步方法
-    // 一旦被调用就抛），断言异步面真的被走到；源码级锁保证不再出现 readdirSync/statSync。
+    // 一旦被调用就抛），断言异步面真的被走到；下方源码级锁保证**快照路径**不再出现 sync fs。
     let fakeReaddir = 0
     let fakeStat = 0
     const boomSync = () => { throw new Error("sync fs API must not be called") }
@@ -970,8 +1058,41 @@ test("T49-14c 快照异步注入：异步 execFile / fs 真的被走，源码零
     assert.equal(asyncFsSnap.ok, true)
     assert.equal(asyncFsSnap.kind, "fs")
     assert.ok(fakeReaddir > 0 && fakeStat > 0, "fs 兜底必须走注入的异步 readdir/stat（" + fakeReaddir + "/" + fakeStat + "）")
-    const fpSrc = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "lib", "workspace-fingerprint.mjs"), "utf8")
-    assert.ok(!/readdirSync|statSync/.test(fpSrc), "fs 兜底源码不得出现 readdirSync/statSync（全异步）")
+    // ★ t-22 宿主回归（修 t-21 #12 的锁面错配）：这把源码锁的**域**必须写死成「快照路径」——
+    //   ① 快照路径本身（walkFs / snapshotWorkspace 所在的 workspace-fingerprint.mjs）**零豁免**：
+    //     设计档 §8.1「非 git 腿用 fs.promises 的 readdir/stat，可经 deps.fs 注入；源码不留任何
+    //     同步遍历」，改回同步遍历即红（consult 并行子会话里同步遍历会阻塞宿主事件循环）。
+    //   ② adapter 里的**启动清扫** sweepStaleAntigravityRoots 是 t-21 #12 的有意同步 I/O（进程启动期
+    //     单线程、只 readdir 一个临时目录 + 对为数不多的候选根各 stat 一次；挪到异步面反而要在启动
+    //     早期引入未收敛的竞态面）⇒ 显式豁免，但豁免**绑在真实函数体上**（functionBodyRange 花括号
+    //     配对），不绑在标记注释上：sync fs 一旦离开该函数（例如挪进快照/预检路径）立即转红。
+    const libDir = join(dirname(fileURLToPath(import.meta.url)), "..", "lib")
+    const fpSrc = readFileSync(join(libDir, "workspace-fingerprint.mjs"), "utf8")
+    assert.ok(!/readdirSync|statSync/.test(fpSrc),
+      "快照路径源码（workspace-fingerprint.mjs 的 walkFs / snapshotWorkspace）不得出现 readdirSync/statSync（全异步、零豁免）")
+    const adSrc = readFileSync(join(libDir, "antigravity-adapter.mjs"), "utf8")
+    const adCode = maskJsNonCode(adSrc)
+    const sweep = functionBodyRange(adSrc, "sweepStaleAntigravityRoots")
+    assert.ok(sweep, "必须能在 adapter 源码里定位 sweepStaleAntigravityRoots 的函数体（定位失败 ⇒ 本腿 fail-closed，绝不静默放行）")
+    const lineOf = (src, index) => src.slice(0, index).split("\n").length
+    const outsideSweep = syncFsCallSites(adCode).filter((h) => h.index < sweep.start || h.index >= sweep.end)
+    assert.deepEqual(outsideSweep.map((h) => lineOf(adCode, h.index) + ":" + h.token), [],
+      "adapter 的同步 fs 调用只允许留在 sweepStaleAntigravityRoots 内（快照路径必须全异步）")
+    // 谓词自证（律 3：不是恒真的锁）：同一套扫描器在**合成源码**上必须有判别力——
+    // 豁免区外的 sync fs 必然被点名，豁免区内的必然被放行。
+    const probeSrc = [
+      "export function sweepStaleAntigravityRoots(d) { return d.fs.readdirSync(d.tmp) }",
+      "export function snapshotWorkspace(d) { return d.fs.statSync(d.cwd) }",
+    ].join("\n")
+    const probeCode = maskJsNonCode(probeSrc)
+    const probeSweep = functionBodyRange(probeSrc, "sweepStaleAntigravityRoots")
+    assert.ok(probeSweep, "自证：豁免函数必须能在合成源码里定位（否则豁免面无从计算）")
+    const probeOutside = syncFsCallSites(probeCode).filter((h) => h.index < probeSweep.start || h.index >= probeSweep.end)
+    assert.equal(probeOutside.length, 1, "自证：豁免区外的 sync fs 必须恰被点名一次（扫描器恒真 ⇒ 红）")
+    assert.ok(probeOutside[0].token.startsWith("statSync"), "自证：被点名的必须是豁免区外那一处：" + probeOutside[0].token)
+    const probeInside = syncFsCallSites(probeCode).filter((h) => h.index >= probeSweep.start && h.index < probeSweep.end)
+    assert.equal(probeInside.length, 1, "自证：豁免区内的 sync fs 必须被放行（豁免过窄 ⇒ 红）")
+    assert.ok(probeInside[0].token.startsWith("readdirSync"), "自证：被放行的必须是豁免函数自己那一处：" + probeInside[0].token)
   } finally { rmTmp(cwd) }
 })
 
@@ -2295,3 +2416,93 @@ test("T49-24f /antigravity/models 的 executable 白名单（HTTP 入参不原�
     assert.ok(String(codexBogus.warning).includes("codex"))
   } finally { rmTmp(exe.dir) }
 })
+
+// ————————————— t-22：#5 预检计时器注入面 —————————————
+
+// ★ t-22 #5（t-21 代码评审 🔵 #5）：预检期的两处计时器——版本探测 5s（设计档 §5.2 第 4 步）与
+// `agy models` 15s（§4.8）——必须与任务路径走同一个 taskTimers 注入面。旧实现直接用全局
+// setTimeout：假时钟驱动不到这两条超时（真实计时器又与夹具竞争），与文件头声明的注入缝契约不符。
+// 变异自证：把任一处改回全局 setTimeout ⇒ 对应 pendingTimeout(5s/15s) 断言在 pumpUntil 处必红。
+test("T49-39 预检计时器注入：--version 5s 与 agy models 15s 都经 deps.setTimeout", async () => {
+  const exe = fakeExe()
+  try {
+    // ① 版本探测：子进程 hang ⇒ 只能由注入的 5s 计时器结算。
+    _resetAntigravityCachesForTests()
+    const spVer = makeSpawn(() => ({ hang: true }))
+    const fakeVer = makeFakeTimers()
+    const runVer = probeAntigravity(
+      { spawn: spVer.spawn, platform: "linux", env: { PATH: "" }, ...fakeVer.deps },
+      exe.file,
+    )
+    await pumpUntil(() => !!fakeVer.pendingTimeout(5000), "T49-39 版本探测 5s 计时器必须出现在注入面", 2000)
+    await fakeVer.fire(fakeVer.pendingTimeout(5000))
+    const vr = await settleWithin(runVer, 5000, "T49-39 版本探测超时点火")
+    assert.equal(vr.ok, false, "5s 到点必须判失败：" + JSON.stringify(vr))
+    assert.ok(String(vr.error).includes("超时"), "失败文本必须点名超时：" + String(vr.error))
+  } finally { rmTmp(exe.dir) }
+
+  // ② agy models：同一注入面，15s。
+  _resetAntigravityCachesForTests()
+  const spModels = makeSpawn(() => ({ hang: true }))
+  const fakeModels = makeFakeTimers()
+  const runModels = discoverAntigravityModels(
+    { spawn: spModels.spawn, platform: "linux", env: { PATH: "" }, probeProxy: okProxy, config: {}, ...fakeModels.deps },
+    { executable: "agy", refresh: true },
+  )
+  await pumpUntil(() => !!fakeModels.pendingTimeout(15000), "T49-39 agy models 15s 计时器必须出现在注入面", 2000)
+  await fakeModels.fire(fakeModels.pendingTimeout(15000))
+  const mr = await settleWithin(runModels, 5000, "T49-39 agy models 超时点火")
+  assert.equal(mr.ok, false, "15s 到点必须判失败：" + JSON.stringify(mr))
+  assert.equal(mr.code, "PROCESS_ERROR")
+  assert.ok(String(mr.error).includes("超时"), "失败文本必须点名超时：" + String(mr.error))
+})
+
+// ————————————— t-22：#4 wiring 失败兜底先 dispose —————————————
+
+// ★ t-22 #4（t-21 代码评审 🔵 #4）：runGuardedTaskExecutor 的兜底路径此前只做 kill + 清理 + 信封，
+// **不撤销** executor 抛错前已武装的 watchdog / idle / result-grace 计时器与 opts.signal 的 abort
+// 监听 ⇒ 迟到的看门狗/abort 会对已死子进程再跑一遍 kill/清理（幻影动作），监听也不释放。
+// 本腿在「计时器与监听都已武装之后」制造 wiring 抛错（child.stdout.on 抛），断言：
+//   ① 信封 phase = running(wiring)（不再谎称已在运行期）；② abort 监听被撤；③ 两个计时器被清；
+//   ④ 干净根被清理（兜底语义仍在）。
+// 变异自证：把 guard 里的 dispose 调用删掉 ⇒ ②③ 红；把 phase 改回 "running" ⇒ ① 红。
+test("T49-40 wiring 抛错兜底：dispose 先清计时器/撤 abort 监听再 kill；phase=running(wiring)", async () => {
+  _resetAntigravityCachesForTests()
+  const sp = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : { events: [] }))
+  const fake = makeFakeTimers()
+  const rootsBefore = new Set(readdirSync(tmpdir()).filter((n) => String(n).startsWith("thincoder-antigravity-")))
+  let removed = 0
+  let added = 0
+  const fakeSignal = {
+    aborted: false,
+    addEventListener() { added += 1 },
+    removeEventListener() { removed += 1 },
+  }
+  const spawnWiring = (file, args, options) => {
+    const ch = sp.spawn(file, args, options)
+    if (args.includes("--input-format")) {
+      // 计时器（watchdog/idle）与 abort 监听已武装之后才抛 —— 正是旧实现会泄漏的窗口。
+      ch.stdout.on = () => { throw new Error("wiring boom") }
+    }
+    return ch
+  }
+  const env = await runAntigravityTask(
+    baseDeps(spawnWiring, { ...fake.deps }),
+    {
+      taskText: "x", cwd: tmpdir(), mode: "write", timeoutMs: 60000, idleTimeoutMs: 300000,
+      signal: fakeSignal, runner: { kind: "antigravity-cli" },
+      config: { antigravityCli: { executable: "agy" } },
+    },
+  )
+  assert.equal(env.code, "RUNNER_UNAVAILABLE", "wiring 抛错必须转成信封（永不 reject）：" + env.diagnostics)
+  assert.ok(String(env.diagnostics).includes("phase=running(wiring)"),
+    "兜底信封的阶段必须标 running(wiring)（不得谎称已在运行期）：" + env.diagnostics)
+  assert.ok(String(env.diagnostics).includes("wiring boom"), "原始抛错文本必须进诊断：" + env.diagnostics)
+  assert.equal(added, 1, "abort 监听必须先真的挂上（否则本腿没走到撤销路径）")
+  assert.equal(removed, 1, "guard 兜底必须在 killTree 之前撤销 abort 监听")
+  assert.equal(fake.pendingTimeout(60000), undefined, "watchdog 计时器必须被清掉")
+  assert.equal(fake.activeInterval(), undefined, "idle 轮询计时器必须被清掉")
+  const leakedRoots = readdirSync(tmpdir()).filter((n) => String(n).startsWith("thincoder-antigravity-") && !rootsBefore.has(n))
+  assert.deepEqual(leakedRoots, [], "兜底路径仍须清理干净根：" + leakedRoots.join(","))
+})
+
