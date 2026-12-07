@@ -51,6 +51,15 @@
 //      恒假（walkFs 只对有文件的条目 stat ⇒ 实测 1/0；在 `git archive HEAD` 的干净导出里复跑同样红）
 //      ⇒ 夹具补一个文件让 stat 腿真的有对象。
 //      顶层用例数**不变（61）**（无新增档、无增删用例；docs/test-lifecycle.md §三 的计数格因此不动）。
+// ★ t-24（2026-12-08，修 t-23 代码评审的 4 条代码/测试项）：
+//   ① stdout 单行缓冲加上界（ANTIGRAVITY_LINE_BUFFER_MAX = 1MB）——无换行的超长行计 badLines 并丢弃，
+//      后续行照常解析 ⇒ 新增 T49-41 一条顶层腿；
+//   ② executor 兜底（wiring 抛错）的 userMessage 改为「内部执行器异常（宿主侧判定，非 CLI 错误）」，
+//      诊断首段前置 host-side judgement（T49-40 补人话断言）；
+//   ③ T49-14g 改注入假时钟推进 20ms（剩余预算恒等于 4980，断言收紧成等值）· T49-14c 补「别名导入」与
+//      「模板插值」两种逃逸的锁 + 各自的谓词自证（snapshotWorkspace 新增 deps.now 注入缝）。
+//      ⇒ 顶层用例 61 → 62（台账 docs/test-lifecycle.md：§三 计数格同批更新；
+//      T-E19 档清单面不变——无新增档）。
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
@@ -76,6 +85,8 @@ import {
   ANTIGRAVITY_IDLE_MIN_MS, ANTIGRAVITY_MAX_CONCURRENT_MIN, ANTIGRAVITY_MAX_CONCURRENT_MAX,
   // t-16 #9 / #11：结果宽限常量（假计时器腿点名点火）+ idle 值域谓词（唯一权威的单元腿）。
   ANTIGRAVITY_RESULT_SETTLE_GRACE_MS, isValidAntigravityIdleTimeoutMs,
+  // t-24 #2：行缓冲上界（负控腿直接用它构造超长行，不另写一份字面量）。
+  ANTIGRAVITY_LINE_BUFFER_MAX,
 } from "../lib/antigravity-adapter.mjs"
 import { parseProxyUrl, probeProxy, maskProxyUrl } from "../lib/proxy-probe.mjs"
 import { snapshotWorkspace, diffWorkspace, scopeChangedPaths, formatChangeWarning, _walkFsForTests, _parseGitStatusZForTests } from "../lib/workspace-fingerprint.mjs"
@@ -147,42 +158,77 @@ function isolatedTmpBase() {
 //   唯一有意的同步 I/O（启动清扫 sweepStaleAntigravityRoots，t-21 #12）一起判红。豁免因此**绑在
 //   真实函数边界上**（花括号配对算出），而不是绑在可随手改宽的标记注释上——「把 sync fs 挪进别的
 //   函数」会让锁转红，而清扫自己的同步实现不再误红。
-/** 把注释与字符串/模板字面量换成**等长空白**（换行原样保留：索引与行号在原文上仍然成立）。 */
+/** 把注释与字符串/模板字面量换成**等长空白**（换行原样保留：索引与行号在原文上仍然成立）。
+ *  ★ t-24 #4（t-23 代码评审 🔵 #4）：模板字面量的 `${...}` **插值段保留为代码面**——旧实现把整个
+ *  模板（含插值）一起掩掉，`${fs.readdirSync(p)}` 因此能逃过 T49-14c 的「快照路径零 sync fs」锁。
+ *  只有字面量文本段被掩掉；插值内可嵌套字符串 / 注释 / 模板（递归扫描）。 */
 function maskJsNonCode(src) {
   const s = String(src ?? "")
   const n = s.length
-  let out = ""
-  let i = 0
+  const out = s.split("")
   // 只把非换行字符换成空格：行号因此仍可直接用于报错（JSDoc 里的大量换行不得被吃掉）。
   const blank = (from, to) => {
-    for (let k = from; k < to; k++) out += s[k] === "\n" ? "\n" : " "
+    for (let k = from; k < to; k++) if (s[k] !== "\n") out[k] = " "
   }
-  while (i < n) {
-    const ch = s[i]
-    const nx = s[i + 1]
-    if (ch === "/" && nx === "/") {
-      const j = s.indexOf("\n", i)
-      const end = j < 0 ? n : j
-      blank(i, end); i = end; continue
-    }
-    if (ch === "/" && nx === "*") {
-      const j = s.indexOf("*/", i + 2)
-      const end = j < 0 ? n : j + 2
-      blank(i, end); i = end; continue
-    }
-    if (ch === '"' || ch === "'" || ch === "`") {
-      let j = i + 1
-      while (j < n) {
-        if (s[j] === "\\") { j += 2; continue }
-        if (s[j] === ch) { j += 1; break }
-        j += 1
+  // 模板字面量：反引号与字面量文本段掩掉；`${ ... }` 的插值表达式按**代码**递归扫描。
+  const scanTemplate = (i) => {
+    let j = i + 1
+    let literalFrom = i
+    while (j < n) {
+      const ch = s[j]
+      if (ch === "\\") { j += 2; continue }
+      if (ch === "`") { blank(literalFrom, j + 1); return j + 1 }
+      if (ch === "$" && s[j + 1] === "{") {
+        blank(literalFrom, j + 2) // 字面量段 + "${"；插值内容从 j+2 起是代码面
+        j = scanCode(j + 2, true)
+        literalFrom = j // 插值闭括号之后继续是字面量文本
+        continue
       }
-      const end = Math.min(j, n)
-      blank(i, end); i = end; continue
+      j += 1
     }
-    out += ch; i += 1
+    blank(literalFrom, n)
+    return n
   }
-  return out
+  const scanCode = (from, stopAtBrace) => {
+    let i = from
+    let depth = 0
+    while (i < n) {
+      const ch = s[i]
+      const nx = s[i + 1]
+      if (ch === "/" && nx === "/") {
+        const j = s.indexOf("\n", i)
+        const end = j < 0 ? n : j
+        blank(i, end); i = end; continue
+      }
+      if (ch === "/" && nx === "*") {
+        const j = s.indexOf("*/", i + 2)
+        const end = j < 0 ? n : j + 2
+        blank(i, end); i = end; continue
+      }
+      if (ch === '"' || ch === "'") {
+        let j = i + 1
+        while (j < n) {
+          if (s[j] === "\\") { j += 2; continue }
+          if (s[j] === ch) { j += 1; break }
+          j += 1
+        }
+        const end = Math.min(j, n)
+        blank(i, end); i = end; continue
+      }
+      if (ch === "`") { i = scanTemplate(i); continue }
+      if (stopAtBrace) {
+        if (ch === "{") depth += 1
+        else if (ch === "}") {
+          if (depth === 0) return i + 1 // 吃掉与本插值配对的闭括号
+          depth -= 1
+        }
+      }
+      i += 1
+    }
+    return n
+  }
+  scanCode(0, false)
+  return out.join("")
 }
 /** 取 `function <name>(...) {...}` 的**函数体**区间（定位在掩码文本上做，索引对原文成立）。 */
 function functionBodyRange(src, name) {
@@ -217,6 +263,29 @@ function syncFsCallSites(masked) {
   const re = /(?<![\w$])(readdirSync|statSync)\s*\(/g
   let m
   while ((m = re.exec(masked)) !== null) hits.push({ index: m.index, token: m[1] + "(" })
+  return hits
+}
+/**
+ * **改名导入**的同步 fs 绑定（`import { readdirSync as rd } from "node:fs"`）。
+ * ★ t-24 #4（t-23 代码评审 🔵 #4）：改名后调用点不再是「原名 + (」的形状 ⇒ `syncFsCallSites` 抓不到；
+ * 必须单独锁导入面。只在**代码面**（掩码区前缀恰为 import，注释/字符串里的同形文本不算）
+ * 且 specifier 真的来自 `node:fs` 时命中。
+ * @param {string} src
+ * @returns {{index: number, token: string}[]}
+ */
+function syncFsAliasedImports(src) {
+  const text = String(src ?? "")
+  const masked = maskJsNonCode(text)
+  const hits = []
+  const re = /import\s*\{([^}]*)\}\s*from\s*["'](?:node:)?fs["']/g
+  let m
+  while ((m = re.exec(text)) !== null) {
+    if (masked.slice(m.index, m.index + 6) !== "import") continue // 注释/字符串里的同形文本不算
+    for (const part of m[1].split(",")) {
+      const am = /(readdirSync|statSync)\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*)/.exec(part)
+      if (am) hits.push({ index: m.index, token: am[1] + " as " + am[2] })
+    }
+  }
   return hits
 }
 
@@ -1162,6 +1231,10 @@ test("T49-14c 快照异步注入：异步 execFile / fs 真的被走；快照路
     const outsideSweep = syncFsCallSites(adCode).filter((h) => h.index < sweep.start || h.index >= sweep.end)
     assert.deepEqual(outsideSweep.map((h) => lineOf(adCode, h.index) + ":" + h.token), [],
       "adapter 的同步 fs 调用只允许留在 sweepStaleAntigravityRoots 内（快照路径必须全异步）")
+    // ★ t-24 #4（t-23 代码评审 🔵 #4）：**改名导入**是这条锁的第二条逃逸面——调用点不再匹配
+    //   「原名 + (」的形状（`import { readdirSync as rd }` + `rd(tmp)`）。隔离的导入面锁必须命中这种写法。
+    assert.deepEqual(syncFsAliasedImports(adSrc).map((h) => lineOf(adSrc, h.index) + ":" + h.token), [],
+      "adapter 的 node:fs 具名导入不得用 as 改名同步 fs（改名后调用点逃过 syncFsCallSites）")
     // 谓词自证（律 3：不是恒真的锁）：同一套扫描器在**合成源码**上必须有判别力——
     // 豁免区外的 sync fs 必然被点名，豁免区内的必然被放行。
     const probeSrc = [
@@ -1177,6 +1250,24 @@ test("T49-14c 快照异步注入：异步 execFile / fs 真的被走；快照路
     const probeInside = syncFsCallSites(probeCode).filter((h) => h.index >= probeSweep.start && h.index < probeSweep.end)
     assert.equal(probeInside.length, 1, "自证：豁免区内的 sync fs 必须被放行（豁免过窄 ⇒ 红）")
     assert.ok(probeInside[0].token.startsWith("readdirSync"), "自证：被放行的必须是豁免函数自己那一处：" + probeInside[0].token)
+    // ★ t-24 #4 的谓词自证：① 别名导入必须被点名（且只点名被改名的那一个）；
+    //   ② 模板字面量的 `${...}` 插值必须留在代码面（旧实现整段掩掉 ⇒ 0 命中）。
+    const aliasProbe = [
+      'import { existsSync, readdirSync as rd, statSync } from "node:fs"',
+      'export const x = rd',
+    ].join("\n")
+    const aliasHits = syncFsAliasedImports(aliasProbe)
+    assert.equal(aliasHits.length, 1, "自证：被 as 改名的同步 fs 必须恰被点名一次：" + JSON.stringify(aliasHits))
+    assert.equal(aliasHits[0].token, "readdirSync as rd", "自证：被点名的必须是被改名的那一个：" + aliasHits[0].token)
+    assert.equal(syncFsAliasedImports('import { existsSync, readdirSync, statSync } from "node:fs"').length, 0,
+      "自证：原名导入不得被误报（谓词不得恒真）")
+    assert.equal(syncFsAliasedImports('// import { readdirSync as rd } from "node:fs"').length, 0,
+      "自证：注释里的同形文本不算导入（代码面判定）")
+    const tplProbe = 'export const a = `readdirSync(${p})`\nexport const b = `x${fs.statSync(q)}`'
+    const tplHits = syncFsCallSites(maskJsNonCode(tplProbe))
+    assert.equal(tplHits.length, 1,
+      "自证：模板字面量文本段里的同步 fs 必须被掩掉、${...} 插值里的必须被点名（旧掩码整段掩掉 ⇒ 0 命中）：" + JSON.stringify(tplHits))
+    assert.ok(tplHits[0].token.startsWith("statSync"), "自证：被点名的必须是插值里的那一个：" + tplHits[0].token)
   } finally { rmTmp(cwd) }
 })
 
@@ -1291,33 +1382,28 @@ test("T49-14g git 腿两次调用共享 5s 截止（第二次拿剩余预算）"
   try {
     // t-13 #13（第五轮评审 🔵 #13）：git 腿的两次调用（status + rev-parse --show-prefix）共享
     // 同一个截止时间——旧实现各给 timeoutMs ⇒ 快照最长约 10s（设计档 §8.1 写的是 5s）。
-    // ★ t-20 #10（t-19 代码评审 🔵 #10）：旧腿用真实 setTimeout(r, 10) 制造「已消耗预算」，
-    //   而第二次拿到多少剩余取决于**计时器粒度与调度**（粒度粗 / 负载下仍可能拿到完整 5000
-    //   ⇒ 严格不等式假红）。改为两条确定性措施：① 夹具用 Date.now() **自驱忙等**——循环只在
-    //   时钟前进 ≥20ms 后才退出 ⇒「已消耗 ≥20ms」是构造出来的事实，不经过计时器调度；
-    //   ② 断言改**区间**（剩余 ∈ [4000, 4995]），既保留「比第一次少」的判别形态，又挡住
-    //   「永远传 5000」与「永远传 1ms 兜底」两种退化；旧实现下两条同时红。
+    // ★ t-24 #3（t-23 代码评审 🔵 #3）：旧腿用**真实 Date.now() 自驱忙等**制造「已消耗 ≥20ms」，
+    //   而 snapshotWorkspace 当时硬读 Date.now ⇒ 宿主被抢占 ≥1s（全量并行负载）时剩余预算仍可跌破 4000
+    //   ⇒ 假红。现在给 snapshotWorkspace 加了与 adapter 同形的 `deps.now` 注入缝：假时钟在 status
+    //   调用里推进 20ms ⇒ 剩余预算**恒等于 4980**，断言因此收紧成等值（彻底去掉对真实
+    //   计时器/墙钟的依赖）；旧实现（忽略 now 缝）下这条必红。
     const gitTimeouts = []
-    const busyWaitForClock = (ms) => {
-      const t0 = Date.now()
-      while (Date.now() - t0 < ms) { /* 自驱：Date.now 前进才退出（不依赖计时器调度） */ }
-    }
+    let clock = 0
     const shared = await snapshotWorkspace({
       platform: "linux",
+      now: () => clock,
       execFile: async (_cmd, args, opts) => {
         gitTimeouts.push(opts?.timeout)
         if (args.includes("--show-prefix")) return ""
-        busyWaitForClock(20) // 模拟 status 已消耗一小段预算（时钟自驱 ⇒ 确定性）
+        clock += 20 // 模拟 status 已消耗 20ms（假时钟 ⇒ 确定性，不受宿主负载影响）
         return ""
       },
     }, { cwd, timeoutMs: 5000 })
     assert.equal(shared.kind, "git")
     assert.equal(gitTimeouts.length, 2, "git 腿恰好两次调用")
     assert.equal(gitTimeouts[0], 5000, "第一次调用拿完整预算")
-    assert.ok(gitTimeouts[1] > 0 && gitTimeouts[1] <= 5000 - 5,
-      "第二次调用必须拿剩余预算（共享截止时间；已消耗 ≥20ms ⇒ 剩余 ≤4995），实测 " + gitTimeouts[1])
-    assert.ok(gitTimeouts[1] >= 4000,
-      "剩余预算必须落在区间 [4000, 4995]（不是 1ms 兜底；旧实现恒传 5000），实测 " + gitTimeouts[1])
+    assert.equal(gitTimeouts[1], 4980,
+      "第二次调用必须拿剩余预算（共享截止；假时钟推进 20ms ⇒ 恰 5000-20=4980）；旧实现恒传 5000 ⇒ 红，实测 " + gitTimeouts[1])
   } finally { rmTmp(cwd) }
 })
 
@@ -2612,6 +2698,12 @@ test("T49-40 wiring 抛错兜底：dispose 先清计时器/撤 abort 监听再 k
   assert.ok(String(env.diagnostics).includes("phase=running(wiring)"),
     "兜底信封的阶段必须标 running(wiring)（不得谎称已在运行期）：" + env.diagnostics)
   assert.ok(String(env.diagnostics).includes("wiring boom"), "原始抛错文本必须进诊断：" + env.diagnostics)
+  // ★ t-24 #6（t-23 代码评审 🔵 #6）：兜底信封的**人话必须区分宿主侧 wiring 异常与 CLI 可执行文件/版本问题**——
+  // 旧实现复用 RUNNER_UNAVAILABLE 的人话（「检查 executable 是否指向 agy.exe，以及版本是否 >= 1.5」）⇒ 用户被指去查 exe。
+  assert.ok(String(env.userMessage).includes("内部执行器异常"), "兜底人话必须点名内部执行器异常：" + env.userMessage)
+  assert.ok(String(env.userMessage).includes("宿主侧判定"), "兜底人话必须标明宿主侧判定（非 CLI 错误）：" + env.userMessage)
+  assert.ok(!String(env.userMessage).includes("agy.exe"), "兜底人话不得把 wiring 错误误导成 executable/版本问题：" + env.userMessage)
+  assert.ok(String(env.diagnostics).includes("host-side judgement"), "诊断首段必须前置 host-side judgement：" + env.diagnostics)
   assert.equal(added, 1, "abort 监听必须先真的挂上（否则本腿没走到撤销路径）")
   assert.equal(removed, 1, "guard 兜底必须在 killTree 之前撤销 abort 监听")
   assert.equal(fake.pendingTimeout(60000), undefined, "watchdog 计时器必须被清掉")
@@ -2626,3 +2718,39 @@ test("T49-40 wiring 抛错兜底：dispose 先清计时器/撤 abort 监听再 k
   assert.equal(existsSync(wiringRoot), false, "兜底路径仍须清理本次运行创建的干净根：" + wiringRoot)
 })
 
+// ————————————— t-24：#2 行缓冲上界 —————————————
+
+// ★ t-24 #2（t-23 代码评审 🟡 #2）：任务 stdout 的**单行缓冲**此前无上界（lineBuffer += s 只在 \n 切分）——
+// 外部进程吐一条不含换行的超长行（协议违例 / 半截大 JSON）时内存随输出线性增长。现在超上界
+// （ANTIGRAVITY_LINE_BUFFER_MAX）即 badLines++ 并丢弃该行，诊断里 badJsonLines= 可观测；丢弃只作用于那一行，
+// 后续行照常解析。变异自证：删掉上界判定 ⇒ ① 的 badJsonLines 断言红；丢弃后不再解析后续行 ⇒ ② 红。
+test("T49-41 行缓冲有界：无换行超长行被丢弃（不 OOM），结算仍是 PROTOCOL_ERROR；后续行照常解析", async () => {
+  _resetAntigravityCachesForTests()
+  const over = "x".repeat(ANTIGRAVITY_LINE_BUFFER_MAX + 64)
+  // ① 只有一条超长无换行行 ⇒ 没有 result 事件 ⇒ PROTOCOL_ERROR（不挂住、诊断可观测）。
+  const spJunk = makeSpawn((args) => (args.includes("--version")
+    ? { events: [{ data: "1.5.24\n" }] }
+    : { events: [{ data: over }] }))
+  const envJunk = await runAntigravityTask(baseDeps(spJunk.spawn), {
+    taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
+    runner: { kind: "antigravity-cli" },
+    config: { antigravityCli: { executable: "agy" } },
+  })
+  assert.equal(envJunk.code, "PROTOCOL_ERROR", "无 result 必须结算为 PROTOCOL_ERROR（不得当成成功）：" + envJunk.diagnostics)
+  assert.ok(String(envJunk.diagnostics).includes("badJsonLines=1"),
+    "超长行必须计入 badLines（诊断可观测）：" + envJunk.diagnostics)
+  assert.ok(String(envJunk.diagnostics).includes("phase=running"), envJunk.diagnostics)
+
+  // ② 超长行之后紧跟一条合法 result 行 ⇒ 丢弃只作用于那一行，后续行照常解析（不静默丢结果）。
+  const resultLine = JSON.stringify({ event: "result", status: "SUCCESS", response: "after junk" })
+  const spJunkThenOk = makeSpawn((args) => (args.includes("--version")
+    ? { events: [{ data: "1.5.24\n" }] }
+    : { events: [{ data: over }, { data: "\n" + resultLine + "\n" }] }))
+  const envOk = await runAntigravityTask(baseDeps(spJunkThenOk.spawn), {
+    taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
+    runner: { kind: "antigravity-cli" },
+    config: { antigravityCli: { executable: "agy" } },
+  })
+  assert.equal(envOk.ok, true, "丢弃超长行之后仍必须解析后续的 result 行：" + JSON.stringify({ code: envOk.code, diagnostics: envOk.diagnostics }))
+  assert.equal(envOk.text, "after junk")
+})
