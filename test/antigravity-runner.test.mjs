@@ -74,10 +74,20 @@
 //      `platform`，看着像已注入其实无效果），并断言 repo 是链接且解析到真实项目根（无新增用例）。
 //   ⇒ 顶层用例 62 → 64（台账 docs/test-lifecycle.md：§三 计数格同批更新；
 //      T-E19 档清单面不变——无新增档）。
+// ★ t-26（2026-12-08，修 t-25 代码评审的代码/测试面 #2/#3/#4/#5）：
+//   ② idle 下界**单一定义**住 codex-adapter（adapter import 并 re-export），T49-36 补一致性腿
+//      （re-export 同源 + 行校验的域由该常量决定）；
+//   ③ 启动清扫的存在性判据改 **lstat 语义**（悬挂 junction/符号链接也必须先 unlink 再递归删根）
+//      ⇒ T49-26 补悬挂链接负控腿（真实悬挂链接 + 注入 fs 探针记录「先删链接、后删根」顺序）；
+//   ④ 快照档的「源码零 readdirSync/statSync」锁也先过掩码（与 adapter 同口径）⇒ 补「注释/字符串
+//      里的同形文本不算命中」自证；
+//   ⑤ maskJsNonCode 增加**正则字面量**状态（含字符组/转义）⇒ 补 /['"]/ 与 /^\/\// 的自证腿
+//      （掩码等长 + 正则后的真实调用仍被点名 + 正则内容不算调用点）。
+//   ⇒ 顶层用例数**不变（64）**——四条都是既有用例内的腿（台账计数格因此不动；无新增档）。
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, mkdirSync, utimesSync, rmdirSync, unlinkSync, lstatSync, realpathSync } from "node:fs"
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, mkdirSync, utimesSync, rmdirSync, unlinkSync, lstatSync, symlinkSync, realpathSync } from "node:fs"
 import * as fsp from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, dirname, basename } from "node:path"
@@ -102,6 +112,8 @@ import {
   // t-24 #2：行缓冲上界（负控腿直接用它构造超长行，不另写一份字面量）。
   ANTIGRAVITY_LINE_BUFFER_MAX,
 } from "../lib/antigravity-adapter.mjs"
+// ★ t-26 #2：idle 下界的单一定义住 codex-adapter（本档锁「adapter re-export == 唯一定义」）。
+import { normalizeRunnerValue, ANTIGRAVITY_IDLE_MIN_MS as CODEX_ADAPTER_IDLE_MIN_MS } from "../lib/codex-adapter.mjs"
 import { parseProxyUrl, probeProxy, maskProxyUrl } from "../lib/proxy-probe.mjs"
 import { snapshotWorkspace, diffWorkspace, scopeChangedPaths, formatChangeWarning, _walkFsForTests, _parseGitStatusZForTests } from "../lib/workspace-fingerprint.mjs"
 // 集成腿（T49-18/19/20/21/22/24/27/28）：四个机制入口 + 配置面
@@ -175,7 +187,11 @@ function isolatedTmpBase() {
 /** 把注释与字符串/模板字面量换成**等长空白**（换行原样保留：索引与行号在原文上仍然成立）。
  *  ★ t-24 #4（t-23 代码评审 🔵 #4）：模板字面量的 `${...}` **插值段保留为代码面**——旧实现把整个
  *  模板（含插值）一起掩掉，`${fs.readdirSync(p)}` 因此能逃过 T49-14c 的「快照路径零 sync fs」锁。
- *  只有字面量文本段被掩掉；插值内可嵌套字符串 / 注释 / 模板（递归扫描）。 */
+ *  只有字面量文本段被掩掉；插值内可嵌套字符串 / 注释 / 模板（递归扫描）。
+ * ★ t-26 #5（t-25 代码评审 🔵 #5）：**正则字面量**也按非代码掩掉（含 [... ] 字符组与转义）。
+ *  旧扫描器不认正则 ⇒ /["']/ 的引号会让引号分支吃错长度、/^\/\// 会让 // 注释分支吃错长度，
+ *  掩码与原文错位（源码锁的判别力依赖这个掩码器：错位会假红或假绿）。
+ */
 function maskJsNonCode(src) {
   const s = String(src ?? "")
   const n = s.length
@@ -203,6 +219,46 @@ function maskJsNonCode(src) {
     blank(literalFrom, n)
     return n
   }
+  // ★ t-26 #5：正则字面量的判定与扫描（细节见 maskJsNonCode 的 jsdoc）。
+  //  判定用常见启发式：`/` 前一个**代码面**（out 已掩掉注释/字符串）非空白字符若不能结束一个
+  //  表达式（运算符 / 开括号 / 分隔符 / 起始位），或前一个词是关键字 ⇒ 正则起点；否则按除法。
+  //  正则不得跨行：本行内找不到未转义的闭合 `/` 时回落为普通字符（不吞代码）。
+  const prevCodeIndex = (at) => {
+    let k = at - 1
+    while (k >= 0 && /\s/.test(out[k])) k -= 1
+    return k
+  }
+  const REGEX_PREV_CHARS = "(,=:[!&|?{};+-*%<>~^"
+  const REGEX_PREV_WORDS = new Set(["return", "typeof", "instanceof", "in", "of", "new",
+    "delete", "void", "throw", "case", "do", "else", "yield", "await"])
+  const isRegexStart = (at) => {
+    const k = prevCodeIndex(at)
+    if (k < 0) return true
+    const pc = out[k]
+    if (REGEX_PREV_CHARS.indexOf(pc) >= 0) return true
+    if (!/[A-Za-z_$]/.test(pc)) return false
+    let w = k
+    while (w >= 0 && /[A-Za-z0-9_$]/.test(out[w])) w -= 1
+    return REGEX_PREV_WORDS.has(out.slice(w + 1, k + 1))
+  }
+  const scanRegex = (at) => {
+    let j = at + 1
+    let inClass = false
+    while (j < n) {
+      const c = s[j]
+      if (c === "\\") { j += 2; continue }
+      if (c === "\n" || c === "\r") return -1
+      if (inClass) { if (c === "]") inClass = false; j += 1; continue }
+      if (c === "[") { inClass = true; j += 1; continue }
+      if (c === "/") {
+        let k = j + 1
+        while (k < n && /[A-Za-z]/.test(s[k])) k += 1
+        return k
+      }
+      j += 1
+    }
+    return -1
+  }
   const scanCode = (from, stopAtBrace) => {
     let i = from
     let depth = 0
@@ -218,6 +274,11 @@ function maskJsNonCode(src) {
         const j = s.indexOf("*/", i + 2)
         const end = j < 0 ? n : j + 2
         blank(i, end); i = end; continue
+      }
+      // ★ t-26 #5（t-25 代码评审 🔵 #5）：正则字面量状态——见上方 isRegexStart 的说明。
+      if (ch === "/" && isRegexStart(i)) {
+        const end = scanRegex(i)
+        if (end > 0) { blank(i, end); i = end; continue } // 找不到闭合 / ⇒ 回落为普通字符（除法）
       }
       if (ch === '"' || ch === "'") {
         let j = i + 1
@@ -1235,8 +1296,22 @@ test("T49-14c 快照异步注入：异步 execFile / fs 真的被走；快照路
     //     配对），不绑在标记注释上：sync fs 一旦离开该函数（例如挪进快照/预检路径）立即转红。
     const libDir = join(dirname(fileURLToPath(import.meta.url)), "..", "lib")
     const fpSrc = readFileSync(join(libDir, "workspace-fingerprint.mjs"), "utf8")
-    assert.ok(!/readdirSync|statSync/.test(fpSrc),
-      "快照路径源码（workspace-fingerprint.mjs 的 walkFs / snapshotWorkspace）不得出现 readdirSync/statSync（全异步、零豁免）")
+    // ★ t-26 #4（t-25 代码评审 🔵 #4）：与 adapter 那一路**同口径**——先掩码再扫。直接扫原文时，
+    //   快照档里一条注释/诊断文案只要**提到** readdirSync/statSync，T49-14c 就会为一个无行为意义
+    //   的理由转红（同一把锁在两个面上判定口径不一致）。
+    assert.ok(!/readdirSync|statSync/.test(maskJsNonCode(fpSrc)),
+      "快照路径源码（workspace-fingerprint.mjs 的 walkFs / snapshotWorkspace）的代码面不得出现 readdirSync/statSync（全异步、零豁免）")
+    // 谓词自证（律 3）：注释与字符串里的同形文本不算命中；代码面的真实调用必须命中。
+    const fpProbeText = [
+      "// walkFs used to call readdirSync here (historical note only)",
+      'export const note = "readdirSync is banned in the snapshot path"',
+      "export function walkFs(d) { return fsp.readdir(d) }",
+    ].join("\n")
+    assert.ok(!/readdirSync|statSync/.test(maskJsNonCode(fpProbeText)),
+      "自证：注释与字符串里的 readdirSync/statSync 不算命中（掩码器必须吃掉它们）")
+    const fpProbeHit = "export function walkFs(d) { return d.fs.statSync(d.cwd) }"
+    assert.ok(/readdirSync|statSync/.test(maskJsNonCode(fpProbeHit)),
+      "自证：代码面里的真实调用必须命中（掩码器不得把代码也吃掉）")
     const adSrc = readFileSync(join(libDir, "antigravity-adapter.mjs"), "utf8")
     const adCode = maskJsNonCode(adSrc)
     const sweep = functionBodyRange(adSrc, "sweepStaleAntigravityRoots")
@@ -1282,6 +1357,23 @@ test("T49-14c 快照异步注入：异步 execFile / fs 真的被走；快照路
     assert.equal(tplHits.length, 1,
       "自证：模板字面量文本段里的同步 fs 必须被掩掉、${...} 插值里的必须被点名（旧掩码整段掩掉 ⇒ 0 命中）：" + JSON.stringify(tplHits))
     assert.ok(tplHits[0].token.startsWith("statSync"), "自证：被点名的必须是插值里的那一个：" + tplHits[0].token)
+    // ★ t-26 #5（t-25 代码评审 🔵 #5）：**正则字面量**的谓词自证——旧扫描器不认正则，/['"]/ 里的
+    //   引号会让引号分支吃到后面的行（掩码与原文错位 ⇒ 锁会假红/假绿）；/^\/\// 里的斜杠会让
+    //   // 注释分支吃错长度。这里断言：① 掩码等长；② 正则之后的真实调用仍恰被点名一次；
+    //   ③ 正则内容里的 readdirSync( 是数据，不算调用点。
+    const reProbe = [
+      "export const quoteRe = /[\"']/",
+      "export const commentRe = /^\\/\\//",
+      "export function snap(d) { return d.fs.statSync(d.cwd) }",
+    ].join("\n")
+    const reMasked = maskJsNonCode(reProbe)
+    assert.equal(reMasked.length, reProbe.length, "自证：正则字面量的掩码必须与原文等长（错位会让源码锁假红/假绿）")
+    const reHits = syncFsCallSites(reMasked)
+    assert.equal(reHits.length, 1, "自证：正则之后的真实 statSync 调用必须恰被点名一次：" + JSON.stringify(reHits))
+    assert.ok(reHits[0].token.startsWith("statSync"), "自证：被点名的必须是正则之后那一处真实调用：" + reHits[0].token)
+    const regexDataProbe = "export const callRe = /readdirSync\\(x\\)/"
+    assert.equal(syncFsCallSites(maskJsNonCode(regexDataProbe)).length, 0,
+      "自证：正则字面量里的 readdirSync( 是数据、不算调用点")
   } finally { rmTmp(cwd) }
 })
 
@@ -1752,6 +1844,38 @@ test("T49-26 干净根/链接生命周期：零拷贝、仅 repo 链接、先删
     // olderThanMs=0 = 清扫全部本插件干净根（测试注入的「陈旧」语义）
     assert.ok(sweepStaleAntigravityRoots({}, { tmpDir: tmpRoot, olderThanMs: 0 }) >= 1)
     assert.equal(existsSync(fresh), false, "olderThanMs=0 时新鲜目录也属清扫面")
+
+    // ★ t-26 #3（t-25 代码评审 🔵 #3）：**悬挂链接**的启动清扫必须先删链接再递归删根。
+    //   existsSync 跟随链接 ⇒ 悬挂 junction / 符号链接（目标不存在）返回 false，旧实现因此跳过
+    //   removeRepoLink 直接 rmSync(root)，绕过设计档 §6.3/§9 的「先删链接再删目录」不变量。
+    //   这里用**真实悬挂链接** + 注入的 fs 探针记录调用顺序（探针同时提供 existsSync，以便旧实现
+    //   真的跑起来并**因顺序断言失败**而红，而不是靠缺方法抛错——那会红成另一个理由）。
+    const danglingRoot = join(tmpRoot, "thincoder-antigravity-dangling")
+    mkdirSync(danglingRoot)
+    const danglingLink = join(danglingRoot, "repo")
+    const danglingTarget = join(tmpRoot, "gone-target")
+    symlinkSync(danglingTarget, danglingLink, process.platform === "win32" ? "junction" : "dir")
+    assert.equal(lstatSync(danglingLink).isSymbolicLink(), true, "夹具：repo 必须是链接（悬挂也算）")
+    assert.equal(existsSync(danglingLink), false, "夹具：悬挂链接的 existsSync 必须为 false（旧实现的盲区）")
+    utimesSync(danglingRoot, longAgo, longAgo)
+    const sweepCalls = []
+    const probeFs = {
+      readdirSync: (...a) => readdirSync(...a),
+      statSync: (...a) => statSync(...a),
+      lstatSync: (...a) => lstatSync(...a),
+      existsSync: (...a) => existsSync(...a),
+      rmSync: (...a) => { sweepCalls.push("rmSync:" + basename(a[0])); return rmSync(...a) },
+      rmdirSync: (...a) => { sweepCalls.push("rmdirSync:" + basename(a[0])); return rmdirSync(...a) },
+      unlinkSync: (...a) => { sweepCalls.push("unlinkSync:" + basename(a[0])); return unlinkSync(...a) },
+    }
+    const sweptDangling = sweepStaleAntigravityRoots({ fs: probeFs }, { tmpDir: tmpRoot, olderThanMs: 24 * 3600 * 1000 })
+    assert.equal(sweptDangling, 1, "悬挂链接的陈旧干净根必须被清扫：" + JSON.stringify(sweepCalls))
+    assert.equal(existsSync(danglingRoot), false, "清扫后干净根必须消失")
+    const linkCallIdx = sweepCalls.findIndex((c) => c === "rmdirSync:repo" || c === "unlinkSync:repo")
+    const rmCallIdx = sweepCalls.indexOf("rmSync:thincoder-antigravity-dangling")
+    assert.ok(linkCallIdx >= 0, "悬挂链接必须被 unlink（existsSync 语义 ⇒ 跳过删链接）：" + JSON.stringify(sweepCalls))
+    assert.ok(rmCallIdx > linkCallIdx,
+      "必须先删链接再递归删根（设计档 §6.3/§9 的顺序契约）：" + JSON.stringify(sweepCalls))
   } finally { rmTmp(tmpRoot) }
 })
 
@@ -2224,6 +2348,18 @@ test("T49-36 idle 值域：escalate antigravity idle 只接受 0 或 15000..3600
   assert.equal(isValidAntigravityIdleTimeoutMs(ANTIGRAVITY_IDLE_MIN_MS - 1), false)
   assert.equal(isValidAntigravityIdleTimeoutMs(ANTIGRAVITY_TIMEOUT_MAX_MS + 1), false)
   assert.equal(isValidAntigravityIdleTimeoutMs(15000.5), false, "非整数必须拒绝")
+  // ★ t-26 #2（t-25 代码评审 🔵 #2）：**下界单一定义**的一致性腿——旧实现 codex-adapter 的行校验
+  //   内联 15000，而本档谓词消费 adapter 常量：下界一旦调整（如 10000）两处就会**静默漂移**
+  //   （谓词放行、行校验拒绝，或反过来）。这里同时锁 ① adapter 的 re-export 就是 codex-adapter
+  //   导出的那一个常量；② 行校验的域**真的**由它决定（边界两侧各一步）。
+  assert.equal(CODEX_ADAPTER_IDLE_MIN_MS, ANTIGRAVITY_IDLE_MIN_MS,
+    "idle 下界必须单一定义（codex-adapter 定义、antigravity-adapter re-export 同一常量）")
+  const rowAtMin = normalizeRunnerValue({ kind: "antigravity-cli", idleTimeoutMs: ANTIGRAVITY_IDLE_MIN_MS })
+  assert.equal(rowAtMin.ok, true, "行校验必须接受共享下界：" + JSON.stringify(rowAtMin))
+  assert.equal(rowAtMin.runner.idleTimeoutMs, ANTIGRAVITY_IDLE_MIN_MS)
+  const rowBelowMin = normalizeRunnerValue({ kind: "antigravity-cli", idleTimeoutMs: ANTIGRAVITY_IDLE_MIN_MS - 1 })
+  assert.equal(rowBelowMin.ok, false, "行校验必须拒绝下界-1（内联字面量漂移 ⇒ 本腿红）：" + JSON.stringify(rowBelowMin))
+  assert.equal(normalizeRunnerValue({ kind: "antigravity-cli", idleTimeoutMs: 0 }).ok, true, "行校验必须接受 0 = 关")
 })
 
 
