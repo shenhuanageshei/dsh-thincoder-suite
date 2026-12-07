@@ -1871,6 +1871,34 @@ test("T49-17 模型列表解析（id/name）+ TTL 缓存 + 失败面不抛", asy
   assert.equal(dThrowProbe.code, "PROXY_UNREACHABLE", "探活失败属于代理门失败：" + JSON.stringify(dThrowProbe))
   assert.ok(String(dThrowProbe.error).includes("probe boom"), "抛错原文必须可见：" + dThrowProbe.error)
   assert.equal(spThrowProbe.calls.length, 0, "探活抛错 ⇒ models 发现零 spawn")
+
+  // ★ t-30 #1（t-29 代码评审 🟡 #1）：executor 的 **wiring** 抛错同样不得逃逸——注入的 spawn 返回
+  //   `{}`（缺 `.on`）时，`child.on(...)` 在 try 之外抛 ⇒ 旧实现让该 Promise **reject**，
+  //   `/antigravity/models` 于是落到 lib/index.mjs 的通用兜底 500 `{ ok:false, error }`（缺 `code`、
+  //   状态码 500 而非 502），违反设计档 §4.8「失败时返回 `{ ok:false, code, error }`」。
+  //   现在调用点接住 ⇒ 仍是同一个信封形状（`ok:false` + `code` + `error`），且**永不 reject**。
+  //   变异自证：删掉 discoverAntigravityModels 调用点的 try/catch ⇒ 本段在「不得 reject」上红。
+  _resetAntigravityCachesForTests()
+  let wiringReject = null
+  let dWiring = null
+  try {
+    dWiring = await discoverAntigravityModels(
+      { spawn: () => ({}), platform: "linux", env: { PATH: "" }, probeProxy: okProxy, config: {} },
+      { executable: "agy-wiring" },
+    )
+  } catch (e) { wiringReject = e }
+  assert.equal(wiringReject, null, "executor wiring 抛错不得让模型发现 reject（端点会因此掉进通用 500）："
+    + (wiringReject && wiringReject.message))
+  assert.equal(dWiring.ok, false, "wiring 抛错不得判成功：" + JSON.stringify(dWiring))
+  assert.equal(typeof dWiring.code, "string", "失败面必须带 code（§4.8；缺 code = 端点通用 500 形态）："
+    + JSON.stringify(dWiring))
+  assert.notEqual(dWiring.code, "", "code 不得为空串：" + JSON.stringify(dWiring))
+  assert.equal(dWiring.code, "RUNNER_UNAVAILABLE", "wiring 抛错属宿主侧内部异常（与任务路径同码）："
+    + JSON.stringify(dWiring))
+  assert.ok(String(dWiring.error).includes("宿主侧判定"),
+    "人话必须点名宿主侧判定（不把用户指去查 executable / 版本）：" + dWiring.error)
+  assert.ok(String(dWiring.error).includes("is not a function"),
+    "抛错原文必须可见（wiring 缺方法）：" + dWiring.error)
 })
 
 // ————————————— T49-25 / T49-26：agentsMdPolicy + 干净根/链接生命周期 —————————————
@@ -1964,6 +1992,63 @@ test("T49-26 干净根/链接生命周期：零拷贝、仅 repo 链接、先删
     //   sweepFsOf 的形状校验 ⇒ 本腿红（不再抛）。
     assert.throws(() => sweepStaleAntigravityRoots({ sweepFs: { readdir: async () => [], stat: async () => ({}) } },
       { tmpDir: tmpRoot, olderThanMs: 0 }), /deps\.sweepFs/, "异步快照形状喂给同步清扫面 ⇒ 必须 fail-closed")
+    // ★ t-30 #4（t-29 代码评审 🔵 #4）：**旧键 `deps.fs`** 也不再静默回落到 node:fs。
+    //   旧实现只判 `d.sweepFs` 是不是对象 ⇒ 传旧名 `deps.fs`（t-28 #7 之前清扫面与快照面共用此名）
+    //   时，调用方以为注入了 fs 探针，实际跑的是真实 fs（读数不可信、探针不触发）。
+    //   现在的口径：**同步**形状（六方法齐备）⇒ 一次性 console.warn 点名改名，并**照旧使用**该面；
+    //   异步快照形状 / 非对象 ⇒ fail-closed 抛错（点名 deps.sweepFs）；`deps.sweepFs` 存在但非对象
+    //   同样抛错（此前静默回落）。
+    //   变异自证：删掉 sweepFsOf 的旧键分支 ⇒ 旧键注入静默回落（warn 计数 0、探针 legacyCalls 为空）
+    //   ⇒ 本组红；删掉「非对象即抛」⇒ 两条 assert.throws 红。
+    const legacyRoot = join(tmpRoot, "thincoder-antigravity-legacy")
+    mkdirSync(legacyRoot)
+    utimesSync(legacyRoot, longAgo, longAgo)
+    const legacyCalls = []
+    const legacyFs = {
+      readdirSync: (...a) => readdirSync(...a),
+      statSync: (...a) => statSync(...a),
+      lstatSync: (...a) => lstatSync(...a),
+      rmSync: (...a) => { legacyCalls.push("rmSync:" + basename(a[0])); return rmSync(...a) },
+      rmdirSync: (...a) => { legacyCalls.push("rmdirSync:" + basename(a[0])); return rmdirSync(...a) },
+      unlinkSync: (...a) => { legacyCalls.push("unlinkSync:" + basename(a[0])); return unlinkSync(...a) },
+    }
+    const legacyDeps = { fs: legacyFs }
+    const legacyWarns = []
+    const realWarn = console.warn
+    let legacySwept = null
+    try {
+      console.warn = (m) => { legacyWarns.push(String(m)) }
+      legacySwept = sweepStaleAntigravityRoots(legacyDeps, { tmpDir: tmpRoot, olderThanMs: 24 * 3600 * 1000 })
+      // 同一个 deps 对象再跑一次（prepare / 清理 / 启动清扫共用同一 deps 的真实形态）⇒ 不得重复告警
+      sweepStaleAntigravityRoots(legacyDeps, { tmpDir: tmpRoot, olderThanMs: 24 * 3600 * 1000 })
+    } finally { console.warn = realWarn }
+    assert.equal(legacySwept, 1, "旧键 deps.fs 的同步形状必须照旧被**使用**（不得静默回落到 node:fs）："
+      + JSON.stringify(legacyCalls))
+    assert.ok(legacyCalls.some((c) => c === "rmSync:thincoder-antigravity-legacy"),
+      "旧键注入面必须真的参与清扫（探针记录到删根）：" + JSON.stringify(legacyCalls))
+    assert.equal(legacyWarns.length, 1, "同一 deps 对象只告警一次（one-time，不是每次调用一条）："
+      + JSON.stringify(legacyWarns))
+    assert.ok(String(legacyWarns[0]).includes("deps.sweepFs"), "告警必须点名**新**名字 deps.sweepFs："
+      + JSON.stringify(legacyWarns))
+    assert.ok(String(legacyWarns[0]).includes("deps.fs"), "告警必须点名**旧**键 deps.fs（否则读者不知道在说哪个键）："
+      + JSON.stringify(legacyWarns))
+    assert.equal(existsSync(legacyRoot), false, "旧键注入面清扫后干净根必须消失")
+    // 旧键上的**异步快照形状**（readdir/stat）不能当清扫面用 ⇒ fail-closed（不再静默回落）
+    // 这两条断言会先触发旧键的一次性告警（该形状不合格）——临时收走 console.warn，保持测试输出干净。
+    const quietWarns = []
+    const warnBeforeQuiet = console.warn
+    try {
+      console.warn = (m) => { quietWarns.push(String(m)) }
+      assert.throws(() => sweepStaleAntigravityRoots({ fs: { readdir: async () => [], stat: async () => ({}) } },
+        { tmpDir: tmpRoot, olderThanMs: 0 }), /deps\.sweepFs/,
+      "异步快照形状走旧键 deps.fs ⇒ 必须 fail-closed 并点名 deps.sweepFs")
+      // `deps.sweepFs` 存在但**不是对象**（函数 / 数组 / 字符串）⇒ 同样 fail-closed（旧实现静默回落）
+      assert.throws(() => sweepStaleAntigravityRoots({ sweepFs: () => {} },
+        { tmpDir: tmpRoot, olderThanMs: 0 }), /deps\.sweepFs/,
+      "deps.sweepFs 非对象（函数）⇒ 必须 fail-closed，不得静默回落到缺省面")
+    } finally { console.warn = warnBeforeQuiet }
+    assert.equal(quietWarns.length, 1, "旧键形状不合格时也要**可见**（一条告警），且仍 fail-closed："
+      + JSON.stringify(quietWarns))
 
     // ★ t-26 #3（t-25 代码评审 🔵 #3）：**悬挂链接**的启动清扫必须先删链接再递归删根。
     //   existsSync 跟随链接 ⇒ 悬挂 junction / 符号链接（目标不存在）返回 false，旧实现因此跳过

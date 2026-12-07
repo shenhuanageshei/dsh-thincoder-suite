@@ -2,6 +2,22 @@
 
 本插件遵循语义化版本。完整设计文档见 [`docs/`](./docs/)，工程方法论见 [METHODOLOGY.md](./METHODOLOGY.md)。
 
+## [0.43.17] — 2026-12-08
+
+> **一句话（人话）**：补丁版——t-30：模型发现路径的 executor 异常也返回带 code 的信封（不再落通用 500）、旧名 `deps.fs` 不再静默回落真实 fs。
+
+**【计数行】**：`node --test` **762/762**（**基线 762 + 本批 0**；Windows 工作树另有 4 条 CRLF 既存）。
+
+**一、你会看到什么**
+
+- `/antigravity/models` 内部异常时返回 `{ok:false, code:"RUNNER_UNAVAILABLE", error}`（502，与设置页消费键一致）。
+- 清扫注入缝只认 `deps.sweepFs`；旧名 `deps.fs` 同步形状仍尊重但 warn 一次，异步形状 fail-closed。
+
+**二、验证**
+
+- 窄测：antigravity+codex+advisor-config **330/330**；doc 30/31（T4 既存）。
+- 不跑全量（用户 2026-12-08 授权）。
+
 ## [0.43.16] — 2026-12-08
 
 > **一句话（人话）**：补丁版——t-29：wiring 兜底的“杀不掉进程树”不再静默，诊断里能看到 tree kill failed。
