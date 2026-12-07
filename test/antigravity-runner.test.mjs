@@ -109,6 +109,22 @@ function baseDeps(spawn, extra) {
 }
 
 /**
+ * 设计档 §7.2 / 需求 US-7：**任何**失败信封的 diagnostics 都必须带固定字段
+ * （phase · elapsedMs · proxy 掩码 · model/effort · cwd）——预检期各分支也不例外
+ * （t-14 #2：旧实现 RUNNER_UNAVAILABLE / MODEL_INVALID / CONCURRENCY_LIMIT / INVALID_MODE
+ * 各写各的字符串，缺 elapsedMs / proxy / cwd）。
+ * 变异自证：把某一支改回手写字符串（不带这些字段）⇒ 该腿必红；字段名打错 ⇒ 必红。
+ */
+function assertPreflightDiag(env, label) {
+  const diag = String(env?.diagnostics ?? "")
+  for (const field of ["phase=", "elapsedMs=", "proxy=", "model=", "effort=", "cwd="]) {
+    assert.ok(diag.includes(field), label + " 的 diagnostics 必须含 " + field + "：" + diag)
+  }
+  assert.ok(/elapsedMs=\d+/.test(diag), label + " 的 elapsedMs 必须是数字：" + diag)
+  assert.ok(!diag.includes("undefined"), label + " 的诊断不得出现 undefined：" + diag)
+}
+
+/**
  * 确定性计时器/时钟（第四轮修复 🔵 #11）：只经 deps 注入给 **adapter 任务路径**
  * （deps.now / setTimeout / setInterval / clear*）；夹具自己的事件泵仍用真实
  * setImmediate / sleep，互不干扰。计时器只在测试点火时执行 ⇒ 超时判定不再与真实墙钟竞争。
@@ -266,6 +282,8 @@ test("T49-3 代理不可达 ⇒ PROXY_UNREACHABLE、零任务 spawn", async () =
     assert.equal(env.ok, false)
     assert.equal(sp.calls.filter((c) => c.args.includes("--input-format")).length, 0, "代理门失败 ⇒ 任务子进程必须为 0")
     assert.equal(sp.calls.length, 0, "预检在代理门之前不产生任何子进程（版本探测在代理门之后）")
+    // t-14 #2：预检期失败信封必须带设计档 §7.2 固定字段（旧实现只有 phase + error）
+    assertPreflightDiag(env, "PROXY_UNREACHABLE(probe)")
 
     // 第三轮评审 🟡 #3：**代理 URL 不可解析**分支的诊断也必须掩 query 凭据——
     // 旧实现只掩 userinfo ⇒ ?token= 原文进 diagnostics。注入解析器制造不可解析（配置层用真实
@@ -279,6 +297,7 @@ test("T49-3 代理不可达 ⇒ PROXY_UNREACHABLE、零任务 spawn", async () =
       },
     )
     assert.equal(envTok.code, "PROXY_UNREACHABLE")
+    assertPreflightDiag(envTok, "PROXY_UNREACHABLE(parse)")
     assert.ok(!envTok.diagnostics.includes("SECRET-TOKEN-42"), "不可解析 URL 的 token 不得原样进诊断：" + envTok.diagnostics)
     assert.ok(envTok.diagnostics.includes("token=***"), "token 必须被掩码：" + envTok.diagnostics)
     assert.ok(envTok.diagnostics.includes("x=keep"), "非敏感 query 原样保留：" + envTok.diagnostics)
@@ -300,6 +319,22 @@ test("T49-4 版本探测失败 ⇒ RUNNER_UNAVAILABLE、零任务 spawn", async 
     assert.equal(env.code, "RUNNER_UNAVAILABLE")
     assert.equal(sp.calls.filter((c) => c.args.includes("--input-format")).length, 0, "版本探测失败 ⇒ 不得起任务子进程")
     assert.ok(sp.calls.some((c) => c.args.includes("--version")), "版本探测本身确实发生了（且只在代理门之后）")
+    // t-14 #2：版本分支同样带 §7.2 固定字段
+    assertPreflightDiag(env, "RUNNER_UNAVAILABLE(version)")
+
+    // t-14 #2：**可执行解析失败**（RUNNER_UNAVAILABLE 的另一支）同样要带固定字段，且零子进程
+    _resetAntigravityCachesForTests()
+    const spExe = makeSpawn(() => ({}))
+    const envExe = await runAntigravityTask(baseDeps(spExe.spawn), {
+      taskText: "x", cwd: exe.dir, mode: "plan", timeoutMs: 5000,
+      runner: { kind: "antigravity-cli" },
+      // 不存在的**带分隔符**路径 ⇒ resolveExecutableFile 返回 null（裸名在非 win32 下会原样返回，
+      // 那个分支要到 spawn 才失败，不属于「可执行解析失败」）
+      config: { antigravityCli: { executable: exe.file.replace(/\\/g, "/") + ".nope" } },
+    })
+    assert.equal(envExe.code, "RUNNER_UNAVAILABLE", envExe.diagnostics)
+    assertPreflightDiag(envExe, "RUNNER_UNAVAILABLE(executable)")
+    assert.equal(spExe.calls.length, 0, "可执行解析失败 ⇒ 零子进程（含版本探测）")
   } finally { rmTmp(exe.dir) }
 })
 
@@ -332,6 +367,8 @@ test("T49-5 只读 argv 含 --mode plan；写 argv 不含 --mode；两种模式�
     assert.equal(env.code, "INVALID_MODE", "未知 mode 必须给固定错误码：" + env.code)
     assert.ok(String(env.userMessage).includes("plan|write"), env.userMessage)
     assert.equal(sp.calls.length, 0, "未知 mode ⇒ 零子进程（含版本探测）")
+    // t-14 #2：mode 分支的诊断也要带 §7.2 固定字段（旧实现只有 phase + mode）
+    assertPreflightDiag(env, "INVALID_MODE")
   } finally { rmTmp(exe.dir) }
 })
 
@@ -502,20 +539,49 @@ test("T49-10 墙钟超时 ⇒ kill + TIMEOUT + 最后事件", { timeout: 30000 }
 
 // ————————————— T49-11：空闲超时 —————————————
 
-test("T49-11 空闲超时：有活动后静默触发（TIMEOUT，人话写空闲超时）", { timeout: 30000 }, async () => {
+test("T49-11 空闲超时：有活动后静默触发（TIMEOUT，人话写空闲超时）", { timeout: 60000 }, async () => {
   _resetAntigravityCachesForTests()
   const sp = makeSpawn((args) => (args.includes("--version")
     ? { events: [{ data: "1.5.24\n" }] }
     : { events: [{ data: JSON.stringify({ event: "step_update", text_delta: "tick" }) + "\n" }], hang: true }))
   // 修复（🟡 #3）：runner.idleTimeoutMs > 机制 opts > 全局。此处 opts=0（显式关）而
-  // runner=60 ⇒ 行级必须赢（旧实现 opts 优先 ⇒ idle 被关掉，只剩墙钟）。
+  // runner=15000 ⇒ 行级必须赢（旧实现 opts 优先 ⇒ idle 被关掉，只剩墙钟）。
+  // ★ t-14 #4（第五轮评审 🔵 #4）：行级 idle 的取值必须落在设计档 §4.1 的权威值域
+  //   （0 或 15000..3600000）——旧夹具用 60，只有「任务路径只判 >= 0」时才能生效；值域对齐后
+  //   60 会被判非法并回落 opts=0（=关），本腿因此改用下界 15000。
+  // ★ t-12 #11（用户裁定，见 docs/test-lifecycle.md 五 的 flake 表）：两条超时腿保留**真实计时器**
+  //   版本（假时钟重写在全量并行下同样红）。真实计时器下空闲判定 = 首个「已超 15000ms」的轮询
+  //   拍点（轮询周期 = min(5000, max(1000, 15000/4)) = 3750ms ⇒ 约 18.75s 触发），故墙钟必须
+  //   显著大于它（120000）；test 级 timeout=60000 只作「永不结算」的失败护栏，不参与判定。
   const env = await runAntigravityTask(baseDeps(sp.spawn), {
-    taskText: "x", cwd: tmpdir(), mode: "write", timeoutMs: 2000, idleTimeoutMs: 0,
-    runner: { kind: "antigravity-cli", idleTimeoutMs: 60 },
+    taskText: "x", cwd: tmpdir(), mode: "write", timeoutMs: 120000, idleTimeoutMs: 0,
+    runner: { kind: "antigravity-cli", idleTimeoutMs: 15000 },
     config: { antigravityCli: { executable: "agy" } },
   })
   assert.equal(env.code, "TIMEOUT")
   assert.ok(env.diagnostics.includes("空闲超时"), "行级 idle 必须生效：" + env.diagnostics)
+  assert.ok(env.diagnostics.includes("idleTimeoutMs=15000"), "实际生效值必须是行级 15000：" + env.diagnostics)
+
+  // ★ t-14 #4 的反向腿（直接调用面）：行级值**低于 §4.1 下界**时必须被拒、不得生效——
+  //   旧夹具的 60 只有「任务路径只判 >= 0」时才可能生效，因此这正是旧实现与契约的差集。
+  //   opts 显式 0（=关）⇒ 非法行级值被丢弃后只剩墙钟（1500ms）⇒ 读到的是墙钟超时；旧实现会让
+  //   idle=60 生效（轮询周期 max(1000, 60/4)=1000ms，首拍即到点，远早于 1500ms 墙钟）⇒ 诊断里
+  //   是「空闲超时」、没有 timeoutMs=1500 ⇒ 本腿必红。墙钟不能取更小值：那会让墙钟先于 idle 首拍
+  //   结算，腿就失去判别力（实测 400ms 版本在旧实现下仍绿）。
+  _resetAntigravityCachesForTests()
+  const spIllegalRow = makeSpawn((args) => (args.includes("--version")
+    ? { events: [{ data: "1.5.24\n" }] }
+    : { events: [], hang: true }))
+  const envIllegalRow = await runAntigravityTask(baseDeps(spIllegalRow.spawn), {
+    taskText: "x", cwd: tmpdir(), mode: "write", timeoutMs: 1500, idleTimeoutMs: 0,
+    runner: { kind: "antigravity-cli", idleTimeoutMs: 60 },
+    config: { antigravityCli: { executable: "agy" } },
+  })
+  assert.equal(envIllegalRow.code, "TIMEOUT")
+  assert.ok(envIllegalRow.diagnostics.includes("timeoutMs=1500"),
+    "非法行级 idle（60）不得生效 ⇒ 只剩墙钟：" + envIllegalRow.diagnostics)
+  assert.ok(!envIllegalRow.diagnostics.includes("空闲超时"),
+    "60 不在设计档 §4.1 值域（0 或 15000..3600000）⇒ 必须被拒（旧实现只判 >= 0 会误接受）：" + envIllegalRow.diagnostics)
 })
 
 // ————————————— T49-12：abort —————————————
@@ -574,6 +640,8 @@ test("T49-13 并发上限 fail-fast（不排队）", async () => {
   const second = await runAntigravityTask(deps, { taskText: "b", cwd: tmpdir(), mode: "plan", timeoutMs: 20000, runner: { kind: "antigravity-cli" }, config: cfg })
   assert.equal(second.code, "CONCURRENCY_LIMIT")
   assert.equal(second.ok, false)
+  // t-14 #2：并发准入分支的诊断也要带 §7.2 固定字段（旧实现只有计数文案）
+  assertPreflightDiag(second, "CONCURRENCY_LIMIT")
   ctrl.abort()
   await first
 })
@@ -591,6 +659,26 @@ test("T49-14 改动检查：git/fs 快照 diff + scope + denied_actions 三层�
   try {
     const hits = scopeChangedPaths(diff.changed, { paths: ["a.js"], documents: [] }, cwd)
     assert.deepEqual(hits.map((h) => h.path), ["a.js"], "范围命中只含 a.js")
+    // ★ t-14 #7（第五轮评审 🔵 #7）：平台**可注入**（缺省 process.platform，调用点零改动）——
+    //   显式传 "win32" 即可在任意宿主上确定性断言大小写折叠；旧形态硬读 process.platform
+    //   ⇒ 在非 Windows 环境把折叠逻辑删掉不会有任何腿转红（与 advisor 的 codeReviewScopeKey 同式缺口）。
+    const foldHits = scopeChangedPaths(
+      [{ status: "M", path: "lib/Advisor.mjs" }],
+      { paths: ["lib/advisor.mjs"], documents: [] },
+      cwd,
+      "win32",
+    )
+    assert.deepEqual(foldHits.map((h) => h.path), ["lib/Advisor.mjs"],
+      "win32 下范围命中必须折叠大小写（旧实现读 process.platform ⇒ 本腿在非 Windows 宿主上不折叠即红）")
+    const noFoldHits = scopeChangedPaths(
+      [{ status: "M", path: "lib/Advisor.mjs" }],
+      { paths: ["lib/advisor.mjs"], documents: [] },
+      cwd,
+      "linux",
+    )
+    // 负控：Windows 宿主上「忽略 platform 形参（旧形态）」会让这一行折叠并命中 ⇒ 必红；
+    // 非 Windows 宿主则由上面那条正控变红 —— 两条合起来在任意宿主上都吃得住参数被忽略。
+    assert.deepEqual(noFoldHits, [], "非 win32 不得折叠（负控：实现忽略 platform 形参时本腿在 Windows 宿主上必红）")
     const warn = formatChangeWarning(diff.changed, hits, ["Bash"])
     assert.ok(warn.includes("可能来自并发会话"), warn)
     assert.ok(warn.includes("a.js") && warn.includes("b.js"), warn)
@@ -855,6 +943,8 @@ test("T49-16 模型缓存命中且非法 ⇒ MODEL_INVALID、零任务 spawn", a
   })
   assert.equal(env.code, "MODEL_INVALID")
   assert.equal(sp.calls.filter((c) => c.args.includes("--input-format")).length, 0)
+  // t-14 #2：模型分支的诊断也要带 §7.2 固定字段（旧实现只有 phase + model + 缓存说明）
+  assertPreflightDiag(env, "MODEL_INVALID")
 })
 
 // ————————————— T49-17：模型列表解析 + 缓存 + 失败面 —————————————

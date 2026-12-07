@@ -2,11 +2,27 @@
 
 本插件遵循语义化版本。完整设计文档见 [`docs/`](./docs/)，工程方法论见 [METHODOLOGY.md](./METHODOLOGY.md)。
 
+## [0.43.1] — 2026-12-08
+
+> **一句话（人话）**：0.43.0 发布后自检与 t-14 非阻断修复的补丁版——修了 CHANGELOG 计数行的机器契约、批 17 事实组的活登记值、两档状态行，以及 t-14 的 6 条（预检诊断、空闲域、T49-23 注记、平台注入、consult 注释、结算提示更名）。
+
+**【计数行】**：`node --test` **762/762**（**基线 762 + 本批 0**；Windows 工作树另有 4 条 CRLF 既存）。
+
+**一、你会看到什么**
+
+- t-14 六条：预检失败信封带 phase/elapsedMs/proxy 掩码/cwd；`idleTimeoutMs` 值域单点（0 或 15000–3600000）；T49-23 折入说明；`scopeChangedPaths` 平台可注入；consult 范围层注释；`runnerSettlementHint` 更名 + 兼容别名。
+- 发布后自检修正：CHANGELOG 0.43.0 计数行恢复 `N/N + 基线 X + 本批 Y` 契约；批 17 事实组活登记值同步 762/16；批 17 设计档与 antigravity 两档状态行与事实同步。
+
+**二、验证**
+
+- 窄档：doc-hygiene/test-lifecycle 31（T4 既存）、advisor-config 70、consult 15（A29-7 既存）、antigravity 29。
+- 不跑全量（用户 2026-12-08 授权）。
+
 ## [0.43.0] — 2026-12-08
 
 > **一句话（人话）**：这一版让工程模式真正把任务台账当账本——每个模型步末尾多一张 4–8 行的「下一步便签」（当前 / 下一步 / 待接手 / 卡住 / 完成线 / 别做），派 `eng_coder` 前有软门；同时把 advisor 评审修复、提示词纪律六条、antigravity 通道的一串健壮性修复一起收进主线。
 
-**【计数行】**：最后一次全量 `node --test` **762/758**（4 条既存 CRLF）。**2026-12-08 起按用户授权只跑窄档**（doc-hygiene/test-lifecycle + 相关测试档），不再跑全量。
+**【计数行】**：`node --test` **762/762**（**基线 746 + 本批 16**；Windows 工作树另有 4 条 CRLF 既存，见 test-lifecycle §五）。**2026-12-08 起按用户授权只跑窄档**（doc-hygiene/test-lifecycle + 相关测试档），不再跑全量。
 
 **一、本版包含**
 
