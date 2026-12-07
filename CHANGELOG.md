@@ -2,6 +2,22 @@
 
 本插件遵循语义化版本。完整设计文档见 [`docs/`](./docs/)，工程方法论见 [METHODOLOGY.md](./METHODOLOGY.md)。
 
+## [0.43.4] — 2026-12-08
+
+> **一句话（人话）**：补丁版——t-17：两条失败人话补建议、escalate 同步路与 codex 对齐（不再立即落盘）；任务探活兜底经核已在上版落地。
+
+**【计数行】**：`node --test` **762/762**（**基线 762 + 本批 0**；Windows 工作树另有 4 条 CRLF 既存）。
+
+**一、你会看到什么**
+
+- `CLEANUP_FAILED` / `CONCURRENCY_LIMIT` 的人话带“检查残留进程 / 等任务完成或调大 maxConcurrent”。
+- antigravity escalate 同步路径与 codex 一致：只改内存，落盘交给 advisor 的 F12；jobs 路仍自持落盘。
+
+**二、验证**
+
+- 窄测：antigravity 37 / advisor-config 70 / consult 15（A29-7 既存）/ doc 30/31（T4 既存）。
+- 不跑全量（用户 2026-12-08 授权）。
+
 ## [0.43.3] — 2026-12-08
 
 > **一句话（人话）**：补丁版——t-16 九条非阻断（诊断尾部不再丢最后一条 CLI 输出、清理失败不覆写真实失败码、任务探活异常兜底、repo/ 前缀只在 disable 模式剥、巨腿拆分 29→37、假计时器宽限腿、cwd 断言收紧、idle 值域单点、NO_OUTPUT/CLEANUP_FAILED 补腿）。

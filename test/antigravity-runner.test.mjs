@@ -39,6 +39,8 @@ import { startConsultSession, cleanupConsultSessions } from "../lib/consult.mjs"
 import { runEscalate, clearCodexThread, resolveEscalateAntigravityIdleMs } from "../lib/escalate.mjs"
 import { runEngCoder } from "../lib/eng.mjs"
 import { sessionState, dropSession } from "../lib/state.mjs"
+// t-17 #4：escalate antigravity 的落盘语义（同步 = 内存态 / jobs = 自查落盘）靠盘面观察。
+import { loadSessionState } from "../lib/session-store.mjs"
 import { mergeGlobalConfig } from "../lib/config-store.mjs"
 import { validateGlobalUserConfig, resolveAntigravityModelsExecutable, resolveCodexModelsExecutable } from "../lib/index.mjs"
 import { randomUUID } from "node:crypto"
@@ -732,6 +734,9 @@ test("T49-13 并发上限 fail-fast（不排队）", async () => {
   assert.equal(second.ok, false)
   // t-14 #2：并发准入分支的诊断也要带 §7.2 固定字段（旧实现只有计数文案）
   assertPreflightDiag(second, "CONCURRENCY_LIMIT")
+  // t-17 #3：§4.7 的「可操作建议」必须进**人话**（旧实现只在 diagnostics 尾巴可见）。
+  assert.ok(String(second.userMessage).includes("等任务完成"), "并发上限人话必须给建议：" + second.userMessage)
+  assert.ok(String(second.userMessage).includes("maxConcurrent"), "建议必须点名 maxConcurrent：" + second.userMessage)
   ctrl.abort()
   await first
 })
@@ -1470,11 +1475,17 @@ function escalateAgDeps(sid, cwd, sp) {
   }
 }
 
-test("T49-21 escalate antigravity 写模式：成功合并 touched / 失败不合并", async () => {
+test("T49-21 escalate antigravity 写模式：成功合并 touched / 失败不合并 / 落盘按路径分叉", async () => {
   _resetAntigravityCachesForTests()
   const cwd = mkTmp("thincoder-ag-esc-")
+  // ★ t-17 #4：落盘语义与 codex 同源——同步路径只写内存（advisor 的 F12 写点兜底），
+  //   jobs 路径在完成回调里自查落盘。用临时 DSH_HOME 观察盘面（本档顶层已把 DSH_HOME 置空做隔离）。
+  const dshHome = mkTmp("thincoder-ag-home-")
+  const savedHome = process.env.DSH_HOME
+  process.env.DSH_HOME = dshHome
   const sidOk = "ag-esc-ok-" + randomUUID()
   const sidBad = "ag-esc-bad-" + randomUUID()
+  const sidJob = "ag-esc-job-" + randomUUID()
   try {
     const spOk = makeSpawn((args) => versionOk(args) || { events: successEvents("done\nTouched files: a.js, ./repo/lib/b.js") })
     const out = await runEscalate(escalateAgDeps(sidOk, cwd, spOk), "do the work")
@@ -1485,14 +1496,37 @@ test("T49-21 escalate antigravity 写模式：成功合并 touched / 失败不�
     assert.ok(!sessionState(sidOk).touchedFiles.some((p) => String(p).includes("repo/")), "不得把 repo/ 形态留在 touched 里")
     const task = taskCallOf(spOk)
     assert.ok(!task.args.includes("--mode"), "escalate 是写模式（不传 --mode）")
+    // t-17 #4：同步路径**不得**即刻落盘（旧实现无条件 saveSessionState ⇒ 与 codex 同步分支不对称）。
+    assert.equal(loadSessionState(sidOk, dshHome), null, "同步路径只写内存态，落盘交 advisor 下一次 finalize")
 
     const spBad = makeSpawn((args) => versionOk(args) || { events: [{ data: JSON.stringify({ event: "result", status: "ERROR", error: "fail" }) + "\n" }] })
     const outBad = await runEscalate(escalateAgDeps(sidBad, cwd, spBad), "do the work")
     assert.ok(outBad.includes("antigravity-cli PROCESS_ERROR"), outBad.slice(0, 200))
     assert.ok(!(sessionState(sidBad).touchedFiles ?? []).includes("a.js"), "失败不得合并 touched")
+
+    // jobs 路径：后台完成晚于工具返回 ⇒ 完成回调必须自查落盘（盘面可见 touched）。
+    const spJob = makeSpawn((args) => versionOk(args) || { events: successEvents("bg done\nTouched files: bg.js") })
+    const jobDeps = escalateAgDeps(sidJob, cwd, spJob)
+    jobDeps.config.consultModels = [{ runner: { kind: "antigravity-cli", model: "m", timeoutMs: 120000 } }]
+    let jobDone = null
+    jobDeps.ctx = {
+      get: (svc) => (svc === "jobs"
+        ? { start(spec) { const handle = { id: "escalate-ag-1", append() { } }; jobDone = spec.run(handle).done; return "escalate-ag-1" } }
+        : null),
+    }
+    const outJob = await runEscalate(jobDeps, "background work")
+    assert.ok(outJob.includes("background job escalate-ag-1"), "预算 > budgetCap 必须派后台 job：" + outJob.slice(0, 200))
+    assert.ok(jobDone, "jobs 路径必须真的启动 run()")
+    await jobDone
+    const persistedJob = loadSessionState(sidJob, dshHome)
+    assert.ok(persistedJob, "jobs 路径必须在完成回调落盘（advisor F12 不会再跑）")
+    assert.ok((persistedJob.touchedFiles ?? []).includes("bg.js"), "jobs 路径落盘必须带 touched：" + JSON.stringify(persistedJob.touchedFiles))
   } finally {
-    clearCodexThread(sidOk); clearCodexThread(sidBad)
-    dropSession(sidOk); dropSession(sidBad); rmTmp(cwd)
+    clearCodexThread(sidOk); clearCodexThread(sidBad); clearCodexThread(sidJob)
+    dropSession(sidOk); dropSession(sidBad); dropSession(sidJob)
+    rmTmp(cwd); rmTmp(dshHome)
+    if (savedHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = savedHome
   }
 })
 
@@ -1716,6 +1750,8 @@ test("T49 CLEANUP_FAILED：killTree 失败保住原失败码；清理失败 ⇒ 
     assert.equal(envOk.code, "CLEANUP_FAILED", "成功结算 + 清理失败 ⇒ CLEANUP_FAILED：" + envOk.code)
     assert.ok(String(envOk.diagnostics).includes("repo 链接删除失败"), envOk.diagnostics)
     assert.ok(String(envOk.userMessage).includes("清理失败"), envOk.userMessage)
+    // t-17 #3：§4.7 的「可操作建议」必须进人话（旧实现只描述现象）。
+    assert.ok(String(envOk.userMessage).includes("检查残留进程"), "清理失败人话必须给建议：" + envOk.userMessage)
     assert.ok(String(envOk.diagnostics).length <= 4000, "诊断仍须 ≤4000")
   } finally { if (leakedRoot) rmTmp(leakedRoot) }
 })
