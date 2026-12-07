@@ -84,6 +84,12 @@
 //   ⑤ maskJsNonCode 增加**正则字面量**状态（含字符组/转义）⇒ 补 /['"]/ 与 /^\/\// 的自证腿
 //      （掩码等长 + 正则后的真实调用仍被点名 + 正则内容不算调用点）。
 //   ⇒ 顶层用例数**不变（64）**——四条都是既有用例内的腿（台账计数格因此不动；无新增档）。
+// ★ t-29（2026-12-08，修 t-28 代码评审 🟡 #3 后半）：`runGuardedTaskExecutor` 的 wiring 兜底路径
+//   丢弃 `killTree` 返回值 ⇒ 杀不掉进程树时信封里没有任何痕迹。现在 kill 失败写确定性 note
+//   （`tree kill failed: …`）进 diagnostics；T49-40 补第二条腿（child.kill 抛错 ⇒ killTree 返回
+//   false）：同一 wiring 抛错下断言 note 可见、信封码/phase/host-side judgement 不丢，并加
+//   「kill 成功 ⇒ 无 note」的负控。⇒ 顶层用例数**不变（64）**——腿折进既有 T49-40（台账计数格
+//   因此不动；无新增档）。
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
@@ -3199,6 +3205,39 @@ test("T49-40 wiring 抛错兜底：dispose 先清计时器/撤 abort 监听再 k
   assert.equal(typeof wiringRoot, "string", "任务子进程必须带 cwd（干净根）：" + JSON.stringify(wiringRoot))
   assert.ok(basename(wiringRoot).startsWith("thincoder-antigravity-"), "干净根名必须带本插件前缀：" + wiringRoot)
   assert.equal(existsSync(wiringRoot), false, "兜底路径仍须清理本次运行创建的干净根：" + wiringRoot)
+  // 对照（负控）：kill 成功时不得出现失败 note（避免把 note 写成无条件噪音）。
+  assert.ok(!String(env.diagnostics).includes("tree kill failed"),
+    "killTree 成功时不得出现失败 note：" + env.diagnostics)
+
+  // ★ t-29 #1（t-28 代码评审 🟡 #3 后半）：同一兜底路径上 killTree **失败**时，旧实现丢弃返回值
+  //   ⇒ 残留进程树在信封里完全不可见。child.kill 抛错（POSIX 分支：process.kill(-fakePid) 必
+  //   ESRCH ⇒ 回落 child.kill ⇒ 抛错 ⇒ killTree 返回 false）复现真实的生产失败形态。
+  //   变异自证：把 adapter 里的返回值判定改回 `await killTree(...)` 丢弃 ⇒ 本段必红。
+  _resetAntigravityCachesForTests()
+  const spKillFail = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : { events: [] }))
+  const spawnWiringKillFail = (file, args, options) => {
+    const ch = spKillFail.spawn(file, args, options)
+    if (args.includes("--input-format")) {
+      ch.stdout.on = () => { throw new Error("wiring boom (kill fails)") }
+      ch.kill = () => { throw new Error("kill boom") }
+    }
+    return ch
+  }
+  const envKillFail = await runAntigravityTask(
+    baseDeps(spawnWiringKillFail, { ...fake.deps }),
+    {
+      taskText: "x", cwd: tmpdir(), mode: "write", timeoutMs: 60000, idleTimeoutMs: 300000,
+      runner: { kind: "antigravity-cli" },
+      config: { antigravityCli: { executable: "agy" } },
+    },
+  )
+  assert.equal(envKillFail.code, "RUNNER_UNAVAILABLE", "kill 失败不得改变兜底信封码：" + envKillFail.diagnostics)
+  assert.ok(String(envKillFail.diagnostics).includes("tree kill failed"),
+    "wiring 兜底路径的 kill 失败必须可见（旧实现丢弃返回值 ⇒ 无痕迹）：" + envKillFail.diagnostics)
+  assert.ok(String(envKillFail.diagnostics).includes("killTree 返回 false"),
+    "note 必须点名失败形态（而不是一句泛化错误）：" + envKillFail.diagnostics)
+  assert.ok(String(envKillFail.diagnostics).includes("phase=running(wiring)"), envKillFail.diagnostics)
+  assert.ok(String(envKillFail.diagnostics).includes("host-side judgement"), envKillFail.diagnostics)
 })
 
 // ————————————— t-24：#2 行缓冲上界 —————————————
