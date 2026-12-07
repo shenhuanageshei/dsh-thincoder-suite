@@ -87,10 +87,10 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, mkdirSync, utimesSync, rmdirSync, unlinkSync, lstatSync, symlinkSync, realpathSync } from "node:fs"
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, statSync, mkdirSync, utimesSync, rmdirSync, unlinkSync, lstatSync, symlinkSync, realpathSync } from "node:fs"
 import * as fsp from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join, dirname, basename } from "node:path"
+import { join, dirname, basename, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 process.env.DSH_HOME = ""
 
@@ -112,8 +112,13 @@ import {
   // t-24 #2：行缓冲上界（负控腿直接用它构造超长行，不另写一份字面量）。
   ANTIGRAVITY_LINE_BUFFER_MAX,
 } from "../lib/antigravity-adapter.mjs"
-// ★ t-26 #2：idle 下界的单一定义住 codex-adapter（本档锁「adapter re-export == 唯一定义」）。
-import { normalizeRunnerValue, ANTIGRAVITY_IDLE_MIN_MS as CODEX_ADAPTER_IDLE_MIN_MS } from "../lib/codex-adapter.mjs"
+// ★ t-26 #2 / t-27 #2：idle 值域（下界常量 + 谓词）的单一定义住 codex-adapter
+// （本档锁「adapter re-export == 唯一定义」：常量值相等 + 谓词是**同一个函数对象**）。
+import {
+  normalizeRunnerValue,
+  ANTIGRAVITY_IDLE_MIN_MS as CODEX_ADAPTER_IDLE_MIN_MS,
+  isValidAntigravityIdleTimeoutMs as CODEX_ADAPTER_IDLE_PREDICATE,
+} from "../lib/codex-adapter.mjs"
 import { parseProxyUrl, probeProxy, maskProxyUrl } from "../lib/proxy-probe.mjs"
 import { snapshotWorkspace, diffWorkspace, scopeChangedPaths, formatChangeWarning, _walkFsForTests, _parseGitStatusZForTests } from "../lib/workspace-fingerprint.mjs"
 // 集成腿（T49-18/19/20/21/22/24/27/28）：四个机制入口 + 配置面
@@ -1859,6 +1864,11 @@ test("T49-26 干净根/链接生命周期：零拷贝、仅 repo 链接、先删
     assert.equal(existsSync(danglingLink), false, "夹具：悬挂链接的 existsSync 必须为 false（旧实现的盲区）")
     utimesSync(danglingRoot, longAgo, longAgo)
     const sweepCalls = []
+    // 探针 fs 的每一项委托都必须是本档 **node:fs 具名导入**里的真实函数（readdirSync / statSync /
+    // lstatSync / rmSync / rmdirSync / unlinkSync 均已导入）。少了任何一个导入 ⇒ 该委托抛
+    // ReferenceError ⇒ sweepStaleAntigravityRoots 的 `try { statSync(root) } catch { continue }`
+    // 把**每个候选根**静默跳过（swept = 0、sweepCalls = []）——**腿红但红在夹具自己的拼写错误上**，
+    // 断言文本会误导成实现缺陷。★ t-27 宿主回归：旧夹具漏导入 `statSync` ⇒ 悬挂链接腿恒 0/1 红。
     const probeFs = {
       readdirSync: (...a) => readdirSync(...a),
       statSync: (...a) => statSync(...a),
@@ -1877,6 +1887,54 @@ test("T49-26 干净根/链接生命周期：零拷贝、仅 repo 链接、先删
     assert.ok(rmCallIdx > linkCallIdx,
       "必须先删链接再递归删根（设计档 §6.3/§9 的顺序契约）：" + JSON.stringify(sweepCalls))
   } finally { rmTmp(tmpRoot) }
+
+  // ★ t-27 #4（t-26 代码评审 🔵 #4）/ t-27 宿主回归：**链接类型**的可红路径单独成段（独立夹具）。
+  //   旧夹具传 osPlatform: process.platform（与实现缺省同值）⇒ 把实现改回读 deps.platform 仍然绿。
+  //   这里注入**可判别缝** `deps.symlinkSync` 记录第三实参，且 osPlatform=win32 / platform=linux：
+  //   正确实现 ⇒ "junction"；读 deps.platform ⇒ "dir" ⇒ 本段红（Windows 上 "dir" 无符号链接
+  //   权限时直接 EPERM ⇒ 同样红）。跨平台可判：缝委托真实 symlinkSync 落盘，POSIX 忽略 type、
+  //   Windows junction 免管理员权限。
+  //   ★ 刻意与上面的启动清扫段**物理分离**：清扫腿用的是真实悬挂 junction + 真实陈旧干净根 +
+  //     真实 fs 探针（不经过这条可判别缝），两段不共享任何 fs 状态——可判别缝因此只服务于「第三
+  //     实参是 junction 还是 dir」这一个断言，不会被当成清扫腿的夹具（两种夹具的失败面互不遮蔽）。
+  //   ★ t-27 宿主回归（链接实体化）：缝**委托**给真实 symlinkSync 落一个真链接（只拦截第三实参），
+  //     因此这段同时证明「junction 实参真的被用来创建」与「创建后的 lstat 核验通过」；POSIX 忽略
+  //     type、Windows 上 junction 免管理员权限 ⇒ 跨平台可跑。
+  //   项目路径改用自己的空夹具目录（不复用已被 rmTmp 删掉的 project）。
+  const seamProject = mkTmp("thincoder-ag-seam-")
+  const linkTypes = []
+  const seamWs = prepareAntigravityWorkspace({
+    osPlatform: "win32",
+    platform: "linux",
+    symlinkSync: (target, at, type) => { linkTypes.push(type); return symlinkSync(target, at, type) },
+  }, "disable", seamProject)
+  try {
+    assert.equal(seamWs.ok, true, "注入缝路径必须成功：" + JSON.stringify(seamWs))
+    assert.deepEqual(linkTypes, ["junction"],
+      "链接类型必须由 osPlatform 决定（读 deps.platform ⇒ dir）：" + JSON.stringify(linkTypes))
+    assert.equal(lstatSync(seamWs.linkPath).isSymbolicLink(), true,
+      "缝落盘的 repo 必须真的是链接（实体目录 = 违反零拷贝不变量）")
+    assert.equal(realpathSync(seamWs.linkPath), realpathSync(seamProject), "缝落盘的链接必须解析到夹具根")
+  } finally {
+    cleanupAntigravityWorkspace(seamWs)
+    rmTmp(seamProject)
+  }
+
+  // ★ t-27 宿主回归负控（链接实体化 ⇒ fail-closed）：创建调用「成功」但落盘的不是链接
+  //   （这里让缝把 repo 造成实体目录）⇒ 实现必须返回 ok:false、原因点名「不是符号链接」，
+  //   并立刻清理干净根；绝不能让任务在「有副本的干净根」里跑（零拷贝不变量）。
+  //   变异自证：删掉 prepareAntigravityWorkspace 创建后的 lstat 核验 ⇒ 本段红（ok=true）。
+  const bogusProject = mkTmp("thincoder-ag-bogus-")
+  let bogusRoot = null
+  const bogusWs = prepareAntigravityWorkspace({
+    osPlatform: "win32",
+    symlinkSync: (target, at) => { bogusRoot = dirname(at); mkdirSync(at) },
+  }, "disable", bogusProject)
+  try {
+    assert.equal(bogusWs.ok, false, "落盘的 repo 不是链接 ⇒ 必须 fail-closed：" + JSON.stringify(bogusWs))
+    assert.ok(String(bogusWs.reason).includes("不是符号链接"), "失败原因必须点名「不是符号链接」：" + bogusWs.reason)
+    assert.equal(existsSync(bogusRoot), false, "fail-closed 必须立刻清理干净根（不留实体 repo）")
+  } finally { rmTmp(bogusProject) }
 })
 
 // ————————————— 可执行解析：.cmd shim 拒绝 / 标签 —————————————
@@ -2332,7 +2390,8 @@ test("T49-35 budgetCap：行级 timeoutMs 超过 budgetCap 且无 jobs ⇒ 同�
 })
 
 test("T49-36 idle 值域：escalate antigravity idle 只接受 0 或 15000..3600000", () => {
-  // 修复（🟡 #4）：非法（含超上界）回落 300000；t-16 #11 起值域判定只有 adapter 一处权威。
+  // 修复（🟡 #4）：非法（含超上界）回落 300000；t-16 #11 / t-27 #2 起值域判定只有一处实现
+  // （codex-adapter 定义谓词，adapter re-export——旧实现行校验另有一份内联同域表达式）。
   assert.equal(resolveEscalateAntigravityIdleMs({ idleTimeoutMs: 0 }), 0)
   assert.equal(resolveEscalateAntigravityIdleMs({ idleTimeoutMs: 15000 }), 15000)
   assert.equal(resolveEscalateAntigravityIdleMs({ idleTimeoutMs: 3600000 }), 3600000)
@@ -2354,12 +2413,27 @@ test("T49-36 idle 值域：escalate antigravity idle 只接受 0 或 15000..3600
   //   导出的那一个常量；② 行校验的域**真的**由它决定（边界两侧各一步）。
   assert.equal(CODEX_ADAPTER_IDLE_MIN_MS, ANTIGRAVITY_IDLE_MIN_MS,
     "idle 下界必须单一定义（codex-adapter 定义、antigravity-adapter re-export 同一常量）")
+  // ★ t-27 #2：谓词也必须是**同一个函数对象**（adapter re-export，而非第二份实现）。
+  //   变异自证：在 adapter 里再写一份 isValidAntigravityIdleTimeoutMs 定义 ⇒ 本腿红。
+  assert.equal(CODEX_ADAPTER_IDLE_PREDICATE, isValidAntigravityIdleTimeoutMs,
+    "adapter 的 idle 谓词必须是 codex-adapter 那一个函数（re-export，不得有第二份实现）")
   const rowAtMin = normalizeRunnerValue({ kind: "antigravity-cli", idleTimeoutMs: ANTIGRAVITY_IDLE_MIN_MS })
   assert.equal(rowAtMin.ok, true, "行校验必须接受共享下界：" + JSON.stringify(rowAtMin))
   assert.equal(rowAtMin.runner.idleTimeoutMs, ANTIGRAVITY_IDLE_MIN_MS)
   const rowBelowMin = normalizeRunnerValue({ kind: "antigravity-cli", idleTimeoutMs: ANTIGRAVITY_IDLE_MIN_MS - 1 })
   assert.equal(rowBelowMin.ok, false, "行校验必须拒绝下界-1（内联字面量漂移 ⇒ 本腿红）：" + JSON.stringify(rowBelowMin))
   assert.equal(normalizeRunnerValue({ kind: "antigravity-cli", idleTimeoutMs: 0 }).ok, true, "行校验必须接受 0 = 关")
+  // ★ t-27 #2（t-26 代码评审 🟡 #2）：**两处值域相等**的行为锁。行校验（PUT / B12 的判定面）
+  //   此前是「共享下界 + 第二份内联谓词」——旧实现把任一侧单独改值域，另一侧不会红。
+  //   现在两侧消费同一个函数；本腿仍按**行为**锁它：同一输入必须在两处得到同一结论
+  //   （任一侧改回内联字面量且与另一侧不同 ⇒ 红）。变异自证：把任一侧上界改 3600001 ⇒ 红。
+  for (const v of [0, 1, 14999, 15000, 3600000, 3600001, 15000.5, "15000"]) {
+    assert.equal(
+      normalizeRunnerValue({ kind: "antigravity-cli", idleTimeoutMs: v }).ok,
+      isValidAntigravityIdleTimeoutMs(v),
+      "idle 值域必须同源（行校验 vs adapter 谓词）：input=" + JSON.stringify(v),
+    )
+  }
 })
 
 
@@ -2555,6 +2629,23 @@ test("T49-22b normalizeAntigravityRepoPath 形态表：disable 归一 / respect 
     assert.equal(normalizeAntigravityRepoPath(join(ownRoot, "sub", "repo", "a.js"), { cwd, disabled: true, tempRoot: ownRoot }),
       join(ownRoot, "sub", "repo", "a.js"),
       "repo 链接必须紧贴干净根（干净根内的更深一层 repo 不是链接）")
+
+    // ★ t-27 #1（t-26 代码评审 🟡 #1）：大小写折叠**随平台**（与 workspace-fingerprint.mjs 的
+    //   scopeChangedPaths 同式：win32 折叠两侧、POSIX 都不折叠）。旧实现基座前缀无条件
+    //   toLowerCase、紧接的插件前缀却区分大小写 ⇒ 两向都错。
+    //   ① 基座大小写不同（POSIX 的变异腿：旧实现无条件折叠 ⇒ 此处被误归一成相对路径）。
+    const tmpBase = resolve(tmpdir()).replace(/\\/g, "/")
+    const upperCaseBase = tmpBase.toUpperCase() + "/thincoder-antigravity-casetest/repo/lib/a.js"
+    assert.equal(normalizeAntigravityRepoPath(upperCaseBase, { cwd, disabled: true, osPlatform: "linux" }),
+      upperCaseBase, "POSIX：临时基座大小写不同不得命中干净根（外部路径必须原样返回）")
+    assert.equal(normalizeAntigravityRepoPath(upperCaseBase, { cwd, disabled: true, osPlatform: "win32" }),
+      "lib/a.js", "win32：基座大小写不同仍须归一（折叠两侧）")
+    //   ② 插件前缀大小写不同（win32 的变异腿：旧实现区分大小写 ⇒ 大写回报的干净根名漏归一）。
+    const upperPrefix = tmpBase + "/THincoder-anTigravity-casetest/repo/lib/a.js"
+    assert.equal(normalizeAntigravityRepoPath(upperPrefix, { cwd, disabled: true, osPlatform: "linux" }),
+      upperPrefix, "POSIX：干净根名大写不得命中（大小写敏感）")
+    assert.equal(normalizeAntigravityRepoPath(upperPrefix, { cwd, disabled: true, osPlatform: "win32" }),
+      "lib/a.js", "win32：大写回报的干净根名必须归一（旧实现区分大小写 ⇒ 漏归一）")
   } finally { rmTmp(cwd) }
 })
 
@@ -2828,6 +2919,53 @@ test("T49-39 预检计时器注入：--version 5s 与 agy models 15s 都经 deps
   assert.equal(mr.ok, false, "15s 到点必须判失败：" + JSON.stringify(mr))
   assert.equal(mr.code, "PROCESS_ERROR")
   assert.ok(String(mr.error).includes("超时"), "失败文本必须点名超时：" + String(mr.error))
+
+  // ③ ★ t-27 #6（t-26 代码评审 🔵 #6）：探测**超时**必须走共享 killTree（任务路径同一「杀整棵树」
+  //   口径），不得只 child.kill()。判别缝 = 注入 win32 平台面：killTree 的 win32 分支会
+  //   spawn `taskkill /PID <pid> /T /F`；旧实现直接 child.kill() ⇒ 零 taskkill 子进程 ⇒ 本腿红。
+  const killExe = mkTmp("thincoder-ag-probe-kill-")
+  try {
+    const killExeFile = join(killExe, "agy.exe")
+    writeFileSync(killExeFile, "")
+    _resetAntigravityCachesForTests()
+    const spKill = makeSpawn((args) => (args.includes("--version") ? { hang: true } : { exitCode: 0 }))
+    const fakeKill = makeFakeTimers()
+    const runKill = probeAntigravity(
+      { spawn: spKill.spawn, platform: "win32", env: { PATH: "" }, ...fakeKill.deps },
+      killExeFile,
+    )
+    await pumpUntil(() => !!fakeKill.pendingTimeout(5000), "T49-39 killTree 版本探测 5s 计时器必须出现在注入面", 2000)
+    await fakeKill.fire(fakeKill.pendingTimeout(5000))
+    const kr = await settleWithin(runKill, 5000, "T49-39 killTree 版本探测超时点火")
+    assert.equal(kr.ok, false, "5s 到点仍必须判失败：" + JSON.stringify(kr))
+    const taskkillCalls = spKill.calls.filter((c) => String(c.file).indexOf("taskkill") >= 0)
+    assert.equal(taskkillCalls.length, 1,
+      "版本探测超时必须经 killTree 走 taskkill（直接 child.kill ⇒ 零 taskkill）：" + JSON.stringify(spKill.calls.map((c) => [c.file, c.args])))
+    assert.ok(taskkillCalls[0].args.includes("/T") && taskkillCalls[0].args.includes("/F"),
+      "必须杀整棵树（/T）且强制（/F）：" + JSON.stringify(taskkillCalls[0].args))
+  } finally { rmTmp(killExe) }
+
+  // ④ 同一纪律覆盖 `agy models` 的 15s 分支（★ t-27 #6）。
+  const killExe2 = mkTmp("thincoder-ag-probe-kill2-")
+  try {
+    const killExeFile2 = join(killExe2, "agy.exe")
+    writeFileSync(killExeFile2, "")
+    _resetAntigravityCachesForTests()
+    const spModelsKill = makeSpawn((args) => (args.includes("models") ? { hang: true } : { exitCode: 0 }))
+    const fakeModelsKill = makeFakeTimers()
+    const runModelsKill = discoverAntigravityModels(
+      { spawn: spModelsKill.spawn, platform: "win32", env: { PATH: "" }, probeProxy: okProxy, config: {}, ...fakeModelsKill.deps },
+      { executable: killExeFile2, refresh: true },
+    )
+    await pumpUntil(() => !!fakeModelsKill.pendingTimeout(15000), "T49-39 killTree models 15s 计时器必须出现在注入面", 2000)
+    await fakeModelsKill.fire(fakeModelsKill.pendingTimeout(15000))
+    const mk = await settleWithin(runModelsKill, 5000, "T49-39 killTree models 超时点火")
+    assert.equal(mk.ok, false, "15s 到点仍必须判失败：" + JSON.stringify(mk))
+    assert.equal(mk.code, "PROCESS_ERROR")
+    const taskkillModels = spModelsKill.calls.filter((c) => String(c.file).indexOf("taskkill") >= 0)
+    assert.equal(taskkillModels.length, 1,
+      "agy models 超时同样必须经 killTree： " + JSON.stringify(spModelsKill.calls.map((c) => [c.file, c.args])))
+  } finally { rmTmp(killExe2) }
 })
 
 // ————————————— t-22：#4 wiring 失败兜底先 dispose —————————————
@@ -3005,6 +3143,27 @@ test("T49-43 预检入口 abort：零子进程（版本探测也不起）且不�
     "进入时即已取消 ⇒ 零子进程（旧实现会先起 agy --version 探测）：" + JSON.stringify(sp.calls.map((c) => c.args)))
   assertPreflightDiag(env, "ABORTED")
   assert.ok(String(env.diagnostics).includes("preflight(abort)"), "诊断必须点名预检入口：" + env.diagnostics)
+
+  // ★ t-27 #6（t-26 代码评审 🔵 #6）：版本探测是**异步**等待（最长 5s）——abort 在版本/模型两步
+  //   之间到达时必须**零任务子进程**、且不白建干净根（旧实现要等到工作目录准备之后才查）。
+  //   变异自证：删掉「版本之后」那次速查 ⇒ 走工作目录分支 ⇒ 诊断变成「abort 在 spawn 前到达」⇒ 本腿红。
+  _resetAntigravityCachesForTests()
+  const spMid = makeSpawn((args) => (args.includes("--version")
+    ? { events: [{ data: "1.5.24\n" }], exitDelay: 50 }
+    : { events: successEvents("mid abort should not spawn") }))
+  const ctrlMid = new AbortController()
+  const runMid = runAntigravityTask(baseDeps(spMid.spawn), {
+    taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 20000, signal: ctrlMid.signal,
+    runner: { kind: "antigravity-cli" }, config: cfg,
+  })
+  await pumpUntil(() => spMid.calls.some((c) => c.args.includes("--version")), "T49-43 版本探测必须已起", 2000)
+  ctrlMid.abort(new Error("mid abort"))
+  const envMid = await runMid
+  assert.equal(envMid.code, "ABORTED", envMid.diagnostics)
+  assert.equal(spMid.calls.filter((c) => c.args.includes("--input-format")).length, 0,
+    "版本/模型之间 abort ⇒ 零任务子进程：" + JSON.stringify(spMid.calls.map((c) => c.args)))
+  assert.ok(String(envMid.diagnostics).includes("版本探测后"),
+    "必须在版本/模型之间速查 abort（旧实现要等到工作目录之后）：" + envMid.diagnostics)
 
   // 不占并发槽：maxConcurrent=1 时紧接一次正常调用必须能准入（若在 abort 检查之前占位则会被拒）。
   const spOk = makeSpawn((args) => (args.includes("--version")
