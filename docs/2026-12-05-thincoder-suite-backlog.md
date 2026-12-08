@@ -30,7 +30,7 @@ count-marks: 项|处|条|档|值|步|腿
 ### 批 49 · antigravity CLI runner（已交付）
 
 - 需求：[2026-12-04-antigravity-runner-requirements.md](2026-12-04-antigravity-runner-requirements.md)（10 US / 10 N / R-49-1…R-49-5）
-- 设计：[2026-12-04-antigravity-runner-design.md](2026-12-04-antigravity-runner-design.md)（D1–D15 / T49-1…T49-28 / AC-1…AC-16 / R-49-1…R-49-13）
+- 设计：[2026-12-04-antigravity-runner-design.md](2026-12-04-antigravity-runner-design.md)（D1–D15 / T49-1…T49-47 / AC-1…AC-16 / R-49-1…R-49-14）
 - 范围：advisor / consult / escalate / eng_coder 四机制；只读 `--mode plan`、写默认；代理硬前置；失败诊断；改动检查；`agentsMdPolicy` 默认不读项目规则（干净根+链接，零拷贝）。
 - **已交付**（goal phase=complete，2026-12-05）：设计评审 PASS；代码评审第二轮 PASS（deepseek-flash，无阻断缺陷）；worktree 724 测试 720 过，4 条 CRLF 与主仓 HEAD 同样复现（环境既存）。余 12 条非阻断建议在 t-7；4 条 CRLF 已由用户追认（环境既存）；t-7 的 12 条已全修，第三轮代码评审 **PASS**（4 🟡 + 6 🔵 非阻断，转 t-9）；宿主回执跑主仓 cwd 的缺陷仍在 backlog 记着。
 - 完成条件：设计评审 PASS → `eng_coder` 交付 → 代码评审 PASS → worktree `node --test` 720/724（4 条既存 CRLF 豁免）→ 两档在 `docs/README.md` 登记。**已满足**。
@@ -118,6 +118,10 @@ count-marks: 项|处|条|档|值|步|腿
 | t-12 | 批 49 第四轮评审新发现 | **完成**：已合并 main（`627ff9f`）；#11 接受；第五轮 🔴/#2/#3/#4 为陈旧项 |
 | t-13 | 批 49 第五轮评审新发现 | **完成**：9 条已修并合并 main；代码评审 PASS（6 条非阻断转 t-14） |
 | t-14 | 批 49 t-13 代码评审新发现 | **完成**（6 条已修，随 0.43.1 发布） |
+| t-35 | 批 49 t-34 代码评审剩余 | **完成**：`timer.unref` 空安全 + `fin` 无 pid 不写「可能残留」（随 0.43.22 发布） |
+| t-36 | 批 49 t-35 代码评审剩余 | **完成**：代理门 adapter 侧上界 / T49-17 拆 a…e / 复位缝拆分 / 时钟统一（随 0.43.23 发布） |
+| t-37 | 批 49 收尾（t-36 之后） | **完成**：codex 版本门改显式测试缝 + 无 pid 不写残留 + 两档状态行/backlog 批 49 行/台账 §七 七行补齐（`307c948`） |
+| t-38 | 批 49 加固（codex 侧 6 条 + 文档项） | **完成条件**：错误 kind 两形态 fail-closed · idle 上下界单点 · 探测失败 30s TTL · watchdog 声明顺序 · globals 单点 · §10 矩阵到 T49-47 · backlog R-49-14；验收 = codex 200/200 + 文档闸 30/31（T4=CRLF 既存）+ 计数行同步（随 0.43.26 发布） |
 | t-8 | 收口裁决 | 已裁决 5 项（2026-12-05） |
 
 - 当前 goal：`goal-c4500155-17a4-48a4-a359-ce20683981f3` **phase=complete**（2026-12-05，revision 6）。**判据只进待绑槽**：`goal_criteria` 绑定到已存在 goal 被 store 拒绝（报「目标不存在」，工具缺陷）；`goal_verify` 已按无绑定记录路径落章 `passed`，看板仍显示「目标缺判据」。

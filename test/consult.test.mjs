@@ -2459,5 +2459,43 @@ test("批 42 AC-5：run.dispose() 永不返回 ⇒ 强制结算仍完成（diges
   }
 })
 
+// ═══ t-38 round 3 🟡 #1：池注册过滤器必须收 `{ runner: "codex-cli" }` 的**字符串简写**行 ═══
+// 病（父侧已核）：`lib/index.mjs` 的注册期池过滤器只列了 codex-app-server / antigravity-cli 两种裸串，
+// 漏掉 codex-cli ⇒ 池里只有这类行时 `pool.length === 0`，consult/escalate 工具**静默不注册**，
+// 与过滤器注释「字符串简写形态也收（归一化后语义相同）」自相矛盾（normalizeRunnerValue 与 PUT 校验
+// 都认为它是合法行）。变异方向：删掉过滤器的 `m.runner === "codex-cli"` 子句 ⇒ ① 红；
+// ② 是对照腿，证明「注册」不是恒真（空池下同一 apply 确实不注册）。
+test("池注册：只有 { runner: \"codex-cli\" } 字符串简写行时 consult_start / escalate 仍注册（空池对照不注册）", async () => {
+  const { apply } = await import("../lib/index.mjs")
+  // 注册面 fake ctx（与 b15GhostOrphanChecks 同形：effect / systemPrompt.section / tools.register / get）
+  const makeCtx = () => {
+    const registered = []
+    return {
+      registered,
+      ctx: {
+        on: () => () => { },
+        effect: (fn) => { const d = fn?.(); return () => d?.() },
+        systemPrompt: { section: () => () => { } },
+        tools: { register: (t) => { registered.push(t); return () => { } } },
+        get: () => null,
+      },
+    }
+  }
+  // ① 被测面：池里**只有**一条字符串简写行（无 provider/model——runner 行本就免 provider/model）
+  const a = makeCtx()
+  apply(a.ctx, { consultModels: [{ runner: "codex-cli" }] })
+  assert.ok(a.registered.some((t) => t.name === "consult_start"),
+    "池里只有 { runner: \"codex-cli\" } 时 consult_start 必须注册（实得: "
+      + a.registered.map((t) => t.name).join(",") + "）")
+  assert.ok(a.registered.some((t) => t.name === "escalate"),
+    "同一 `pool.length > 0` 分支的 escalate 也必须注册")
+  // ② 对照腿（自证 ① 不是恒真）：空池 ⇒ 该分支根本不执行，两个工具都不注册
+  const b = makeCtx()
+  apply(b.ctx, { consultModels: [] })
+  assert.ok(!b.registered.some((t) => t.name === "consult_start"),
+    "对照：空池不得注册 consult_start（否则 ① 无判别力）")
+  assert.ok(!b.registered.some((t) => t.name === "escalate"), "对照：空池不得注册 escalate")
+})
+
 
 

@@ -545,6 +545,15 @@ probeProxy({host, port, timeoutMs}) -> Promise<{ok, error?}>
 | T49-27 | integration | disable 下 advisor includeProjectGuide | 显式注入仍生效，不靠自动读 | 关掉注入 ⇒ 红 |
 | T49-28 | integration | antigravity 失败不触发智能回落 | 返回失败、codex 回落计数不变 | 打开回落 ⇒ 红 |
 
+**t-16…t-38 补登记的后续锚（矩阵只列到 T49-28；以下为后续批次新增/拆分的机检锚，权威计数以 `docs/test-lifecycle.md` §三 的实测格为准）**：
+
+- **拆分**：T49-14a…g · T49-15a…f · T49-17a…e · T49-21a/b/c · T49-22a…d · T49-24a…f · T49-26a…f（含 b1/b2/b3）
+- **T49-29** 代理 env 逐键一致（`ALL_PROXY`/大小写代理键同 URL；任务 / 模型发现 / 版本探测三条路径）· **T49-30** 诊断尾部配额（长 stderr + 墙钟超时下最后一条 CLI 输出与 `timeoutMs=` 存活）· **T49-31** exe 解析（`.exe` + basename 双重判定）· **T49-32** 版本探测失败 ⇒ 零任务 spawn（含注入计时器形态）
+- **T49-33** 简写标签（字符串 runner 与对象等价）· **T49-34** codex 线程槽（antigravity 行不覆盖 followup 线程）· **T49-35** budgetCap（同步墙钟取 cap）· **T49-36** idle 值域（只接受 0 或 15000..3600000，与共享常量同源）
+- **T49-37** `NO_OUTPUT`（SUCCESS + 空白 response + 无 text_delta）· **T49-38** `CLEANUP_FAILED`（保住已结算失败码 / 诊断有界 / 无 pid 不写残留）· **T49-39** 预检计时器注入（`--version` 5s 与 `agy models` 15s 走 `deps.setTimeout`）· **T49-40** wiring 抛错兜底（先 dispose 再 killTree、`phase=running(wiring)`、`tree kill failed` 可见）
+- **T49-41** 行缓冲有界（无换行超长行丢弃不 OOM）· **T49-42** stdin 异步 `error`（EPIPE）兜底监听 · **T49-43** 预检入口 abort（零子进程、不占并发槽）· **T49-44** 缓存键归一（同一 exe 的不同写法共享模型/版本缓存）
+- **T49-45** 无条目可清时不解析清扫面 · **T49-46** `deps.snapshotFs` 非对象 fail-closed · **T49-47** 模型缓存 TTL 走注入时钟
+
 **登记同步（实施必做）**：新增 `test/antigravity-runner.test.mjs` 的顶层用例数要同步 `docs/test-lifecycle.md` §三 + `test/guard-e.test.mjs` 的 T-E19 清单；计数以实测为准（既有 T-LC1/T-LC2/T-LC4 会红）。
 
 ---

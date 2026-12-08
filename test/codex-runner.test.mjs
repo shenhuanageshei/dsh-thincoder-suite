@@ -7,6 +7,17 @@
 // R6 纯断言轮（登记表 D-26，设计 §12）：十项维护处方断言——①③④⑤⑥⑦⑧⑨⑩ 各 ≥1 断言
 //（②编译级核验 = node --check + 全量绿；④ codex ok+空文本经真实 adapter 不可达——唯一 OK
 // 出口要求 text !== ""，按「两路径一致」以 dsh 行为断言 + codex 分支源级一致性断言交付）。
+// t-38（t-37 代码评审的 5 条代码面收尾 #1/#5/#6/#7/#8）：本档新增**四条**可红的回归腿
+//（L1 / L1b / L2 / L3——每条都在用例上方注明**变异方向**，删掉/改坏被测点即红）：
+//   ① L1 非 codex-cli 的**合法** runner kind 不得被静默当 codex 跑（对象形态：fail-closed + 零 spawn）；
+//   ② L1b 同一守卫的**字符串简写**面（设计档 §4.2：字符串简写等价于对象形态）——三种简写同样
+//      fail-closed + 零 spawn，"codex-cli" 简写照常跑（t-38 代码评审 round 2 🟡 #1 补的边界）；
+//   ③ L2 codex 行 idle 值域钉在共享常量 RUNNER_IDLE_MIN_MS（15000 收 / 14999 拒 / 0 拒）；
+//   ④ L3 能力探测的**失败**结果带 30s TTL（成功仍永久缓存；时钟走注入的 deps.now）。
+// **#7/#8 是结构性改动、没有行为腿**（如实登记：防御性断言只会是恒真）——#7 watchdog 声明
+// 前移到 fin 之前（`let watchdog = null` + 判空 clearTimeout，消除 TDZ 隐患）；#8 globals 由
+// runCodexTask 解析一次并以第三参传入 runCodexTaskInner（一处真相）。两者的验收 = 实读 + 既有
+// 套件保持全绿（由宿主执行）。
 process.env.DSH_HOME = ""
 import { test } from "node:test"
 import assert from "node:assert/strict"
@@ -19,6 +30,8 @@ import {
   buildCodexArgs, resolveExecutableFile, runCodexTask, discoverCodexModels, codexRowLabel, sweepStaleCodexTempDirs,
   // 批 46（FR-1）：统一失败信封的单点 helper（设计档 docs/2026-11-07-failure-diagnostics-design.md §五）
   failureDetail,
+  // t-38（t-37 代码评审 #5/#6）：共享 idle 下界常量 + 能力探测的失败 TTL（注入 deps.now）
+  RUNNER_IDLE_MIN_MS, ANTIGRAVITY_IDLE_MIN_MS, probeCodex,
 } from "../lib/codex-adapter.mjs"
 // 批 40（台账 t-7）：Windows 系统代理继承（设计档 docs/2026-10-18-codex-system-proxy-design.md §八 T-P1…T-P4）
 import {
@@ -4721,8 +4734,9 @@ test("R6 ⑧⑨⑩(D-26): dsh 后台兜底超时信封 ABORTED 触发回滚指�
 
   // ⑨：escalate codex jobs reject 分支 codexThreads.delete（与失败分支对称）——
   //   成功交付保存线程 → followup 派发后 runCodexTask reject（poisoned config 的 maxConcurrent
-  //   getter 第 2 次被 resolveCodexCliGlobals 访问时抛错：第 1 次 = runCodexTask 准入 :527，
-  //   第 2 次 = runCodexTaskInner :550）→ done 链 reject 分支清线程 → 再次 followup 报「无线程」
+  //   getter 在 resolveCodexCliGlobals 访问时**首次**即抛错：★ t-38 #8 已把 globals 解析收成
+  //   runCodexTask 单点一次，旧实现会在 inner 再解析一遍——本夹具当年正靠那第 2 次访问触发）
+  //   → done 链 reject 分支清线程 → 再次 followup 报「无线程」
   const spawn9 = fakeSpawnFactory((args) => {
     if (args.includes("--version")) return probeScript(args)
     return { events: [{ data: JSON.stringify({ type: "thread.started", thread_id: "r6-esc-tid" }) + "\n" }], exitCode: 0, outText: "first delivery\n\nTouched files: none" }
@@ -4741,7 +4755,7 @@ test("R6 ⑧⑨⑩(D-26): dsh 后台兜底超时信封 ABORTED 触发回滚指�
     consultModels: [{ runner: { kind: "codex-cli", model: "codex-model-a", timeoutMs: 900000 } }],
     codexCli: {
       executable: process.execPath,
-      get maxConcurrent() { if (++mcAccess >= 2) throw new Error("boom-r6"); return undefined },
+      get maxConcurrent() { if (++mcAccess >= 1) throw new Error("boom-r6"); return undefined },
     },
   }
   const { jobs: jobs9b, specs: specs9b } = fakeJobsFactory()
@@ -5903,4 +5917,143 @@ test("批49 runner: antigravity-cli kind 接受；codex 专属字段丢弃 + war
   assert.equal(normalizeRunnerValue({ kind: "antigravity-cli", timeoutMs: 5 }).ok, false)
   assert.equal(normalizeRunnerValue({ kind: "antigravity-cli", idleTimeoutMs: 1 }).ok, false, "idle 非 0 时下限 15000")
   assert.ok(CODEX_RUNNER_VALUE_HINT.includes("antigravity-cli"), "合法集提示串同批同步")
+})
+
+// ————————————— t-38（t-37 代码评审的 5 条代码面收尾）：L1 / L1b / L2 / L3 —————————————
+// #7（watchdog 前移）与 #8（globals 单点解析）是**结构性**改动：没有行为腿——`fin` 的 TDZ 路径在旧
+// 实现下不可达（新增早退才会触发），「globals 只解析一次」也没有可黑盒观测的对外差异。两者按实读
+// 登记（见档首注释与 docs/test-lifecycle.md §七），验收 = 既有套件全绿（由宿主执行）。
+
+// L1（变异方向：删掉 runCodexTaskInner 的非 codex kind 守卫 ⇒ 本腿的调用**静默用 codex 默认值真的跑起来**
+// ⇒ spawn 计数 1、diagnostics 不含 kind、code 不再是 RUNNER_UNAVAILABLE ⇒ 三条断言同时红）。
+test("t-38 #1 runCodexTask: 合法但非 codex 的 runner kind ⇒ RUNNER_UNAVAILABLE + 零 spawn（不静默降级）", async () => {
+  // 三个**合法** kind（闭集见 CODEX_RUNNER_KINDS）：误路由到 codex 通道时必须显形，而不是拿 codex 缺省跑。
+  for (const kind of ["antigravity-cli", "codex-app-server", "dsh"]) {
+    let spawnCalls = 0
+    const spawn = () => { spawnCalls++; throw new Error("非 codex kind 不得起子进程：" + kind) }
+    const env = await runCodexTask(baseDeps(spawn), {
+      taskText: "hi", cwd: tmpdir(), sandbox: "read-only",
+      runner: { kind, model: "irrelevant-model" }, globals: GLOBALS,
+    })
+    assert.equal(env.ok, false, kind + " ⇒ 必须 fail-closed（ok:false），实得 " + env.ok)
+    assert.equal(env.code, "RUNNER_UNAVAILABLE", kind + " ⇒ RUNNER_UNAVAILABLE，实得 " + env.code)
+    assert.ok(env.diagnostics.includes(kind), kind + " ⇒ 诊断必须点名收到的 kind：" + JSON.stringify(env.diagnostics))
+    // ★ t-38 round 3 🔵 #6：人话这半边也必须指向真因（kind 误路由），不得照抄「检查 exe/版本」。
+    //   变异方向：删掉 runCodexTaskInner 的显式 userMessage 覆盖 ⇒ 回落到 emptyEnvelope 的按 code 缺省
+    //   「codex runner 不可用——检查 codexCli.executable 与 codex 版本」⇒ 下面第二条断言红。
+    assert.ok(env.userMessage.includes("误路由") && env.userMessage.includes(kind),
+      kind + " ⇒ 人话必须点名「误路由」与收到的 kind：" + JSON.stringify(env.userMessage))
+    assert.ok(!env.userMessage.includes("检查 codexCli.executable"),
+      kind + " ⇒ 人话不得把排查方向指向 exe/版本：" + JSON.stringify(env.userMessage))
+    assert.equal(spawnCalls, 0, kind + " ⇒ 零子进程（探测子进程也不得启动）")
+  }
+  // 缺省面逐字不变（B1 零变化）：runner 缺省（undefined）仍按 codex-cli 跑通。
+  const spawnOk = fakeSpawnFactory((args) => args.includes("--version") ? probeScript(args) : { events: [], exitCode: 0, outText: "DEFAULT-KIND-OK" })
+  const envOk = await runCodexTask(baseDeps(spawnOk), { taskText: "hi", cwd: tmpdir(), sandbox: "read-only", globals: GLOBALS })
+  assert.equal(envOk.code, "OK", "runner 缺省（undefined）仍走 codex-cli（缺省面零变化）")
+  assert.equal(envOk.text, "DEFAULT-KIND-OK")
+})
+
+// L1b（★ t-38 代码评审 round 2 🟡 #1：同一守卫的**字符串简写**面——设计档 §4.2 规定
+// `"antigravity-cli"` 等价于 `{ kind: "antigravity-cli" }`，而旧实现只读对象形态的 kind ⇒ 字符串形态
+// 落到「闭集外的畸形值 ⇒ 沿用缺省」分支，被**静默当成 codex-cli 真的跑起来**。
+// 变异方向：删掉 `resolveCodexRunnerForTask` 里的 `typeof runner === "string" ? { kind: runner } : runner`
+// 归一 ⇒ 下面三个字符串 kind 的 spawn 计数变 1、code 不再是 RUNNER_UNAVAILABLE、诊断不含 kind
+// ⇒ 三条断言同时红；把 "codex-cli" 也一并拒掉（归一写坏成无条件 fail-closed）⇒ 反侧腿红。）
+test("t-38 #1b runCodexTask: 字符串简写 runner 与对象同判——非 codex-cli 简写 fail-closed + 零 spawn；\"codex-cli\" 简写照常跑", async () => {
+  for (const kind of ["antigravity-cli", "codex-app-server", "dsh"]) {
+    let spawnCalls = 0
+    const spawn = () => { spawnCalls++; throw new Error("非 codex-cli 字符串 kind 不得起子进程：" + kind) }
+    const env = await runCodexTask(baseDeps(spawn), {
+      taskText: "hi", cwd: tmpdir(), sandbox: "read-only", runner: kind, globals: GLOBALS,
+    })
+    assert.equal(env.ok, false, kind + "（字符串简写）⇒ 必须 fail-closed（ok:false），实得 " + env.ok)
+    assert.equal(env.code, "RUNNER_UNAVAILABLE", kind + "（字符串简写）⇒ RUNNER_UNAVAILABLE，实得 " + env.code)
+    assert.ok(env.diagnostics.includes(kind), kind + "（字符串简写）⇒ 诊断必须点名收到的 kind：" + JSON.stringify(env.diagnostics))
+    assert.ok(env.userMessage.includes("误路由") && env.userMessage.includes(kind),
+      kind + "（字符串简写）⇒ 人话必须点名「误路由」与收到的 kind：" + JSON.stringify(env.userMessage))
+    assert.equal(spawnCalls, 0, kind + "（字符串简写）⇒ 零子进程（探测子进程也不得启动）")
+  }
+  // ★ t-38 round 3 🔵 #5 负控：字符串归一必须**先 trim 再判 kind**（与 normalizeRunnerValue 的字符串分支
+  //   同口径）。变异方向：去掉 resolveCodexRunnerForTask 里的 .trim() ⇒ 带空白值落进「闭集外 ⇒ 沿用缺省」，
+  //   被静默当成 codex-cli 真的跑起来 ⇒ spawn 计数 1、code 不再是 RUNNER_UNAVAILABLE ⇒ 下面断言全红。
+  for (const padded of [" antigravity-cli ", "\tantigravity-cli\n"]) {
+    let spawnCalls = 0
+    const spawn = () => { spawnCalls++; throw new Error("带空白/换行的字符串 kind 不得起子进程：" + JSON.stringify(padded)) }
+    const env = await runCodexTask(baseDeps(spawn), {
+      taskText: "hi", cwd: tmpdir(), sandbox: "read-only", runner: padded, globals: GLOBALS,
+    })
+    assert.equal(env.ok, false, JSON.stringify(padded) + " ⇒ 必须 fail-closed（trim 后再判 kind），实得 " + env.ok)
+    assert.equal(env.code, "RUNNER_UNAVAILABLE", JSON.stringify(padded) + " ⇒ RUNNER_UNAVAILABLE，实得 " + env.code)
+    assert.ok(env.userMessage.includes("误路由"), JSON.stringify(padded) + " ⇒ 人话必须点名误路由：" + JSON.stringify(env.userMessage))
+    assert.equal(spawnCalls, 0, JSON.stringify(padded) + " ⇒ 零子进程（trim 前的旧实现会把它静默当 codex-cli 起进程）")
+  }
+  // 反侧（钉住归一不得过度收窄）：合法缺省 kind 的**字符串简写**必须仍走 codex 通道并跑通。
+  const spawnOk = fakeSpawnFactory((args) => args.includes("--version") ? probeScript(args) : { events: [], exitCode: 0, outText: "STRING-KIND-OK" })
+  const envOk = await runCodexTask(baseDeps(spawnOk), { taskText: "hi", cwd: tmpdir(), sandbox: "read-only", runner: "codex-cli", globals: GLOBALS })
+  assert.equal(envOk.code, "OK", "字符串简写 \"codex-cli\" 仍走 codex 通道（实得 " + envOk.code + "）")
+  assert.equal(envOk.text, "STRING-KIND-OK")
+})
+
+// L2（变异方向：把 codex 行校验的共享常量换回**另一数值的**内联字面量——例如 RUNNER_IDLE_MIN_MS 改 10000
+// 而下界仍写 15000、或下界写 12000 而常量仍 15000——边界两侧至少一侧翻转 ⇒ 本腿红）。
+test("t-38 #5 codex 行 idle 值域钉在共享常量 RUNNER_IDLE_MIN_MS（15000 收 / 14999 拒 / 0 拒 + 别名同一数值）", () => {
+  assert.equal(RUNNER_IDLE_MIN_MS, 15000, "共享下界的数值（设计档 §4.1）")
+  assert.equal(ANTIGRAVITY_IDLE_MIN_MS, RUNNER_IDLE_MIN_MS, "★ antigravity 下界必须是共享常量的**别名**（同一数值，不是第二份字面量）")
+  // codex 行：下界**收**（且原样保留）
+  const atMin = normalizeRunnerValue({ kind: "codex-cli", idleTimeoutMs: RUNNER_IDLE_MIN_MS })
+  assert.equal(atMin.ok, true, "下界值必须被接受（实得 errors: " + JSON.stringify(atMin.errors ?? []) + "）")
+  assert.equal(atMin.runner.idleTimeoutMs, RUNNER_IDLE_MIN_MS)
+  // codex 行：下界 - 1 **拒**，且报错串与谓词同源（点名同一个数值）
+  const belowMin = normalizeRunnerValue({ kind: "codex-cli", idleTimeoutMs: RUNNER_IDLE_MIN_MS - 1 })
+  assert.equal(belowMin.ok, false, "下界 - 1 必须被拒绝")
+  assert.ok(belowMin.errors[0].includes(String(RUNNER_IDLE_MIN_MS)),
+    "报错串必须引用共享常量（谓词与文案同源）：" + JSON.stringify(belowMin.errors[0]))
+  // codex 行：0 **拒**（0 = 关只是 antigravity 行的语义，codex 行不继承）
+  assert.equal(normalizeRunnerValue({ kind: "codex-cli", idleTimeoutMs: 0 }).ok, false, "codex 行不允许 idle 0")
+})
+
+// L3（变异方向：失败结果**不带 TTL** 地永久缓存 ⇒ 第三次调用永不重探 ⇒ probeSpawns 停在 1、r3.ok 恒 false ⇒ 红；
+// 反侧：若把**成功**也按 TTL 过期 ⇒ 第四次调用会重探（spawn 计数 3）⇒ 红的也是它）。
+test("t-38 #6 probeCodex: 失败缓存带 30s TTL（10s 内命中缓存不重探 / 31s 后重探并翻绿 / 成功永久缓存）", async () => {
+  // 独立可执行文件路径：探测缓存按 executable 键控，不能复用 process.execPath（其它用例已把它缓存成成功）。
+  const dir = mkdtempSync(join(tmpdir(), "codex-probe-ttl-"))
+  const exe = join(dir, "codex-fake.exe")
+  writeFileSync(exe, "")
+  const T0 = 1_000_000
+  let probeSpawns = 0
+  const spawn = () => {
+    probeSpawns++
+    const n = probeSpawns
+    const child = new EventEmitter()
+    child.pid = 5150
+    child.stdout = new EventEmitter()
+    child.stderr = new EventEmitter()
+    setImmediate(() => {
+      if (n === 1) child.emit("exit", 1) // t0：一次瞬时失败（无版本输出）
+      else { child.stdout.emit("data", Buffer.from("codex-cli 9.9.9\n")); child.emit("exit", 0) }
+    })
+    return child
+  }
+  const depsAt = (t) => ({ spawn, platform: "win32", env: {}, now: () => t })
+  try {
+    const r1 = await probeCodex(depsAt(T0), exe)
+    assert.equal(r1.ok, false, "t0 探测失败（夹具：exit 1 且无版本串）")
+    assert.equal(probeSpawns, 1)
+    // 10s 后：失败缓存仍新鲜 ⇒ 命中缓存、**不重生**探测子进程、仍报失败。
+    const r2 = await probeCodex(depsAt(T0 + 10_000), exe)
+    assert.equal(r2.ok, false, "10s 内仍是缓存里的失败")
+    assert.equal(probeSpawns, 1, "★ 缓存命中 ⇒ 不得重生探测（永久缓存失败的旧实现此处也绿，下一行才分叉）")
+    // 31s 后：失败缓存过期 ⇒ 重探一次；这一次探测成功 ⇒ 翻绿（瞬时失败不得砖死进程生命周期）。
+    const r3 = await probeCodex(depsAt(T0 + 31_000), exe)
+    assert.equal(r3.ok, true, "★ 31s 后失败缓存过期 ⇒ 重探，本次成功")
+    assert.equal(r3.version, "9.9.9")
+    assert.equal(probeSpawns, 2, "★ 过期 ⇒ 恰重生一次探测")
+    // 成功永久缓存：时间再推进一天也不重探（变异方向的反侧：给成功也加 TTL ⇒ spawn 计数 3）。
+    const r4 = await probeCodex(depsAt(T0 + 86_400_000), exe)
+    assert.equal(r4.ok, true)
+    assert.equal(probeSpawns, 2, "成功结果永久缓存（不随时间过期）")
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
