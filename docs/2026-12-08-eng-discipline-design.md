@@ -206,4 +206,26 @@ flowchart TD
 | 4 | 🔵 | §十一 未登记「硬闸谓词住 `lib/planning-card.mjs`」这一落点 | **已登记**：见本表；谓词与其他两面共用 `hasRealCheck` 判据 |
 | 5 | 🔵 | 软门判据本批收紧（占位 check ⇒ 警告），而 N-5 要求非三条路径逐字不变 | **已登记**：行为等价性靠「占位常量是本批新引入的全等串、旧台账不可能命中」成立；已在 CHANGELOG 显式写明该耦合 |
 
+
+**宿主独立变异复核（2026-12-08，父会话执行，非子代理自报）**
+
+| 锚 | 变异手法 | 结果 |
+|---|---|---|
+| **AG-10** | 把 `lib/index.mjs:1745` 的 `engDispatchGate(...)` 调用改成 `null` | AG-10 两条腿（端到端 + 读面失败）**红**；还原后 12/12 绿 |
+| **AG-11 / 11b / 11c** | 把 `lib/consult.mjs:217` 的变更段条件改成 `if (false)` | 三条腿**同时红**；还原后 12/12 绿 |
+| **AG-9 / AG-12** | 去掉 `lib/eng.mjs:227` 的幂等主判据 | AG-9/AG-12 与 AG-9 接线腿**红**；还原后 12/12 绿 |
+
+> 结论：本批三条核心锚**都能被变异打红**，不是恒真腿。
+
+**CHANGELOG 声称 vs 代码实测（2026-12-08 父侧核对）**
+
+| 声称 | 实测落点 | 判定 |
+|---|---|---|
+| 「进入工程模式 ⇒ 台账自动多一条骨架单」 | `lib/index.mjs:1664-1672`：`engineeringToggle` 后**仅在 `action==="enter"`** 调 `engEnterTaskNote(agent)` 并把返回文本追加到回执；helper 在 `lib/eng.mjs:257` | ✅ 成立（`exit` 与恢复路径不建单，与 §九 一致） |
+| 「没写实 check ⇒ 派 eng_coder 直接被拒」 | `lib/index.mjs:1745` 的 `engDispatchGate(...)` 位于派发前 | ✅ 成立 |
+| 「会诊期间工作区改动 ⇒ digest 点名」 | `lib/consult.mjs:217` 读取 `session.workspaceChange` 合成段 | ✅ 成立 |
+| 「无变化不出现该段」 | 同上，条件为**非空字符串才 push** | ✅ 成立 |
+| 计数 **838/838** | 交付期实测 838/838 | ✅ 成立 |
+
+> 发现过程留痕：本轮第一次 grep 只搜 `ensureEngTask` 与 `engDispatchGate`，**误以为「自动建单没接线」**；实际接线点是 `engEnterTaskNote`（`lib/index.mjs:1671`）。**按名字搜不到 ≠ 不存在** —— 否定结论前必须换成「按行为搜」。
 **硬闸谓词落点**：`lib/planning-card.mjs`（`hasRealCheck` + `engDispatchGate`），与软门、便签三面共用同一判据 —— 这是**刻意**的单一判据来源，常量本身住 `lib/tool-tasks.mjs`。
