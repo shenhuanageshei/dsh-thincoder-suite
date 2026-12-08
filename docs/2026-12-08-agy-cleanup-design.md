@@ -5,7 +5,7 @@ count-marks: 项|处|条|档
 -->
 
 - **日期**：2026-12-08
-- **状态**：待评审
+- **状态**：已通过设计评审（2026-12-09）；已交付实施，待 `v0.43.26` 发版
 - **批次**：批 54（此前 `v0.43.24` 记作批 53、`v0.43.25` 记作批 50，**编号曾倒挂**；本批取 54 以避免继续倒挂，历史编号不回溯改）
 - **需求档**：[2026-12-08-agy-cleanup-requirements.md](./2026-12-08-agy-cleanup-requirements.md)
 
@@ -49,7 +49,7 @@ count-marks: 项|处|条|档
 
 **D3 — 失败信封补变更段（只补读数，不改判据）**
 
-- 做法：`settleFailureEnvelope` 内 try 一次 `safeDescribeWorkspaceChange(...)`（本批新增的**不抛**包装，内部调用既有 `describeWorkspaceChangeFor`），有变化则追加与成功面**同格式**的段落；取不到（无快照/非 git）则写「无法检测」。
+- 做法（**与实现一致**：`lib/consult.mjs` 的 `failureWorkspaceChange(session)`，不新起子进程）：判据三条 —— ① `session.workspaceChange` 已写入且非空 ⇒ **原样复用**（与成功面同格式）；② 已写入 `null` ⇒ 那是「无变化」⇒ **不出段**；③ 未写入（崩溃早于双读数 / 无 before 快照）⇒ 如实写「无法检测」+ 检测范围说明。
 - 为什么：批 50 的立论是「该段记录副作用，与成功与否无关」；崩溃正是最需要知道「刚刚动了什么」的时刻。
 - 否决：**B5 用 `before` 快照直接 `git status` 现算**（崩溃路径最脆弱，正是要避免再起子进程的地方）——改用**已捕获的 before 与缓存读数**，取不到就如实写。
 
@@ -80,10 +80,14 @@ async function runReadOnlyAntigravityTask(o) {
   const rt = resolveAntigravityRuntime(o.config ?? {}, o.override)   // o.override：行级覆盖（runner 里显式指定的 exe/model），可空
 }
 
-/** D3：失败信封补读数 @post 有变化则含变更段；取不到写「无法检测」 */
-async function settleFailureEnvelope(session, err) {
-  const change = await safeDescribeWorkspaceChange(session)   // 不抛
-  return renderFailure(err, change)
+/** D3：失败信封补读数（实现名 = failureWorkspaceChange）@post 永不抛；null = 无变化不出段 */
+function failureWorkspaceChange(session) {
+  try {
+    const recorded = session?.workspaceChange
+    if (recorded === null) return null                     // ② 无变化 ⇒ 不出段
+    if (typeof recorded === "string" && recorded !== "") return recorded   // ① 复用成功面同格式读数
+    return "[workspace change] 无法检测（③ 崩溃早于双读数 / 无 before 快照）"
+  } catch (e) { return "[workspace change] 无法检测（读数异常：" + String(e?.message ?? e) + "）" }
 }
 ```
 
