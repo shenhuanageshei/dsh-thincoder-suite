@@ -180,8 +180,6 @@ import {
   normalizeAntigravityRepoPath,
   // 第四轮修复（🔵 #12）：PUT 面数值边界必须与 adapter 常量同源（一致性腿直接引用它们）。
   ANTIGRAVITY_PROXY_PROBE_MIN_MS, ANTIGRAVITY_PROXY_PROBE_MAX_MS, ANTIGRAVITY_PROXY_PROBE_DEFAULT_MS,
-  // t-23 #4：版本探测的缺省代理地址必须与配置缺省同源（不继承宿主 env）。
-  ANTIGRAVITY_PROXY_URL_DEFAULT,
   ANTIGRAVITY_TIMEOUT_MIN_MS, ANTIGRAVITY_TIMEOUT_MAX_MS,
   ANTIGRAVITY_IDLE_MIN_MS, ANTIGRAVITY_MAX_CONCURRENT_MIN, ANTIGRAVITY_MAX_CONCURRENT_MAX,
   // t-16 #9 / #11：结果宽限常量（假计时器腿点名点火）+ idle 值域谓词（唯一权威的单元腿）。
@@ -665,7 +663,7 @@ test("T49-3 代理不可达 ⇒ PROXY_UNREACHABLE、零任务 spawn", async () =
     const sp = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : successEvents("should-not-run")))
     const env = await runAntigravityTask(
       { spawn: sp.spawn, platform: process.platform, env: { PATH: "" }, probeProxy: async () => ({ ok: false, error: "ECONNREFUSED" }) },
-      { taskText: "x", cwd: exe.dir, mode: "plan", timeoutMs: 5000, runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: exe.file, proxyProbeTimeoutMs: 200 } } },
+      { taskText: "x", cwd: exe.dir, mode: "plan", timeoutMs: 5000, runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: exe.file, proxyProbeTimeoutMs: 200 } } },
     )
     assert.equal(env.code, "PROXY_UNREACHABLE")
     assert.equal(env.ok, false)
@@ -702,7 +700,7 @@ test("T49-3 代理不可达 ⇒ PROXY_UNREACHABLE、零任务 spawn", async () =
         spawn: spThrow.spawn, platform: process.platform, env: { PATH: "" },
         probeProxy: async () => { throw new Error("probe boom 42") },
       },
-      { taskText: "x", cwd: exe.dir, mode: "plan", timeoutMs: 5000, runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: exe.file } } },
+      { taskText: "x", cwd: exe.dir, mode: "plan", timeoutMs: 5000, runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: exe.file } } },
     )
     assert.equal(envThrow.ok, false, "探活抛错不得判成功")
     assert.equal(envThrow.code, "PROXY_UNREACHABLE", "探活抛错 = 代理门失败（不得让 Promise reject）：" + envThrow.code)
@@ -724,7 +722,7 @@ test("T49-3 代理不可达 ⇒ PROXY_UNREACHABLE、零任务 spawn", async () =
         spawn: spGate.spawn, platform: process.platform, env: { PATH: "" },
         probeProxy: async (a) => { probeArgs = a; return { ok: false, error: "ECONNREFUSED" } },
       },
-      { taskText: "x", cwd: exe.dir, mode: "plan", timeoutMs: 5000, runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: exe.file, proxyProbeTimeoutMs: 200 } } },
+      { taskText: "x", cwd: exe.dir, mode: "plan", timeoutMs: 5000, runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: exe.file, proxyProbeTimeoutMs: 200 } } },
     )
     assert.equal(envGate.code, "PROXY_UNREACHABLE")
     assert.ok(probeArgs, "代理门必须真的探活（零子进程承诺的前提）")
@@ -750,7 +748,7 @@ test("T49-3 代理不可达 ⇒ PROXY_UNREACHABLE、零任务 spawn", async () =
       },
       {
         taskText: "x", cwd: exe.dir, mode: "plan", timeoutMs: 5000, runner: { kind: "antigravity-cli" },
-        config: { antigravityCli: { executable: exe.file, proxyProbeTimeoutMs: 200 } },
+        config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: exe.file, proxyProbeTimeoutMs: 200 } },
       },
     )
     await pumpUntil(() => !!fakeGate.pendingTimeout(200),
@@ -778,7 +776,7 @@ test("T49-4 版本探测失败 ⇒ RUNNER_UNAVAILABLE、零任务 spawn", async 
     const sp = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "boom" }], exitCode: 1 } : successEvents("nope")))
     const env = await runAntigravityTask(
       { spawn: sp.spawn, platform: process.platform, env: { PATH: "" }, probeProxy: okProxy },
-      { taskText: "x", cwd: exe.dir, mode: "plan", timeoutMs: 5000, runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: exe.file } } },
+      { taskText: "x", cwd: exe.dir, mode: "plan", timeoutMs: 5000, runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: exe.file } } },
     )
     assert.equal(env.code, "RUNNER_UNAVAILABLE")
     assert.equal(sp.calls.filter((c) => c.args.includes("--input-format")).length, 0, "版本探测失败 ⇒ 不得起任务子进程")
@@ -794,7 +792,7 @@ test("T49-4 版本探测失败 ⇒ RUNNER_UNAVAILABLE、零任务 spawn", async 
       runner: { kind: "antigravity-cli" },
       // 不存在的**带分隔符**路径 ⇒ resolveExecutableFile 返回 null（裸名在非 win32 下会原样返回，
       // 那个分支要到 spawn 才失败，不属于「可执行解析失败」）
-      config: { antigravityCli: { executable: exe.file.replace(/\\/g, "/") + ".nope" } },
+      config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: exe.file.replace(/\\/g, "/") + ".nope" } },
     })
     assert.equal(envExe.code, "RUNNER_UNAVAILABLE", envExe.diagnostics)
     assertPreflightDiag(envExe, "RUNNER_UNAVAILABLE(executable)")
@@ -813,7 +811,7 @@ test("T49-4 版本探测失败 ⇒ RUNNER_UNAVAILABLE、零任务 spawn", async 
     try {
       brokenEnv = await runAntigravityTask(
         { spawn: brokenSpawn, platform: process.platform, env: { PATH: "" }, probeProxy: okProxy },
-        { taskText: "x", cwd: exe.dir, mode: "plan", timeoutMs: 5000, runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: exe.file } } },
+        { taskText: "x", cwd: exe.dir, mode: "plan", timeoutMs: 5000, runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: exe.file } } },
       )
     } catch (e) { brokenReject = e }
     assert.equal(brokenReject, null,
@@ -855,7 +853,7 @@ test("T49-5 只读 argv 含 --mode plan；写 argv 不含 --mode；两种模式�
     const sp = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : { events: successEvents("ok") }))
     const env = await runAntigravityTask(baseDeps(sp.spawn), {
       taskText: "x", cwd: tmpdir(), mode: "write", timeoutMs: 5000,
-      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy", effort } },
+      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy", effort } },
     })
     return { env, task: sp.calls.find((c) => c.args.includes("--input-format")) }
   }
@@ -875,7 +873,7 @@ test("T49-5 只读 argv 含 --mode plan；写 argv 不含 --mode；两种模式�
   const spPreflightOff = makeSpawn(() => ({}))
   const preflightOff = await runAntigravityTask(baseDeps(spPreflightOff.spawn), {
     taskText: "x", cwd: tmpdir(), mode: "readonly", timeoutMs: 5000,
-    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy", effort: "off" } },
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy", effort: "off" } },
   })
   assert.equal(preflightOff.code, "INVALID_MODE")
   assert.ok(String(preflightOff.diagnostics).includes("effortNote=" + ANTIGRAVITY_EFFORT_OFF_NOTE),
@@ -890,7 +888,7 @@ test("T49-5 只读 argv 含 --mode plan；写 argv 不含 --mode；两种模式�
     const sp = makeSpawn(() => ({}))
     const env = await runAntigravityTask(baseDeps(sp.spawn), {
       taskText: "x", cwd: exe.dir, mode: "readonly", timeoutMs: 5000,
-      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: exe.file } },
+      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: exe.file } },
     })
     assert.equal(env.ok, false)
     assert.equal(env.code, "INVALID_MODE", "未知 mode 必须给固定错误码：" + env.code)
@@ -916,7 +914,7 @@ test("T49-6 stdin 单行 NDJSON 形态（event/message.role/content）+ >32K 端
   const sp = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : { events: successEvents("long-ok") }))
   const env = await runAntigravityTask(baseDeps(sp.spawn), {
     taskText: longBody, cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
-    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
   })
   assert.equal(env.ok, true, "超长任务必须能完成：" + env.code + " " + env.diagnostics)
   assert.equal(env.text, "long-ok")
@@ -936,7 +934,7 @@ test("T49-7 result SUCCESS ⇒ text / usage / conversationId / numTurns", async 
   const sp = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : { events: successEvents("final answer") }))
   const env = await runAntigravityTask(baseDeps(sp.spawn), {
     taskText: "do it", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
-    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
   })
   assert.equal(env.code, "OK")
   assert.equal(env.ok, true)
@@ -964,7 +962,7 @@ test("T49-7 result SUCCESS ⇒ text / usage / conversationId / numTurns", async 
   const spW = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : { events: successEvents("   ") }))
   const envW = await runAntigravityTask(baseDeps(spW.spawn), {
     taskText: "do it", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
-    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
   })
   assert.equal(envW.ok, true, "response 纯空白 + 有 text_delta ⇒ 成功（不是 NO_OUTPUT）：" + envW.code)
   assert.equal(envW.text, "partial", "必须回落到 text_delta 累积文本")
@@ -981,7 +979,7 @@ test("T49-7 result SUCCESS ⇒ text / usage / conversationId / numTurns", async 
     }))
   const envLate = await runAntigravityTask(baseDeps(spLate.spawn), {
     taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
-    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
   })
   assert.equal(envLate.code, "OK", "exit 后到达的 result 必须仍被结算：" + envLate.code + " " + envLate.diagnostics)
   assert.equal(envLate.text, "late result")
@@ -998,7 +996,7 @@ test("T49-7 result SUCCESS ⇒ text / usage / conversationId / numTurns", async 
   const graceFake = makeFakeTimers()
   const runNoExit = runAntigravityTask(baseDeps(spNoExit.spawn, { ...graceFake.deps }), {
     taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 60000,
-    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
   })
   await pumpUntil(() => !!graceFake.pendingTimeout(ANTIGRAVITY_RESULT_SETTLE_GRACE_MS), "T49-7 result 宽限定时器已武装")
   assert.ok(graceFake.pendingTimeout(60000), "墙钟定时器仍须在（宽限只负责「result 后不退出」）")
@@ -1034,7 +1032,7 @@ test("T49-29 代理 env：ALL_PROXY/all_proxy 清除 + 大小写形态同 URL（
   const sp = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : { events: successEvents("ok") }))
   const env = await runAntigravityTask(baseDeps(sp.spawn, { env: hostile }), {
     taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
-    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
   })
   assert.equal(env.code, "OK", env.diagnostics)
   assertProxyEnv(sp.calls.find((c) => c.args.includes("--input-format")).options.env, "任务路径")
@@ -1042,9 +1040,10 @@ test("T49-29 代理 env：ALL_PROXY/all_proxy 清除 + 大小写形态同 URL（
   // 模型发现（agy models）与任务同一条构造 —— 旧实现只有大写覆写，本腿对小写/ALL_PROXY 必红。
   _resetAntigravityCachesForTests()
   const spModels = makeSpawn(() => ({ events: [{ data: "m1\tModel One\n" }] }))
+  // ★ 批 53（D3）：模型发现同样**代理必配**——夹具补上 proxyUrl（未配 ⇒ PROXY_NOT_CONFIGURED）。
   const found = await discoverAntigravityModels(
-    { spawn: spModels.spawn, platform: "linux", env: hostile, probeProxy: okProxy, config: {} },
-    { executable: "agy", refresh: true },
+    { spawn: spModels.spawn, platform: "linux", env: hostile, probeProxy: okProxy, config: { antigravityCli: { proxyUrl } } },
+    { proxyUrl: "http://127.0.0.1:7897", executable: "agy", refresh: true },
   )
   assert.equal(found.ok, true, JSON.stringify(found))
   const modelsCall = spModels.calls.find((c) => c.args.includes("models"))
@@ -1063,14 +1062,21 @@ test("T49-29 代理 env：ALL_PROXY/all_proxy 清除 + 大小写形态同 URL（
   assertProxyEnv(verCall.options.env, "版本探测路径", explicitProxy)
   assert.equal(verCall.options.env.PATH, "", "env 构造只动代理键，其它宿主变量原样保留")
 
-  // 未给 proxyUrl 时不得回落到宿主 env（旧实现正是把宿主键全量摊开）——取配置缺省值。
+  // ★ 修复轮 #3（第 1 轮代码评审 🟡 #3）：未给 proxyUrl 时**不得回落到任何内置代理**——旧实现
+  //   回落 127.0.0.1:7897（D3 的同一承诺被第三条子进程破坏：漏传 proxyUrl 的新调用点会静默构造
+  //   用户没配过的代理）。当前语义 = **只清不设**：宿主残留的代理键仍全部删除，但不写入任何地址。
   _resetAntigravityCachesForTests()
   const spVerDefault = makeSpawn(() => ({ events: [{ data: "1.5.24\n" }] }))
   const vpDefault = await probeAntigravity({ spawn: spVerDefault.spawn, platform: "linux", env: hostile }, "agy")
   assert.equal(vpDefault.ok, true, JSON.stringify(vpDefault))
   const verDefaultCall = spVerDefault.calls.find((c) => c.args.includes("--version"))
   assert.ok(verDefaultCall, "版本探测子进程必须存在（缺省 proxyUrl 分支）")
-  assertProxyEnv(verDefaultCall.options.env, "版本探测路径（缺省 proxyUrl）", ANTIGRAVITY_PROXY_URL_DEFAULT)
+  const defaultEnv = verDefaultCall.options.env
+  for (const key of ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"]) {
+    assert.equal(defaultEnv[key], undefined,
+      "缺省 proxyUrl 不得设置任何代理键（回落 127.0.0.1:7897 ⇒ 本腿红）：" + key + "=" + JSON.stringify(defaultEnv[key]))
+  }
+  assert.equal(defaultEnv.PATH, "", "env 构造只清代理键，其它宿主变量原样保留")
 })
 
 // ————————————— T49-8：result ERROR（exit 0） —————————————
@@ -1082,7 +1088,7 @@ test("T49-8 result ERROR + exit 0 ⇒ PROCESS_ERROR（exit code 不参与成功�
     : { events: [{ data: JSON.stringify({ event: "result", status: "ERROR", error: "invalid model" }) + "\n" }], exitCode: 0 }))
   const env = await runAntigravityTask(baseDeps(sp.spawn), {
     taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
-    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
   })
   assert.equal(env.ok, false)
   assert.equal(env.code, "PROCESS_ERROR")
@@ -1098,7 +1104,7 @@ test("T49-9 无 result 事件 ⇒ PROTOCOL_ERROR + stdout/stderr 尾部", async 
     : { events: [{ data: JSON.stringify({ event: "init" }) + "\n" }, { stream: "stderr", data: "stderr-tail-42\n" }], exitCode: 0 }))
   const env = await runAntigravityTask(baseDeps(sp.spawn), {
     taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
-    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
   })
   assert.equal(env.code, "PROTOCOL_ERROR")
   assert.ok(env.diagnostics.includes("no result event"), env.diagnostics)
@@ -1114,7 +1120,7 @@ test("T49-9 无 result 事件 ⇒ PROTOCOL_ERROR + stdout/stderr 尾部", async 
       : { events: [{ data: JSON.stringify({ event: "result", status, response: "looks-fine", error: "not in the closed set" }) + "\n" }] }))
     const envFake = await runAntigravityTask(baseDeps(spFake.spawn), {
       taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
-      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
     })
     assert.equal(envFake.ok, false, "status=" + status + " 不得判成功（fail-open 回归）")
     assert.equal(envFake.code, "PROTOCOL_ERROR", "status=" + status + " 必须走 PROTOCOL_ERROR")
@@ -1138,7 +1144,7 @@ test("T49-10 墙钟超时 ⇒ kill + TIMEOUT + 最后事件", { timeout: 30000 }
     : { events: [{ data: JSON.stringify({ event: "step_update", text_delta: "last-event" }) + "\n" }], hang: true }))
   const env = await runAntigravityTask(baseDeps(sp.spawn), {
     taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 80,
-    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
   })
   assert.equal(env.code, "TIMEOUT", "墙钟到点必须结算（{timeout:30000} 只是防挂死上界，不参与判定）")
   const taskCall = sp.calls.filter((c) => c.args.includes("--input-format"))[0]
@@ -1175,7 +1181,7 @@ test("T49-11 空闲超时：有活动后静默触发（TIMEOUT，人话写空闲
   const env = await runAntigravityTask(baseDeps(sp.spawn), {
     taskText: "x", cwd: tmpdir(), mode: "write", timeoutMs: 120000, idleTimeoutMs: 0,
     runner: { kind: "antigravity-cli", idleTimeoutMs: 15000 },
-    config: { antigravityCli: { executable: "agy" } },
+    config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
   })
   assert.equal(env.code, "TIMEOUT")
   assert.ok(env.diagnostics.includes("空闲超时"), "行级 idle 必须生效：" + env.diagnostics)
@@ -1197,7 +1203,7 @@ test("T49-11 空闲超时：有活动后静默触发（TIMEOUT，人话写空闲
   const envIllegalRow = await runAntigravityTask(baseDeps(spIllegalRow.spawn), {
     taskText: "x", cwd: tmpdir(), mode: "write", timeoutMs: 1500, idleTimeoutMs: 0,
     runner: { kind: "antigravity-cli", idleTimeoutMs: 60 },
-    config: { antigravityCli: { executable: "agy" } },
+    config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
   })
   assert.equal(envIllegalRow.code, "TIMEOUT")
   assert.ok(envIllegalRow.diagnostics.includes("timeoutMs=1500"),
@@ -1245,7 +1251,7 @@ test("T49-30 诊断尾部配额：长 stderr + 墙钟超时 ⇒ stdoutTail= 与 
   const fake = makeFakeTimers()
   const run = runAntigravityTask(baseDeps(sp.spawn, { ...fake.deps }), {
     taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 60000,
-    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
   })
   await pumpUntil(() => !!fake.pendingTimeout(60000), "T49 诊断尾部配额：墙钟定时器已武装")
   // ★ t-18 #3（实证：两档并跑时本腿曾随机红）：就绪泵以「假计时器已武装」为条件，而夹具的
@@ -1298,7 +1304,7 @@ test("T49-12 abort ⇒ kill + ABORTED", async () => {
   const ctrl = new AbortController()
   const p = runAntigravityTask(baseDeps(sp.spawn), {
     taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 20000, signal: ctrl.signal,
-    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
   })
   // 确定性：等到任务子进程真的起来（不靠固定 sleep）
   await pumpUntil(() => sp.calls.some((c) => c.args.includes("--input-format")), "T49-12 任务子进程已起")
@@ -1328,7 +1334,7 @@ test("T49-12 abort ⇒ kill + ABORTED", async () => {
       },
     }), {
       taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 20000, signal: ctrlSnap.signal, changeCheck: true,
-      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
     })
     assert.equal(envSnapAbort.code, "ABORTED", envSnapAbort.diagnostics)
     assert.equal(spSnapAbort.calls.filter((c) => c.args.includes("--input-format")).length, 0,
@@ -1381,7 +1387,7 @@ test("T49-12 abort ⇒ kill + ABORTED", async () => {
       },
     }), {
       taskText: "x", cwd: projectDir, mode: "plan", timeoutMs: 20000, signal: ctrlClean.signal,
-      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
     })
     assert.equal(symlinkCalls, 1, "注入的链接缝必须真的被走到（否则下面的清理断言是空转）")
     assert.ok(cleanupAttempts > 0, "注入的失败清扫面必须真的被走到（否则「清理失败」断言是空转）")
@@ -1409,7 +1415,7 @@ test("T49-13 并发上限 fail-fast（不排队）", async () => {
     ? { events: [{ data: "1.5.24\n" }] }
     : { events: [], hang: true }))
   const deps = baseDeps(sp.spawn)
-  const cfg = { antigravityCli: { executable: "agy", maxConcurrent: 1 } }
+  const cfg = { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy", maxConcurrent: 1 } }
   const ctrl = new AbortController()
   const first = runAntigravityTask(deps, { taskText: "a", cwd: tmpdir(), mode: "plan", timeoutMs: 20000, signal: ctrl.signal, runner: { kind: "antigravity-cli" }, config: cfg })
   // 确定性：等第一个任务真的占住并发槽（不靠固定 sleep）
@@ -1799,7 +1805,7 @@ test("T49-15a strictReadOnly：false 只告警、true 判失败且保留评审�
       taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
       changeCheck: true, changeCheckScope: { paths: ["other.js"] },
       runner: { kind: "antigravity-cli" },
-      config: { antigravityCli: { executable: "agy", strictReadOnly: strict } },
+      config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy", strictReadOnly: strict } },
     })
   }
   const lenient = await run(false)
@@ -1825,7 +1831,7 @@ test("T49-15b strictReadOnly：快照失败 ⇒ 非 strict 告警 / strict fail-
     const sp = makeSpawn((args) => (args.includes("--version") ? { events: [{ data: "1.5.24\n" }] } : { events: successEvents("review body") }))
     return runAntigravityTask(baseDeps(sp.spawn, { snapshotWorkspace: () => ({ ok: false, error: "snapshot boom" }) }), {
       taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000, changeCheck: true,
-      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy", strictReadOnly: strictFlag } },
+      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy", strictReadOnly: strictFlag } },
     })
   }
   const lenientSnap = await runSnapFail(false)
@@ -1848,7 +1854,7 @@ test("T49-15c strictReadOnly：partial 快照 ⇒ 非 strict 告警 / strict fai
     const partialSnap = () => ({ ok: true, kind: "fs", files: { "a.js": { status: "file", size: 1, mtimeMs: 1 } }, partial: true })
     return runAntigravityTask(baseDeps(sp.spawn, { snapshotWorkspace: partialSnap }), {
       taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000, changeCheck: true,
-      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy", strictReadOnly: strictFlag } },
+      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy", strictReadOnly: strictFlag } },
     })
   }
   const lenientPartial = await runPartial(false)
@@ -1877,7 +1883,7 @@ test("T49-15d strictReadOnly：真实快照链路 readdir 失败 ⇒ partial / s
       snapshotFs: { readdir: async () => { throw eacces() }, stat: fsp.stat },
     }), {
       taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000, changeCheck: true,
-      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy", strictReadOnly: strictFlag } },
+      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy", strictReadOnly: strictFlag } },
     })
   }
   const lenientUnreadable = await runUnreadable(false)
@@ -1898,7 +1904,7 @@ test("T49-15d strictReadOnly：真实快照链路 readdir 失败 ⇒ partial / s
     snapshotFs: { readdirSync: () => [], statSync: () => ({}) },
   }), {
     taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000, changeCheck: true,
-    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy", strictReadOnly: true } },
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy", strictReadOnly: true } },
   })
   assert.equal(wrongShape.ok, false, "strict + 快照缝形状不符必须 fail-closed")
   assert.equal(wrongShape.code, "STRICT_READ_ONLY")
@@ -1918,7 +1924,7 @@ test("T49-15e strictReadOnly：before/after 快照 kind 不一致 ⇒ 非 strict
       : { ok: true, kind: "fs", files: {}, partial: false })
     return runAntigravityTask(baseDeps(sp.spawn, { snapshotWorkspace: kindSnap }), {
       taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000, changeCheck: true,
-      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy", strictReadOnly: strictFlag } },
+      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy", strictReadOnly: strictFlag } },
     })
   }
   const lenientKind = await runKind(false)
@@ -1943,7 +1949,7 @@ test("T49-15f strictReadOnly：spawn 前快照抛错不 reject、无残留干净
     const throwSnap = () => { n += 1; if (n === 1) throw new Error("before snapshot boom"); return { ok: true, kind: "fs", files: {}, partial: false } }
     const env = await runAntigravityTask(baseDeps(sp.spawn, { snapshotWorkspace: throwSnap }), {
       taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000, changeCheck: true,
-      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy", strictReadOnly: strictFlag } },
+      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy", strictReadOnly: strictFlag } },
     })
     const task = sp.calls.find((c) => c.args.includes("--input-format"))
     if (task && task.options && typeof task.options.cwd === "string") createdRoots.push(task.options.cwd)
@@ -1979,7 +1985,7 @@ test("T49-46 deps.snapshotFs 非对象 ⇒ 形状错误可见（不静默回落 
     return runAntigravityTask(baseDeps(sp.spawn, { snapshotFs: seam }), {
       taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000, changeCheck: true,
       runner: { kind: "antigravity-cli" },
-      config: { antigravityCli: { executable: "agy", strictReadOnly: strictFlag } },
+      config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy", strictReadOnly: strictFlag } },
     })
   }
   for (const [label, seam] of [["函数", () => {}], ["字符串", "not-an-fs"]]) {
@@ -1998,7 +2004,7 @@ test("T49-46 deps.snapshotFs 非对象 ⇒ 形状错误可见（不静默回落 
 test("T49-16 模型缓存命中且非法 ⇒ MODEL_INVALID、零任务 spawn", async () => {
   _resetAntigravityCachesForTests()
   const modelSpawn = makeSpawn((args) => (args.includes("models") ? { events: [{ data: "gemini-4-neon-high\tNeon High\n" }] } : {}))
-  const disc = await discoverAntigravityModels({ spawn: modelSpawn.spawn, platform: "linux", env: { PATH: "" }, probeProxy: okProxy, config: {} }, { executable: "agy" })
+  const disc = await discoverAntigravityModels({ spawn: modelSpawn.spawn, platform: "linux", env: { PATH: "" }, probeProxy: okProxy, config: {} }, { proxyUrl: "http://127.0.0.1:7897", executable: "agy" })
   assert.equal(disc.ok, true)
   // ★ t-31 #5：缓存键归一后，读取必须带上与 discover **同源**的注入缝（平台 / env 决定解析结果）。
   assert.ok(getCachedAntigravityModels("agy", Date.now(), { platform: "linux", env: { PATH: "" } }),
@@ -2009,7 +2015,7 @@ test("T49-16 模型缓存命中且非法 ⇒ MODEL_INVALID、零任务 spawn", a
   const env = await runAntigravityTask(baseDeps(sp.spawn), {
     taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000, __skipVersionProbeForTests: true,
     runner: { kind: "antigravity-cli", model: "not-in-catalog" },
-    config: { antigravityCli: { executable: "agy" } },
+    config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
   })
   assert.equal(env.code, "MODEL_INVALID")
   assert.equal(sp.calls.filter((c) => c.args.includes("--input-format")).length, 0)
@@ -2034,7 +2040,7 @@ test("T49-47 模型缓存 TTL 由 deps.now 驱动：过期前 MODEL_INVALID、�
     // ★ t-36 #5：时钟只有 deps.now（函数）一种形状（旧 `opts.now` 数值形见本用例末段的兼容腿）。
     const disc = await discoverAntigravityModels(
       { ...seam, spawn: modelSpawn.spawn, probeProxy: okProxy, config: {}, now: () => base },
-      { executable: "agy" })
+      { proxyUrl: "http://127.0.0.1:7897", executable: "agy" })
     assert.equal(disc.ok, true, JSON.stringify(disc))
     const sp = makeSpawn((args) => (args.includes("--version")
       ? { events: [{ data: "1.5.24\n" }] }
@@ -2042,7 +2048,7 @@ test("T49-47 模型缓存 TTL 由 deps.now 驱动：过期前 MODEL_INVALID、�
     const runAt = (clock) => runAntigravityTask(baseDeps(sp.spawn, { ...seam, now: () => clock }), {
       taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
       runner: { kind: "antigravity-cli", model: "not-in-catalog" },
-      config: { antigravityCli: { executable: "agy" } },
+      config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
     })
     const within = await runAt(base + ANTIGRAVITY_MODEL_CACHE_TTL_MS)
     assert.equal(within.code, "MODEL_INVALID", "TTL 内（恰在边界）必须 MODEL_INVALID（过期判据是严格大于）："
@@ -2068,12 +2074,12 @@ test("T49-47 模型缓存 TTL 由 deps.now 驱动：过期前 MODEL_INVALID、�
     let dLegacyExpired = null
     try {
       console.warn = (m) => { legacyWarns.push(String(m)) }
-      dLegacy = await discoverAntigravityModels(legacyDeps, { executable: "agy-legacy", now: base })
+      dLegacy = await discoverAntigravityModels(legacyDeps, { proxyUrl: "http://127.0.0.1:7897", executable: "agy-legacy", now: base })
       // 同一 deps 对象再跑一次（缓存已热）⇒ 不得重复告警（一次性按对象去重）
-      await discoverAntigravityModels(legacyDeps, { executable: "agy-legacy", now: base + 1 })
+      await discoverAntigravityModels(legacyDeps, { proxyUrl: "http://127.0.0.1:7897", executable: "agy-legacy", now: base + 1 })
       // 新 deps 对象（新去重键）+ 数值时钟推进过 TTL ⇒ 缓存过期、必须重新发现
       dLegacyExpired = await discoverAntigravityModels(legacyDepsShape(),
-        { executable: "agy-legacy", now: base + ANTIGRAVITY_MODEL_CACHE_TTL_MS + 1 })
+        { proxyUrl: "http://127.0.0.1:7897", executable: "agy-legacy", now: base + ANTIGRAVITY_MODEL_CACHE_TTL_MS + 1 })
     } finally { console.warn = realWarn }
     assert.equal(dLegacy.ok, true, "旧数值形仍被兼容（不得静默失效）：" + JSON.stringify(dLegacy))
     assert.equal(dLegacyExpired.ok, true, JSON.stringify(dLegacyExpired))
@@ -2108,16 +2114,16 @@ test("T49-17a 模型列表解析（id/name）+ TTL 缓存（进程内快照，�
   // ★ t-36 #5：时钟只经 deps.now（函数）注入（旧 `opts.now` 数值形的兼容腿见 T49-47）。
   const depsAt = (at) => ({ spawn: sp.spawn, platform: "linux", env: { PATH: "" }, probeProxy: okProxy, config: {}, now: () => at })
   const base = 1_000_000
-  const d1 = await discoverAntigravityModels(depsAt(base), { executable: "agy" })
+  const d1 = await discoverAntigravityModels(depsAt(base), { proxyUrl: "http://127.0.0.1:7897", executable: "agy" })
   assert.equal(d1.ok, true)
   assert.equal(d1.source, "agy models")
   const callsAfterFirst = sp.calls.length
-  const d2 = await discoverAntigravityModels(depsAt(base + ANTIGRAVITY_MODEL_CACHE_TTL_MS - 1), { executable: "agy" })
+  const d2 = await discoverAntigravityModels(depsAt(base + ANTIGRAVITY_MODEL_CACHE_TTL_MS - 1), { proxyUrl: "http://127.0.0.1:7897", executable: "agy" })
   assert.equal(d2.ok, true)
   assert.equal(d2.source, "cache")
   assert.equal(sp.calls.length, callsAfterFirst, "TTL 内必须走缓存（不再 spawn）")
   // 修复（🟡 #10）：TTL 过期必须重新 spawn（时钟注入 ⇒ 确定性的，不靠真实墙钟）
-  const dExp = await discoverAntigravityModels(depsAt(base + ANTIGRAVITY_MODEL_CACHE_TTL_MS + 1), { executable: "agy" })
+  const dExp = await discoverAntigravityModels(depsAt(base + ANTIGRAVITY_MODEL_CACHE_TTL_MS + 1), { proxyUrl: "http://127.0.0.1:7897", executable: "agy" })
   assert.equal(dExp.ok, true)
   assert.equal(dExp.source, "agy models", "TTL 过期必须重新发现")
   assert.equal(sp.calls.length, callsAfterFirst + 1, "TTL 过期恰重新 spawn 一次")
@@ -2128,7 +2134,7 @@ test("T49-17a 模型列表解析（id/name）+ TTL 缓存（进程内快照，�
 test("T49-17b 模型发现失败面：exit 1 ⇒ PROCESS_ERROR（不抛、不判成功）", async () => {
   _resetAntigravityCachesForTests()
   const bad = makeSpawn(() => ({ events: [{ data: "oops" }], exitCode: 1 }))
-  const d3 = await discoverAntigravityModels({ spawn: bad.spawn, platform: "linux", env: { PATH: "" }, probeProxy: okProxy, config: {} }, { executable: "agy" })
+  const d3 = await discoverAntigravityModels({ spawn: bad.spawn, platform: "linux", env: { PATH: "" }, probeProxy: okProxy, config: {} }, { proxyUrl: "http://127.0.0.1:7897", executable: "agy" })
   assert.equal(d3.ok, false)
   assert.equal(d3.code, "PROCESS_ERROR")
 })
@@ -2144,7 +2150,7 @@ test("T49-17c close 结算：exit 之后冲刷的模型行必须被计入", asyn
     : {}))
   const dLate = await discoverAntigravityModels(
     { spawn: lateModels.spawn, platform: "linux", env: { PATH: "" }, probeProxy: okProxy, config: {} },
-    { executable: "agy-late-models" },
+    { proxyUrl: "http://127.0.0.1:7897", executable: "agy-late-models" },
   )
   assert.equal(dLate.ok, true, JSON.stringify(dLate))
   assert.deepEqual(dLate.models.map((m) => m.id), ["m1", "m2"], "exit 后冲刷的模型行必须被计入（close 结算）")
@@ -2158,7 +2164,7 @@ test("T49-17d 代理门：不可达 / URL 不可解析 / 探活抛错 ⇒ PROXY_
   const spGate = makeSpawn(() => ({ events: [{ data: "m1\tM1\n" }] }))
   const dGate = await discoverAntigravityModels(
     { spawn: spGate.spawn, platform: "linux", env: { PATH: "" }, probeProxy: async () => ({ ok: false, error: "ECONNREFUSED" }), config: {} },
-    { executable: "agy" },
+    { proxyUrl: "http://127.0.0.1:7897", executable: "agy" },
   )
   assert.equal(dGate.ok, false)
   assert.equal(dGate.code, "PROXY_UNREACHABLE")
@@ -2181,7 +2187,7 @@ test("T49-17d 代理门：不可达 / URL 不可解析 / 探活抛错 ⇒ PROXY_
       spawn: spThrowProbe.spawn, platform: "linux", env: { PATH: "" }, config: {},
       probeProxy: async () => { throw new Error("probe boom") },
     },
-    { executable: "agy" },
+    { proxyUrl: "http://127.0.0.1:7897", executable: "agy" },
   )
   assert.equal(dThrowProbe.ok, false, "探活抛错不得判成功")
   assert.equal(dThrowProbe.code, "PROXY_UNREACHABLE", "探活失败属于代理门失败：" + JSON.stringify(dThrowProbe))
@@ -2204,7 +2210,7 @@ test("T49-17e wiring 兜底：spawn 缺 .on / 返回 null ⇒ 信封不 reject�
   try {
     dWiring = await discoverAntigravityModels(
       { spawn: () => ({}), platform: "linux", env: { PATH: "" }, probeProxy: okProxy, config: {} },
-      { executable: "agy-wiring" },
+      { proxyUrl: "http://127.0.0.1:7897", executable: "agy-wiring" },
     )
   } catch (e) { wiringReject = e }
   assert.equal(wiringReject, null, "executor wiring 抛错不得让模型发现 reject（端点会因此掉进通用 500）："
@@ -2235,7 +2241,7 @@ test("T49-17e wiring 兜底：spawn 缺 .on / 返回 null ⇒ 信封不 reject�
   try {
     dNull = await discoverAntigravityModels(
       { spawn: () => null, platform: "linux", env: { PATH: "" }, probeProxy: okProxy, config: {} },
-      { executable: "agy-null-child" },
+      { proxyUrl: "http://127.0.0.1:7897", executable: "agy-null-child" },
     )
   } catch (e) { nullReject = e }
   assert.equal(nullReject, null, "spawn 返回 null 的 wiring 抛错不得让模型发现 reject：" + (nullReject && nullReject.message))
@@ -2268,7 +2274,7 @@ test("T49-44 模型/版本缓存键按解析后的可执行文件归一：同一
     // ① 模型缓存：覆盖值用**绝对路径**发现，读取用**裸名** ⇒ 必须命中同一份缓存。
     _resetAntigravityCachesForTests()
     const modelSpawn = makeSpawn((args) => (args.includes("models") ? { events: [{ data: "m1\tM1\n" }] } : {}))
-    const disc = await discoverAntigravityModels({ ...deps(), spawn: modelSpawn.spawn, config: {} }, { executable: exe.file })
+    const disc = await discoverAntigravityModels({ ...deps(), spawn: modelSpawn.spawn, config: {} }, { proxyUrl: "http://127.0.0.1:7897", executable: exe.file })
     assert.equal(disc.ok, true, JSON.stringify(disc))
     const hitBare = getCachedAntigravityModels(bare, Date.now(), deps())
     assert.ok(hitBare, "同一 exe 的另一种写法（裸名）必须命中覆盖值刷新出的缓存（旧实现=另一个槽 ⇒ null）")
@@ -2281,7 +2287,7 @@ test("T49-44 模型/版本缓存键按解析后的可执行文件归一：同一
     const env = await runAntigravityTask({ ...deps(), spawn: sp.spawn }, {
       taskText: "x", cwd: exe.dir, mode: "plan", timeoutMs: 5000,
       runner: { kind: "antigravity-cli", model: "not-in-catalog" },
-      config: { antigravityCli: { executable: bare } },
+      config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: bare } },
     })
     assert.equal(env.code, "MODEL_INVALID",
       "缓存命中必须跨写法：旧实现预检读不到覆盖值写的缓存 ⇒ 冷缓存跳过校验（任务真的起来）：" + JSON.stringify(env))
@@ -2309,7 +2315,9 @@ test("T49-25 agentsMdPolicy 默认 disable（globals + 任务前置语）；resp
   const g = resolveAntigravityCliGlobals({}).globals
   assert.equal(g.agentsMdPolicy, "disable")
   assert.equal(g.strictReadOnly, false)
-  assert.equal(g.proxyUrl, "http://127.0.0.1:7897")
+  // ★ 批 53（D3）：`proxyUrl` **无内置默认**——未配就是 null（未配即拒跑，见 AG-3）。
+  assert.equal(g.proxyUrl, null, "proxyUrl 不得有内置默认（旧实现回落 127.0.0.1:7897 ⇒ 本腿红）")
+  assert.equal(g.isolation, "copy", "隔离档缺省 copy")
   const disabledText = buildAntigravityTaskText("TASK", { agentsMdPolicy: "disable" })
   assert.ok(disabledText.includes("./repo"), "disable 下任务前置语必须说明项目根是 ./repo")
   assert.ok(disabledText.includes("TASK"))
@@ -2515,7 +2523,7 @@ test("T49-26b2 deps.fs={readdir,stat} 快照形状：清扫静默用缺省面；
         }), {
           taskText: "x", cwd: project, mode: "plan", timeoutMs: 5000, changeCheck: true,
           runner: { kind: "antigravity-cli" },
-          config: { antigravityCli: { executable: exe.file, agentsMdPolicy: policy } },
+          config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: exe.file, agentsMdPolicy: policy } },
         })
         assert.equal(env.ok, true, policy + " 下 deps.fs={readdir,stat} 必须作为快照缝可用（旧实现 prepare 即失败）："
           + JSON.stringify({ code: env.code, diagnostics: env.diagnostics }))
@@ -2776,7 +2784,7 @@ test("T49-45 无条目可清 ⇒ 清理不解析清扫面：respect 下非法注
   const env = await runAntigravityTask(baseDeps(sp.spawn, { sweepFs: () => {} }), {
     taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
     runner: { kind: "antigravity-cli" },
-    config: { antigravityCli: { executable: "agy", agentsMdPolicy: "respect" } },
+    config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy", agentsMdPolicy: "respect" } },
   })
   assert.equal(env.code, "OK", "respect 下无条目可清 ⇒ 成功评审不得被改写成清理失败：" + env.code + " | " + env.diagnostics)
   assert.equal(env.ok, true)
@@ -2816,7 +2824,8 @@ test("T49-31 exe 解析：只有 agy.exe 接受（其余 .exe 拒绝）；.cmd /
   assert.equal(antigravityRowLabel({}, { model: "g" }), "antigravity:g")
   assert.equal(antigravityRowLabel({}, {}), "antigravity:default")
   const g = resolveAntigravityCliGlobals({ antigravityCli: { executable: "x&y", proxyUrl: "ftp://x", effort: "ultra", agentsMdPolicy: "nope", maxConcurrent: 0 } })
-  assert.ok(g.globals.executable === "agy" && g.globals.proxyUrl === "http://127.0.0.1:7897", "非法值回落默认")
+  // ★ 批 53（D3）：非法 proxyUrl 也回落**默认值 null**（不再回落 127.0.0.1:7897——那等于替用户选代理）。
+  assert.ok(g.globals.executable === "agy" && g.globals.proxyUrl === null, "非法值回落默认（proxyUrl 默认 null）")
   assert.ok(g.warnings.length >= 4)
 })
 
@@ -2904,12 +2913,14 @@ test("T49-18 advisor 只读成功：返回评审文本、argv 必含 --mode plan
     const sp = makeSpawn((args) => versionOk(args) || { events: successEvents("| # | Category | Severity | Issue | Suggestion |\n| 1 | x | y | z | w |") })
     const deps = { spawn: sp.spawn, platform: "linux", env: { PATH: "" }, probeProxy: okProxy, llm: {} }
     // 修复（🟡 #2）：组级 effort 必须透传到 adapter（旧实现 antigravity 分支为空 ⇒ 静默丢弃）
-    const config = { advisor: { round1: { runner: { kind: "antigravity-cli", model: "gemini-4-neon-high" }, effort: "high" } }, antigravityCli: { executable: "agy" } }
+    const config = { advisor: { round1: { runner: { kind: "antigravity-cli", model: "gemini-4-neon-high" }, effort: "high" } }, antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } }
     const out = await runAdvisorReview(deps, { agent: agentOf(sid, cwd), config, reviewType: "code", paths: ["package.json"], documents: [] })
     assert.ok(out.includes("| # | Category |"), out.slice(0, 200))
     const task = taskCallOf(sp)
     assert.ok(task, "任务子进程必须存在")
-    assert.equal(task.args[task.args.indexOf("--mode") + 1], "plan", "advisor 必须 --mode plan")
+    // ★ 批 53（FR-2 / AG-2）：只读调用点改在**隔离副本**里以写模式跑 ⇒ argv **无** `--mode`。
+    //   （agy 1.5.25 的 `--mode plan` 是规划器，跑不完真实评审——设计档 §2.2。）
+    assert.ok(!task.args.includes("--mode"), "advisor 不得再传 --mode plan（改回 plan ⇒ 本腿红）：" + JSON.stringify(task.args))
     assert.ok(task.args.includes("--effort") && task.args[task.args.indexOf("--effort") + 1] === "high",
       "组级 effort=high 必须进 argv：" + JSON.stringify(task.args))
     assert.ok(task.stdinWrites.join("").includes("independent review"), "任务正文经 stdin NDJSON 送达")
@@ -2932,7 +2943,7 @@ test("T49-19 advisor 失败：不签令牌、不推进轮次（design 评审）"
   try {
     const sp = makeSpawn((args) => versionOk(args) || { events: [{ data: JSON.stringify({ event: "result", status: "ERROR", error: "invalid model" }) + "\n" }] })
     const deps = { spawn: sp.spawn, platform: "linux", env: { PATH: "" }, probeProxy: okProxy, llm: {} }
-    const config = { advisor: { round1: { runner: { kind: "antigravity-cli", model: "m" } } }, antigravityCli: { executable: "agy" } }
+    const config = { advisor: { round1: { runner: { kind: "antigravity-cli", model: "m" } } }, antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } }
     const out = await runAdvisorReview(deps, {
       agent: agentOf(sid, cwd), config, reviewType: "design", documents: ["docs/x.md"],
       storPathOverride: join(cwd, "tokens"),
@@ -2955,7 +2966,7 @@ test("T49-27 disable 下 advisor includeProjectGuide 仍显式注入（不靠自
       const deps = { spawn: sp.spawn, platform: "linux", env: { PATH: "" }, probeProxy: okProxy, llm: {} }
       const config = {
         advisor: { round1: { runner: { kind: "antigravity-cli", model: "m" } }, includeProjectGuide: include },
-        antigravityCli: { executable: "agy", agentsMdPolicy: "disable" },
+        antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy", agentsMdPolicy: "disable" },
       }
       await runAdvisorReview(deps, { agent: agentOf(sid, cwd), config, reviewType: "code", paths: ["package.json"], documents: [] })
       return taskCallOf(sp).stdinWrites.join("")
@@ -2975,7 +2986,7 @@ test("T49-28 antigravity 失败不触发 codex/dsh 智能回落（llm 零调用�
     const sp = makeSpawn((args) => versionOk(args) || { events: [{ data: JSON.stringify({ event: "result", status: "ERROR", error: "boom" }) + "\n" }] })
     let llmCalls = 0
     const deps = { spawn: sp.spawn, platform: "linux", env: { PATH: "" }, probeProxy: okProxy, llm: { stream() { llmCalls++; throw new Error("dsh path must not run") } } }
-    const config = { advisor: { round1: { runner: { kind: "antigravity-cli", model: "m" } } }, antigravityCli: { executable: "agy" } }
+    const config = { advisor: { round1: { runner: { kind: "antigravity-cli", model: "m" } } }, antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } }
     const a = await runAdvisorReview(deps, { agent: agentOf(sid, cwd), config, reviewType: "code", paths: ["package.json"], documents: [] })
     const b = await runAdvisorReview(deps, { agent: agentOf(sid, cwd), config, reviewType: "code", paths: ["package.json"], documents: [] })
     assert.ok(a.includes("antigravity-cli") && b.includes("antigravity-cli"), "两次失败都走 antigravity")
@@ -2997,10 +3008,15 @@ test("T49-20 consult antigravity 行：子会话结算 + digest 标签/改动检
     ctx: { get: (svc) => (svc === "jobs" ? jobs : null) },
     agent: agentOf(sid, cwd),
     // 修复（🟡 #2）：行级 effort 必须透传（旧实现丢掉 m.effort）
-    config: { consultModels: [{ runner: { kind: "antigravity-cli", model: "m" }, effort: "high" }], antigravityCli: { executable: "agy" }, consultTimeoutMs: 30000 },
+    // ★ 批 53（FR-2 / AG-2 / AG-4）：默认档是隔离副本（结构性只读 ⇒ 不做事后改动检查），
+    //   本腿要验「改动检查合并成 digest 单段」⇒ 显式用**回落档** isolation:"none"。
+    config: { consultModels: [{ runner: { kind: "antigravity-cli", model: "m" }, effort: "high" }], antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy", isolation: "none" }, consultTimeoutMs: 30000 },
     state, dshHome,
     spawn: sp.spawn, platform: "linux", env: { PATH: "" }, probeProxy: okProxy,
-    execFileSync: () => (++snap === 1 ? " M a.js\0" : " M a.js\0?? scratch.txt\0"),
+    // ★ 批 53：isolation:"none" 会**强制** strictReadOnly=true（D4）⇒ 若两次快照不同，
+    //   本次会按 STRICT_READ_ONLY 失败、正文换成失败文案。本腿要验的是「改动检查合并成
+    //   digest 单段」这条**形状**，故让前后快照相同（无变化 ⇒ 成功 + 该段仍在）。
+    execFileSync: () => (++snap === 1 ? " M a.js\0" : " M a.js\0"),
   }
   try {
     const s = await startConsultSession(deps, "问题", undefined)
@@ -3012,9 +3028,9 @@ test("T49-20 consult antigravity 行：子会话结算 + digest 标签/改动检
     assert.ok(sess.digest.includes("antigravity:m"), sess.digest.slice(0, 300))
     assert.ok(sess.digest.includes("consult answer"))
     assert.ok(sess.digest.includes("[change check]"), "改动检查必须合并成 digest 单段")
-    assert.ok(sess.digest.includes("scratch.txt"))
     const task = taskCallOf(sp)
-    assert.equal(task.args[task.args.indexOf("--mode") + 1], "plan", "consult 子会话必须只读 plan")
+    // ★ 批 53（FR-2 / AG-2）：只读子会话改在隔离副本里以写模式跑 ⇒ argv **无** `--mode`。
+    assert.ok(!task.args.includes("--mode"), "consult 不得再传 --mode plan（改回 plan ⇒ 本腿红）：" + JSON.stringify(task.args))
     assert.ok(task.args.includes("--effort") && task.args[task.args.indexOf("--effort") + 1] === "high",
       "行级 effort=high 必须进 argv：" + JSON.stringify(task.args))
   } finally {
@@ -3036,7 +3052,7 @@ function escalateAgDeps(sid, cwd, sp) {
     agent: { session: { id: sid, header: { cwd, delegationDepth: 0 }, deriveMessages: () => [] }, options: {} },
     config: {
       consultModels: [{ runner: { kind: "antigravity-cli", model: "m" } }],
-      antigravityCli: { executable: "agy" },
+      antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" },
       codexCli: { budgetCapMs: 60000 },
     },
     state: sessionState(sid),
@@ -3171,7 +3187,8 @@ test("T49-33 简写标签：字符串 runner=antigravity-cli 与对象形态等�
     const spShort = makeSpawn((args) => versionOk(args) || { events: successEvents("done\nTouched files: none") })
     const shortDeps = escalateAgDeps(sidShort, cwd, spShort)
     shortDeps.config.consultModels = [{ runner: "antigravity-cli" }]
-    shortDeps.config.antigravityCli = { executable: "agy", model: "m" }
+    // ★ 批 53（D3）：整体替换 antigravityCli 时**必须带上 proxyUrl**（未配即拒跑）。
+    shortDeps.config.antigravityCli = { proxyUrl: "http://127.0.0.1:7897", executable: "agy", model: "m" }
     // 点名 antigravity:m 能命中 ⇒ 标签已被归一成 antigravity:<model>
     const outShort = await runEscalate(shortDeps, "do it", "antigravity:m")
     assert.ok(outShort.includes("escalate (antigravity:m)"), "简写行标签必须是 antigravity:<model>：" + outShort.slice(0, 200))
@@ -3219,7 +3236,7 @@ test("T49-34 codex 线程槽：antigravity 行不覆盖 codex followup 线程", 
   const slotConfig = {
     consultModels: [{ runner: { kind: "codex-cli", model: "codex-model-a" } }],
     codexCli: { executable: process.execPath, agentsMdPolicy: "disable", budgetCapMs: 60000 },
-    antigravityCli: { executable: "agy" },
+    antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" },
   }
   const slotDeps = escalateAgDeps(sidSlot, cwd, { spawn: slotSpawn })
   slotDeps.config = slotConfig
@@ -3322,7 +3339,7 @@ test("T49-37 NO_OUTPUT：SUCCESS + 空白 response + 无 text_delta ⇒ NO_OUTPU
     : { events: [{ data: JSON.stringify({ event: "result", status: "SUCCESS", response: "   " }) + "\n" }] }))
   const env = await runAntigravityTask(baseDeps(sp.spawn), {
     taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
-    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
   })
   assert.equal(env.ok, false, "空白 response 不得判成功：" + env.code)
   assert.equal(env.code, "NO_OUTPUT", env.diagnostics)
@@ -3346,7 +3363,7 @@ test("T49-38 CLEANUP_FAILED：killTree 失败保住原失败码；清理失败 �
   }, { ...fakeKill.deps })
   const runKill = runAntigravityTask(killDeps, {
     taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 60000,
-    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
   })
   await pumpUntil(() => !!fakeKill.pendingTimeout(60000), "T49 CLEANUP_FAILED：墙钟定时器已武装")
   await fakeKill.fire(fakeKill.pendingTimeout(60000))
@@ -3374,7 +3391,7 @@ test("T49-38 CLEANUP_FAILED：killTree 失败保住原失败码；清理失败 �
   }, { ...fakeNoPid.deps })
   const runNoPid = runAntigravityTask(noPidDeps, {
     taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 60000,
-    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
   })
   await pumpUntil(() => !!fakeNoPid.pendingTimeout(60000), "T49-38 无 pid：墙钟定时器已武装")
   await fakeNoPid.fire(fakeNoPid.pendingTimeout(60000))
@@ -3402,7 +3419,7 @@ test("T49-38 CLEANUP_FAILED：killTree 失败保住原失败码；清理失败 �
   try {
     const envOk = await runAntigravityTask(baseDeps(spOk.spawn), {
       taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
-      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
     })
     assert.equal(envOk.ok, false, "清理失败必须判失败")
     assert.equal(envOk.code, "CLEANUP_FAILED", "成功结算 + 清理失败 ⇒ CLEANUP_FAILED：" + envOk.code)
@@ -3437,7 +3454,7 @@ test("T49-22a eng_coder antigravity：写模式 + checkMode subagent + 簿记合
   const config = {
     engTokenTtlMs: 600000,
     codexCli: { engCoderRunner: "antigravity-cli", budgetCapMs: 60000 },
-    antigravityCli: { executable: "agy" },
+    antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" },
   }
   const token = generateDesignToken(config)
   state.designToken = token
@@ -3567,7 +3584,7 @@ test("T49-22c eng_coder respect 模式端到端：touched 的 repo/ 子目录路
   const configRespect = {
     engTokenTtlMs: 600000,
     codexCli: { engCoderRunner: "antigravity-cli", budgetCapMs: 60000 },
-    antigravityCli: { executable: "agy", agentsMdPolicy: "respect" },
+    antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy", agentsMdPolicy: "respect" },
   }
   const tokenRespect = generateDesignToken(configRespect)
   stateRespect.designToken = tokenRespect
@@ -3602,7 +3619,7 @@ test("T49-22d eng_coder antigravity 失败：不合并 touched、不写交付簿
   const config = {
     engTokenTtlMs: 600000,
     codexCli: { engCoderRunner: "antigravity-cli", budgetCapMs: 60000 },
-    antigravityCli: { executable: "agy" },
+    antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" },
   }
   const token = generateDesignToken(config)
   state.designToken = token
@@ -3675,13 +3692,14 @@ test("T49-24a 配置面白名单/合并：合法值 sanitize、非法值 400、�
   assert.ok(unparseable.errors.some((e) => e.includes("proxyUrl")), JSON.stringify(unparseable.errors))
   // 运行时同源：不可解析 ⇒ warning + 回落默认（设计档 §4.1）
   const rt = resolveAntigravityCliGlobals({ antigravityCli: { proxyUrl: "https://" } })
-  assert.equal(rt.globals.proxyUrl, "http://127.0.0.1:7897")
+  // ★ 批 53（D3）：回落的是**默认值 null**（未配），不是某个内置代理地址。
+  assert.equal(rt.globals.proxyUrl, null)
   assert.ok(rt.warnings.some((w) => w.includes("proxyUrl")), JSON.stringify(rt.warnings))
   // 设计档 §4.1：未知键忽略 + warn（手编配置的拼写错误必须可见，不再静默不生效）
   const unknown = resolveAntigravityCliGlobals({ antigravityCli: { proxyURL: "http://127.0.0.1:7897", executabl: "x" } })
   assert.ok(unknown.warnings.some((w) => w.includes("proxyURL")), JSON.stringify(unknown.warnings))
   assert.ok(unknown.warnings.some((w) => w.includes("executabl")), JSON.stringify(unknown.warnings))
-  assert.equal(unknown.globals.proxyUrl, "http://127.0.0.1:7897", "未知键不得改变合法默认")
+  assert.equal(unknown.globals.proxyUrl, null, "未知键不得改变合法默认（proxyUrl 默认 null）")
 
   const merged = mergeGlobalConfig(
     { antigravityCli: { proxyUrl: "http://base:1", model: "base-model" } },
@@ -3832,7 +3850,7 @@ test("T49-39 预检计时器注入：--version 5s 与 agy models 15s 都经 deps
   const fakeModels = makeFakeTimers()
   const runModels = discoverAntigravityModels(
     { spawn: spModels.spawn, platform: "linux", env: { PATH: "" }, probeProxy: okProxy, config: {}, ...fakeModels.deps },
-    { executable: "agy", refresh: true },
+    { proxyUrl: "http://127.0.0.1:7897", executable: "agy", refresh: true },
   )
   await pumpUntil(() => !!fakeModels.pendingTimeout(15000), "T49-39 agy models 15s 计时器必须出现在注入面", 2000)
   await fakeModels.fire(fakeModels.pendingTimeout(15000))
@@ -3876,7 +3894,7 @@ test("T49-39 预检计时器注入：--version 5s 与 agy models 15s 都经 deps
     const fakeModelsKill = makeFakeTimers()
     const runModelsKill = discoverAntigravityModels(
       { spawn: spModelsKill.spawn, platform: "win32", env: { PATH: "" }, probeProxy: okProxy, config: {}, ...fakeModelsKill.deps },
-      { executable: killExeFile2, refresh: true },
+      { proxyUrl: "http://127.0.0.1:7897", executable: killExeFile2, refresh: true },
     )
     await pumpUntil(() => !!fakeModelsKill.pendingTimeout(15000), "T49-39 killTree models 15s 计时器必须出现在注入面", 2000)
     await fakeModelsKill.fire(fakeModelsKill.pendingTimeout(15000))
@@ -3922,7 +3940,7 @@ test("T49-40 wiring 抛错兜底：dispose 先清计时器/撤 abort 监听再 k
     {
       taskText: "x", cwd: tmpdir(), mode: "write", timeoutMs: 60000, idleTimeoutMs: 300000,
       signal: fakeSignal, runner: { kind: "antigravity-cli" },
-      config: { antigravityCli: { executable: "agy" } },
+      config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
     },
   )
   assert.equal(env.code, "RUNNER_UNAVAILABLE", "wiring 抛错必须转成信封（永不 reject）：" + env.diagnostics)
@@ -3970,7 +3988,7 @@ test("T49-40 wiring 抛错兜底：dispose 先清计时器/撤 abort 监听再 k
     {
       taskText: "x", cwd: tmpdir(), mode: "write", timeoutMs: 60000, idleTimeoutMs: 300000,
       runner: { kind: "antigravity-cli" },
-      config: { antigravityCli: { executable: "agy" } },
+      config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
     },
   )
   assert.equal(envKillFail.code, "RUNNER_UNAVAILABLE", "kill 失败不得改变兜底信封码：" + envKillFail.diagnostics)
@@ -3998,7 +4016,7 @@ test("T49-41 行缓冲有界：无换行超长行被丢弃（不 OOM），结算
   const envJunk = await runAntigravityTask(baseDeps(spJunk.spawn), {
     taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
     runner: { kind: "antigravity-cli" },
-    config: { antigravityCli: { executable: "agy" } },
+    config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
   })
   assert.equal(envJunk.code, "PROTOCOL_ERROR", "无 result 必须结算为 PROTOCOL_ERROR（不得当成成功）：" + envJunk.diagnostics)
   assert.ok(String(envJunk.diagnostics).includes("badJsonLines=1"),
@@ -4013,7 +4031,7 @@ test("T49-41 行缓冲有界：无换行超长行被丢弃（不 OOM），结算
   const envOk = await runAntigravityTask(baseDeps(spJunkThenOk.spawn), {
     taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
     runner: { kind: "antigravity-cli" },
-    config: { antigravityCli: { executable: "agy" } },
+    config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
   })
   assert.equal(envOk.ok, true, "丢弃超长行之后仍必须解析后续的 result 行：" + JSON.stringify({ code: envOk.code, diagnostics: envOk.diagnostics }))
   assert.equal(envOk.text, "after junk")
@@ -4066,7 +4084,7 @@ test("T49-42 stdin 异步 error（EPIPE）有兜底监听：不得成为未捕�
   const sp = makeStdinErrorSpawn()
   const env = await runAntigravityTask(baseDeps(sp.spawn), {
     taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
-    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+    runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
   })
   assert.equal(env.ok, true, "stdin 的异步 'error' 只应被吞掉，不得把结算变成宿主级崩溃：" + env.code + " " + env.diagnostics)
   assert.equal(env.text, "survived EPIPE")
@@ -4109,7 +4127,7 @@ test("T49-42 stdin 异步 error（EPIPE）有兜底监听：不得成为未捕�
   try {
     envBoom = await runAntigravityTask(baseDeps(boomSpawn), {
       taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
-      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { executable: "agy" } },
+      runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
     })
   } catch (e) { boomReject = e }
   assert.equal(boomReject, null, "stdin 的 `.on` 抛错不得让 runAntigravityTask reject（永不 reject）："
@@ -4137,7 +4155,7 @@ test("T49-43 预检入口 abort：零子进程（版本探测也不起）且不�
   const sp = makeSpawn((args) => (args.includes("--version")
     ? { events: [{ data: "1.5.24\n" }] }
     : { events: successEvents("unexpected run") }))
-  const cfg = { antigravityCli: { executable: "agy", maxConcurrent: 1 } }
+  const cfg = { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy", maxConcurrent: 1 } }
   const ctrl = new AbortController()
   ctrl.abort(new Error("already canceled"))
   const env = await runAntigravityTask(baseDeps(sp.spawn), {

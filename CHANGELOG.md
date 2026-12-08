@@ -2,6 +2,48 @@
 
 本插件遵循语义化版本。完整设计文档见 [`docs/`](./docs/)，工程方法论见 [METHODOLOGY.md](./METHODOLOGY.md)。
 
+## [0.43.24] — 2026-12-08
+
+> **一句话（人话）**：`agy.exe`（Antigravity CLI）此前**在插件里根本用不了** —— 会诊连你的 exe 路径都读不到；advisor 能启动却**永远空输出**（因为插件把它当「只读模式」用的那个 `--mode plan`，在新版 CLI 里其实是「生成实施计划」的意思）。这版做了三件事：**四条能力共用一份解析结果**、只读任务改在**工作区的真拷贝**里跑（真实工作区结构性零写入）、**代理必须显式配**（不配就拒跑，全仓不再有任何内置代理地址）。
+
+**【计数行】**：`node --test` **826/826**（**基线 766 + 本批 60**；Windows 工作树另有 4 条 CRLF 既存）。
+
+**一、为什么做**
+
+用户原话：「我的需求就是能用上 `agy.exe`（必须要配好代理避免封号）」。实测三个独立障碍：
+① 配置解析不统一（会诊读到的是默认裸名 `agy`，不是用户配的绝对路径）；
+② `--mode plan` 是 agy 1.5.x 的**规划器**语义，不执行任务 ⇒ advisor 恒 `NO_OUTPUT`；
+③ 代理有内置默认 `7897` —— 若该端口被别的代理占用，会**静默走一个用户从没配过的代理**。
+
+**二、你会看到什么**
+
+· advisor / 会诊 / eng_coder / 飞刀**四条能力**都用同一份 `antigravityCli` 解析结果。
+· 只读任务跑在**工作区真拷贝**里 ⇒ 真实工作区**物理上零写入**（副本含未提交改动，不会评到旧代码；指向工作区外的符号链接一律跳过）。
+· **没配 `proxyUrl` 就拒跑**（`PROXY_NOT_CONFIGURED`，零子进程）。
+· 走 `isolation:"none"` 回落档时，返回正文**强制标注「只读已降级」**（不静默）。
+
+**三、改了什么（技术面）**
+
+| 位置 | 改动 |
+|---|---|
+| `lib/antigravity-adapter.mjs` | 新增唯一解析入口 `resolveAntigravityRuntime`；只读路径 `runReadOnlyAntigravityTask`（代理门 → 真拷贝副本 → 写模式运行）；`linkDisposition` 跳过外链；降级/跳链标注走**不受诊断预算截断**的前段 |
+| `lib/advisor.mjs` · `lib/consult.mjs` · `lib/eng.mjs` · `lib/escalate.mjs` | 四条调用点改用统一解析；只读两条不再传 `--mode plan` |
+| `lib/config-store.mjs` · `lib/index.mjs` · `lib/client.js` | `isolation` 进**三处**白名单（运行时/合并/设置页），设置页保存不再清掉手配值 |
+| `README.md` · `docs/README.md` | 同步「只读 plan」的过时表述（此前对用户是假话） |
+| `test/antigravity-agy.test.mjs`（新档） | 锚 **AG-1…AG-8**（含 AG-4b 降级标注、AG-7/7b/7c 隔离与链接穿透） |
+| `test/doc-hygiene.test.mjs` | 对齐 T4 的过期针（`lib/eng.mjs` 那行已重构）；**只改测试不改实现** |
+
+**四、过程与诚实清单**
+
+· **设计评审 4 轮**（FAIL×3 → PASS）：第 3 轮抓到最要命的一条 —— `git worktree add HEAD` 给的是**已提交状态**，脏工作区会**评到旧代码**，比不隔离更危险 ⇒ 改真拷贝。
+· **代码评审 2 轮**（FAIL → PASS）：第二轮抓到「降级标注可能被诊断预算截断」——那会让刚修好的静默降级**复活**；改为标注先进诊断再截断。
+· **我自己犯过的错**：第 1 次交付我判定 `index.mjs` 有 ReferenceError，子代理用 `git show HEAD` 证否（该符号经 re-export 可得）——**我接受更正**；另外两次变异抽查因为定位错（改到函数定义行）导致实验无效，第三次用精确一行替换才验证成功。
+· **未做/待收口**：`lib/client.js` 与 `lib/antigravity-adapter.mjs` 的少量历史注释仍写「只读 plan」（非行为面，已列入后续收口）；`deps.isolationFs` 注入面一致性、副本销毁失败的可见性为 🔵 级。
+
+**五、测试**
+
+· 全量 `node --test` **826/826**；`doc-hygiene` 与 `test-lifecycle` 全绿（顺带把别的批次留下的 T4 红灯对齐）。
+· **宿主独立复核的变异**：删 `annotateReadOnlyDegraded` ⇒ AG-4b 红；把链接跳过改成全部保留 ⇒ AG-7/7b/7c 红；均还原后绿。
 ## [0.43.23] — 2026-12-08
 
 > **一句话（人话）**：补丁版——t-36：代理探活有 adapter 侧上界（注入探活不返回也不会挂死）、复位缝拆开（缓存复位不再静默放宽并发上限）、“现在”统一成一种形状、T49-17 拆成 a…e。

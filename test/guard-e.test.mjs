@@ -932,6 +932,16 @@ test("T-E19 (AC-E19, N-1): 既有测试档零修改——测试档清单 = 下�
     //   FR-3 分模式注入（标准模式逐字不变 · 工程模式只在尾部追加且总 ≤1712）· eng_coder 软门有/无两态
     //   （只警告不拒绝）· 登记与计数锚。**不锁提示词/文档正文**（N-7：行为/段落断言）。
     "planning-card.test.mjs",
+    // 批 53（让 agy.exe 真正可用 · docs/2026-12-08-antigravity-agy-design.md，已通过 4 轮设计评审）
+    // 新增档——**在其落地的同一 stage 内登记**
+    // （批 9 §七 纪律：T-E19 的「fs ↔ 本表」等值腿会在「fs 已 +1 而本表未登记」时先红）。
+    // 理由与设计档引用（§6 机制 / §8 锚表 / §12.0 的 FR-0 取证）：
+    //   antigravity-agy.test.mjs = AG-1…AG-8 的**唯一机验锚档**：统一解析 + 统一 config 来源（四条
+    //   调用点解析出同一个 executable）· 只读 argv 无 --mode plan · 代理必配/不可达的 fail-closed 与
+    //   零子进程 · isolation:"none" 强制 strictReadOnly · 三类错误文案点名 · dsh/codex 零漂移的 argv 与
+    //   解析快照 · 隔离副本（真工作区零写入 / 副本含未提交改动 / 销毁不跟随 symlink）· 三处配置白名单。
+    // 授权面 = **只改本清单数组与本注释**，不动本档其它任何断言（先例 = 批 27/28/29/34/36/42/46/49/50/52 同款）。
+    "antigravity-agy.test.mjs",
   ]
   assert.deepEqual(files, [...existing, "guard-e.test.mjs"].sort(),
     // ★ 批 10 交付代码评审 🔵#3（收尾轮）：本消息串此前自报「既有 11 档 + 批 7/8/9 各批登记档」

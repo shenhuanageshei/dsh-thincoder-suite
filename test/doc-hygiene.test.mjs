@@ -390,7 +390,11 @@ const MENU = [
  * `n` = 该针在其源码中必须出现的次数（同一针覆盖同类两路时 >1）。
  */
 const SITES = [
-  [1, 'detail: "codex-cli " + env.code, output: failStop(failureText(env))'],
+  // ★ 批 53 T4 对齐（**只改测试不改实现**）：lib/eng.mjs 的这条尾态失败返回点已被重构——
+  //   渠道名不再硬编码 "codex-cli"，而是按实际通道渲染的 `channel`（与 failStop 挂点同一行）。
+  //   旧文案在此处恒 0 命中 ⇒ T4 长期假红（别的批次留下的红灯）。
+  //   变异自证不变：把该行的 failStop(...) 摘掉（或改成非 failStop 返回）⇒ 期望次数 2 vs 实测 1 ⇒ 红。
+  [1, 'detail: channel + " " + env.code, output: failStop(failureText(env))'],
   [1, 'output: failStop(warnPrefix() + "eng_coder error: " + (e?.message ?? String(e))),'],
   [1, "return failStop(failureText(env) + capNote)"],
   [1, '"caller signal abort"), signal) + capNote)'],
@@ -464,11 +468,24 @@ test("DOC-HYGIENE T4（锚 V6 / V7 / V8）: 失败后缀块挂在每个终态失
   }
   // 批 37 / 设计档 §二十：0.2.1 移除了 ctx.subagents.start ⇒ dsh 派发点改由单一入口
   // dispatchSubagent(ctx, "spawn", …) 承担；本锚随实现迁移（判据口径不变：wrapper 首挂点必须在其后）。
-  const firstSpawn = Math.min(
-    ENG_SRC.indexOf("runCodexTask(deps, {") === -1 ? Number.MAX_SAFE_INTEGER : ENG_SRC.indexOf("runCodexTask(deps, {"),
-    ENG_SRC.indexOf('dispatchSubagent(ctx, "spawn", {') === -1 ? Number.MAX_SAFE_INTEGER : ENG_SRC.indexOf('dispatchSubagent(ctx, "spawn", {'),
-  )
-  assert.ok(firstSpawn > 0 && firstSpawn !== Number.MAX_SAFE_INTEGER, "V7：首个 spawn 点（codex 或 dsh 子代理派发）必须可定位")
+  // ★ 修复轮（V7 定位错位——本腿此前是**假红**）：旧 locator 找的字面是 `runCodexTask(deps, {`，
+  //   而自批 49 起 codex 分支已重构成整组透传的 `: (o) => runCodexTask(deps, o)` ⇒ indexOf === -1，
+  //   被 `=== -1 ? MAX_SAFE_INTEGER` 静默吞掉；于是「首个 spawn」只剩 dsh 派发点（位置更靠后），
+  //   把 codex / antigravity 的**真实 spawn**（wrapper 内的任务调用）漏掉 ⇒ 首个挂点反而被判成
+  //   「在 spawn 之前」。判据不变量本身不变（首挂点必须在首个 spawn **之后**），修的是**定位**：
+  //   三个 spawn 面按实际调用形态逐个定位，任何一个针失效都当场红（不再静默折算成 MAX）。
+  const SPAWN_CALLS = [
+    "runAntigravityTask(deps", // antigravity CLI 任务（写模式 wrapper 内的真实调用）
+    "runCodexTask(deps", // codex CLI 任务（同上）
+    'dispatchSubagent(ctx, "spawn", {', // dsh 子代理派发（批 37 起的单一入口）
+  ]
+  const spawnOffsets = []
+  for (const needle of SPAWN_CALLS) {
+    const at = ENG_SRC.indexOf(needle)
+    assert.ok(at > 0, "V7：spawn 定位针必须可解析（实现迁移后须同批更新本针，禁止静默折算）：" + JSON.stringify(needle))
+    spawnOffsets.push(at)
+  }
+  const firstSpawn = Math.min(...spawnOffsets)
   assert.ok(ENG_SRC.indexOf("failStop(failureText(env))") > firstSpawn,
     "V7：wrapper 的**首个**挂点必须在 spawn 之后（预检拒绝一律不挂——靠返回点位置区分，禁用内容判据）")
 
