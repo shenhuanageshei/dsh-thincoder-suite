@@ -1,4 +1,4 @@
-// release-script.test.mjs — 发版脚本（scripts/release.mjs）的**纯函数**单测（批 0.43.31）。
+// release-script.test.mjs — 发版脚本（scripts/release.mjs）的**纯函数**单测（批 0.43.31；批 0.43.33 加分支守卫腿）。
 //
 // 为什么只测纯函数：发版脚本真正危险的部分（改号写盘 / 提交 / push / tag）**只能**在真仓上验，
 // 而在测试里跑 git 要么污染开发者工作树、要么依赖网络。设计把它切成两半 —— 上半部是**可注入的
@@ -18,7 +18,7 @@ import {
   parseSemver, formatSemver, compareSemver, maxSemver, parseTags,
   shouldRenumber, bumpPatch, computeNextVersion, renumberChangelogHeader,
   setPackageVersionText, statusPathOf, parseStatusLines, unexpectedDirtyFiles,
-  parseArgs, RELEASE_FILES, MAX_PUSH_ATTEMPTS,
+  parseArgs, RELEASE_FILES, MAX_PUSH_ATTEMPTS, isReleasableBranch,
 } from "../scripts/release.mjs"
 
 const PLUGIN_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..")
@@ -194,6 +194,28 @@ test("T-RS11 parseArgs：旗标 → 意图（方向：加 --dry-run ⇒ dryRun=t
   assert.equal(parseArgs(["--help"]).help, true, "--help ⇒ 印帮助（方向：开）")
   assert.deepEqual(parseArgs(["--force"]).unknown, ["--force"],
     "未知旗标必须被收集（方向：不认识的 ⇒ 点名，绝不静默当没打）")
+})
+
+// ————————————————— 发版分支守卫（脚本 push 的是 origin main，不是当前 HEAD） —————————————————
+
+test("T-RS14 isReleasableBranch：**恰好** main 才放行（方向：main ⇒ true；工作树分支 / HEAD / 空 / null ⇒ false；trim 后仍相等；大小写敏感）", () => {
+  assert.equal(isReleasableBranch("main"), true,
+    "main ⇒ true（方向：连正例都判 false ⇒ 本腿红 —— 守卫会退化成「永远拒绝发版」）")
+  assert.equal(isReleasableBranch("dsh-ceb5618f-f2c4"), false,
+    "工作树分支名 ⇒ false（方向：把判据放宽成「非空 / 非 HEAD 即放行」⇒ 本腿红；2026-12-09 差点从这样的工作树里推走一条陈旧的 main）")
+  assert.equal(isReleasableBranch("HEAD"), false,
+    "detached HEAD 的 abbrev-ref 输出 ⇒ false（方向：把 detached 的 HEAD 当合法分支 ⇒ 本腿红）")
+  assert.equal(isReleasableBranch(""), false, "空串 ⇒ false（方向：空即放行 ⇒ 本腿红）")
+  assert.equal(isReleasableBranch(null), false, "null ⇒ false（方向：按非字符串放宽成放行 ⇒ 本腿红）")
+  assert.equal(isReleasableBranch(undefined), false, "undefined ⇒ false（同上）")
+  assert.equal(isReleasableBranch(" main "), true,
+    "首尾空白先 trim 再比 ⇒ true（方向：删掉 trim ⇒ 本腿红 —— git 输出带行尾空白时会把真 main 误拒）")
+  assert.equal(isReleasableBranch("Main"), false,
+    "大小写敏感：Main ≠ main（方向：改成 toLowerCase 比较 ⇒ 本腿红）")
+  assert.equal(isReleasableBranch("main-backup"), false,
+    "前缀不许放行：main-backup ≠ main（方向：把判据改成前缀匹配 ⇒ 本腿红 —— 那会让 main 的任意邻支也能发版）")
+  assert.equal(isReleasableBranch("main", "release"), false,
+    "expected 可注入且同样逐字比（方向：忽略 expected / 恒比 main 字面 ⇒ 本腿红；给未来其它发版分支留缝）")
 })
 
 // ————————————————— 安全面静态锁（源码字节 + 常量） —————————————————

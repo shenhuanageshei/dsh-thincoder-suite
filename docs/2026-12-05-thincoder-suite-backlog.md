@@ -125,6 +125,7 @@ count-marks: 项|处|条|档|值|步|腿
 | t-37 | 批 49 收尾（t-36 之后） | **完成**：codex 版本门改显式测试缝 + 无 pid 不写残留 + 两档状态行/backlog 批 49 行/台账 §七 七行补齐（`307c948`） |
 | t-39 | 探测失败 TTL 到期瞬间的并发去重 | **完成**：single-flight in-flight 表 + L4 可红腿（codex 档 200 → 201），随 0.43.28 发布 |
 | t-41 | codex-adapter 四条结构性收紧（评审 🔵 #3–#6） | **完成**：onAbort/计数声明前移 · 信封 runner.kind 不冒充 · globals+config 同传告警（L5 可红腿，codex 201 → 202），随 0.43.30 发布 |
+| t-43 | 发版脚本分支护栏（HEAD 必须是 main） | **完成**：真实运行非 main（含 detached HEAD）⇒ 零写入 + 非零退出并指路主仓；`--dry-run` 只告警；`isReleasableBranch` 单测 6 向（含 trim / 大小写 / 前缀匹配三个变异方向），新档 13 → 14 腿，随 0.43.33 发布 |
 | t-42 | 发版脚本自动避让（用户裁决：不靠喊话） | **完成**：`scripts/release.mjs`（fetch 取远端最大号自增 · 撞号改写首节与 package.json · push 被拒合并重算 ≤3 次 · 永不 force）· 新档 13 腿 · AGENTS.md §四 写入发版纪律，随 0.43.32 发布 |
 | t-38 | 批 49 加固（codex 侧 6 条 + 文档项） | **完成**：错误 kind 两形态 fail-closed · idle 上下界单点 · 探测失败 30s TTL · watchdog 声明顺序 · globals 单点 · §10 矩阵到 T49-47 · backlog R-49-14；codex 200/200 + 文档闸 30/31（T4=CRLF 既存）——**随 0.43.27 发布**（原计划 0.43.26，因与另一台机器的 0.43.26 撞号而改号） |
 | t-8 | 收口裁决 | 已裁决 5 项（2026-12-05） |

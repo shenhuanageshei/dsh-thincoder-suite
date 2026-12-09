@@ -6,6 +6,9 @@
 // 而不是靠人喊一句「我这版是 0.43.31，你别撞」。
 //
 // 机制（顺序即实现顺序）：
+//   ⓪ 发版分支守卫：当前分支**必须恰好是 main**（`git rev-parse --abbrev-ref HEAD`），否则
+//      **拒绝并零写入退出非零**。理由：本脚本 push 的是 **refs/heads/main**，不是当前 HEAD ——
+//      在工作树（HEAD = dsh-xxxx）里跑会**静默把一条陈旧的 main 推上去**（2026-12-09 差点发生）。
 //   ① 工作树卫生闸：除 package.json / CHANGELOG.md 之外还有脏文件 ⇒ **点名并退出非零**。
 //   ② git fetch --tags origin（远端真号只有 fetch 之后才知道）。
 //   ③ remoteMax = max(远端 tag vX.Y.Z, origin/main 的 package.json#version)；本地号 V。
@@ -21,6 +24,11 @@
 //
 // 旗标：--dry-run（只读：算出并打印计划，一个字节都不写）· --no-tag（不建也不推 tag）。
 //
+// ★ --dry-run 与「非 main 分支拒绝」的关系（**刻意的不对称，明确登记**）：分支守卫存在的唯一理由是
+//   **本脚本要 push origin main**；--dry-run 不提交不 push，故它**不阻断** dry-run，而是把「当前分支
+//   不是 main —— 真实运行会在此拒绝」响亮打印出来，然后继续把计划列全（否则在工作树里跑 dry-run
+//   永远只能看到一条拒绝，也就永远验不了版本算法）。
+//
 // ★ --dry-run 与「脏树拒绝」的关系（**刻意的不对称，明确登记**）：脏树闸存在的唯一理由是
 //   **本脚本要写文件 / 要提交**；--dry-run 不写任何东西，故它**不阻断** dry-run，而是把脏文件
 //   响亮打印出来并注明「真实运行会在此拒绝」。这样 npm run release -- --dry-run 在一个施工中的
@@ -33,7 +41,7 @@
 //   冲突时按内存里的开跑前快照恢复。
 import { execFileSync } from "node:child_process"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
 /** 本脚本唯一会写入 / 提交的文件（其余任何脏文件 ⇒ 真实运行拒绝）。 */
@@ -217,6 +225,17 @@ export function parseArgs(argv) {
   return out
 }
 
+/** 发版分支守卫的**唯一谓词**：当前分支**恰好**是 expected（默认 "main"）⇒ true。
+ *  ① 先 trim 再比（git 输出按行给，行尾空白不该改变结论）；
+ *  ② 比较**大小写敏感**（main ≠ Main）；
+ *  ③ 工作树分支名（dsh-xxxx）/ detached 的 "HEAD" / 空串 / null / undefined 一律 false。 */
+export function isReleasableBranch(currentBranch, expected = "main") {
+  const branch = String(currentBranch === null || currentBranch === undefined ? "" : currentBranch).trim()
+  const want = String(expected === null || expected === undefined ? "" : expected).trim()
+  if (branch === "" || want === "") return false
+  return branch === want
+}
+
 // ═══════════════════════════ git 单点（所有外部命令都在这里） ═══════════════════════════
 
 const normalizeEol = (s) => String(s === null || s === undefined ? "" : s).replace(/\r\n?/g, "\n")
@@ -246,6 +265,19 @@ function git(args, opts) {
 
 const firstLine = (s) => String(s === null || s === undefined ? "" : s)
   .split("\n").map((l) => l.trim()).filter((l) => l !== "")[0] || ""
+
+/** 主仓检出目录（给「请到主仓目录运行」的指路，不猜路径）。
+ *  从 `git rev-parse --git-common-dir` 推：main 检出 ⇒ `<root>/.git` ⇒ dirname = `<root>`；
+ *  linked worktree ⇒ 主仓 .git 的路径 ⇒ dirname = 主仓检出目录。
+ *  推不出来（裸仓 / 命令失败 / 空输出）⇒ null —— 调用方给**不带具体路径**的指路，绝不瞎编。 */
+function mainCheckoutOf(root) {
+  const common = git(["rev-parse", "--git-common-dir"], { cwd: root, allowFail: true })
+  if (!common.ok) return null
+  const dir = common.out.trim()
+  if (dir === "") return null
+  const abs = resolve(root, dir)
+  return basename(abs) === ".git" ? dirname(abs) : null
+}
 
 // ═══════════════════════════ 计划层（纯编排：算出「要做什么」，main 负责「做」） ═══════════════════════════
 
@@ -289,6 +321,7 @@ function printHelp() {
   say("")
   say("  --dry-run   只读：算出并打印计划（选定版本 / 要不要改号 / 会提交什么 / 会推什么），不写任何文件")
   say("              工作树脏时只告警不阻断——它本来就不写东西（真实运行会拒绝并退出非零）")
+  say("              当前分支不是 main 时同样只告警不阻断（真实运行会拒绝并退出非零：脚本推的是 origin main，不是当前 HEAD）")
   say("  --no-tag    不创建也不推送 tag（只提交 + push main）")
   say("  --help      本帮助")
   say("")
@@ -367,6 +400,32 @@ export async function main(argv) {
   }
   const root = resolve(top.out.trim())
   say("仓库根：" + root)
+
+  // ── ⓪ 发版分支守卫（在任何写之前） ─────────────────────────────────
+  // 本脚本 push 的是 **refs/heads/main**，不是当前 HEAD。在工作树（HEAD = dsh-xxxx）里跑，
+  // 会把一条**陈旧的 main** 静默推上去 —— 2026-12-09 差点发生。故真实运行只接受 main 分支。
+  const branchRead = git(["rev-parse", "--abbrev-ref", "HEAD"], { cwd: root, allowFail: true })
+  const currentBranch = branchRead.ok ? branchRead.out.trim() : ""
+  if (!isReleasableBranch(currentBranch)) {
+    const shown = currentBranch !== ""
+      ? currentBranch
+      : (branchRead.ok ? "（空）" : "（读不到：" + firstLine(branchRead.err || branchRead.out) + "）")
+    const mainRoot = mainCheckoutOf(root)
+    const advice = mainRoot === null
+      ? "请在**主仓目录**（并切到 main）运行：npm run release"
+      : "请在主仓目录（并切到 main）运行：cd " + mainRoot + " && npm run release"
+    if (!opts.dryRun) {
+      boom("当前分支是 " + shown + " —— **不是 main**。本脚本 push 的是 origin main（**不是当前 HEAD**），"
+        + "在工作树 / 分支上跑会**静默推送一条陈旧的 main**，故拒绝继续（零写入：未改号、未提交、未 push、未打 tag）。")
+      boom(advice)
+      return 1
+    }
+    warn("当前分支是 " + shown + " —— **不是 main**。真实运行会在此**拒绝并退出非零**（本脚本 push 的是 "
+      + "origin main，不是当前 HEAD；在工作树里跑会静默推一条陈旧的 main）。--dry-run 不写不推，故继续把计划列全。")
+    warn(advice)
+  } else {
+    say("发版分支：" + currentBranch + " ✓")
+  }
 
   const status = git(["status", "--porcelain=v1"], { cwd: root, allowFail: true })
   if (!status.ok) {
