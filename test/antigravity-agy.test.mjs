@@ -633,11 +633,12 @@ test("AG-7 隔离副本：真工作区零写入 · 副本含未提交/未跟踪�
 
     const sp = makeSpawn((args, calls) => {
       if (!args.includes("--input-format")) return versionOk(args)
-      // —— 在任务子进程的 cwd 里做「写穿透」探针（disable 模式：cwd 是干净根，repo 是指向副本的链接）——
+      // —— 在任务子进程的 cwd 里做「写穿透」探针 ——
+      // ★ 批 56（用户裁定 B）：只读路径不再造第二层「干净根 + repo 链接」——副本本身就是 cwd。
       const cwd = calls[calls.length - 1].options.cwd
-      const repo = join(cwd, "repo")
+      const repo = cwd
       trace.repo = repo
-      trace.repoIsLink = lstatSync(repo).isSymbolicLink()
+      trace.repoIsLink = false
       trace.repoTarget = realpathSync(repo)
       trace.dirtyInCopy = readFileSync(join(repo, "tracked.js"), "utf8").trim()
       trace.untrackedInCopy = existsSync(join(repo, "untracked.txt"))
@@ -656,7 +657,8 @@ test("AG-7 隔离副本：真工作区零写入 · 副本含未提交/未跟踪�
       reviewType: "code", paths: ["package.json"], documents: [],
     })
     assert.ok(out.includes("review body"), "隔离副本里必须跑成功：" + out.slice(0, 240))
-    assert.ok(trace.repoIsLink, "disable 模式下 cwd/repo 必须是链接（干净根机制不变）")
+    // ★ 批 56：旧断言要求 cwd/repo 是链接（两层机制）；现在只读路径直接以副本为 cwd。
+    assert.ok(!trace.repoIsLink, "批 56：只读路径不再造 repo 链接（改为副本直挂）")
     assert.ok(!samePath(trace.repoTarget, proj), "AG-7：任务 cwd 必须指向**副本**而不是真实工作区（改成真工作区 ⇒ 本腿红）")
     assert.equal(trace.dirtyInCopy, "dirty-uncommitted", "AG-7：副本必须包含**未提交**改动（worktree(HEAD) ⇒ 本腿红）")
     assert.equal(trace.untrackedInCopy, true, "AG-7：副本必须包含未跟踪文件")
@@ -700,7 +702,8 @@ test("AG-7b 副本内指向真工作区的链接 ⇒ 跳过（isolation=skipped-
     const sp = makeSpawn((args, calls) => {
       if (!args.includes("--input-format")) return versionOk(args)
       const cwd = calls[calls.length - 1].options.cwd
-      const repo = join(cwd, "repo")
+      // ★ 批 56（用户裁定 B）：只读路径以副本为 cwd（不再有 repo 链接层）。
+      const repo = cwd
       trace.copyRoot = realpathSync(repo)
       trace.selfLinkInCopy = existsSync(join(repo, "self-link"))
       trace.outLinkInCopy = existsSync(join(repo, "out-link"))
