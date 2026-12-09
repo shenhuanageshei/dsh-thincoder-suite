@@ -20,6 +20,11 @@
 // 套件保持全绿（由宿主执行）。
 // t-39（t-38 复核 🔵 #5）：追加**L4**——并发 cache-miss 的探测单飞（同一 executable 恰一次
 // `--version` 探测子进程）。缓存语义（成功永久 / 失败 30s TTL / deps.now）逐字不变。
+// t-41（0.43.28 代码评审剩余 4 条 🔵）：**L5** = globals 与 config 同传 ⇒ globals 优先 + 恰一条
+// 告警点名两者（变异方向见用例）；误路由信封的 runner.kind 自述补进 L1 / L1b（变异方向：去掉该
+// 分支的显式 runner ⇒ 回落到 emptyEnvelope 的 codex-cli 缺省 ⇒ 新断言红）。#3 onAbort 前移 /
+// #4 计数声明前移是**结构性**改动、没有行为腿（与 t-38 #7/#8 同款登记），验收 = 实读 + 既有套件
+// 全绿（由宿主执行）。
 process.env.DSH_HOME = ""
 import { test } from "node:test"
 import assert from "node:assert/strict"
@@ -5940,6 +5945,9 @@ test("t-38 #1 runCodexTask: 合法但非 codex 的 runner kind ⇒ RUNNER_UNAVAI
     assert.equal(env.ok, false, kind + " ⇒ 必须 fail-closed（ok:false），实得 " + env.ok)
     assert.equal(env.code, "RUNNER_UNAVAILABLE", kind + " ⇒ RUNNER_UNAVAILABLE，实得 " + env.code)
     assert.ok(env.diagnostics.includes(kind), kind + " ⇒ 诊断必须点名收到的 kind：" + JSON.stringify(env.diagnostics))
+    // ★ t-41 #5：信封的机械自述不得冒充 codex-cli（旧实现沿用 emptyEnvelope 的缺省 runner ⇒ 与
+    //   诊断文本互相矛盾）。变异方向：去掉该分支的显式 runner ⇒ env.runner.kind 回落 "codex-cli" ⇒ 红。
+    assert.equal(env.runner.kind, kind, kind + " ⇒ 信封 runner.kind 必须如实报收到的 kind（不冒充 codex-cli）：" + JSON.stringify(env.runner))
     // ★ t-38 round 3 🔵 #6：人话这半边也必须指向真因（kind 误路由），不得照抄「检查 exe/版本」。
     //   变异方向：删掉 runCodexTaskInner 的显式 userMessage 覆盖 ⇒ 回落到 emptyEnvelope 的按 code 缺省
     //   「codex runner 不可用——检查 codexCli.executable 与 codex 版本」⇒ 下面第二条断言红。
@@ -5972,6 +5980,7 @@ test("t-38 #1b runCodexTask: 字符串简写 runner 与对象同判——非 cod
     assert.equal(env.ok, false, kind + "（字符串简写）⇒ 必须 fail-closed（ok:false），实得 " + env.ok)
     assert.equal(env.code, "RUNNER_UNAVAILABLE", kind + "（字符串简写）⇒ RUNNER_UNAVAILABLE，实得 " + env.code)
     assert.ok(env.diagnostics.includes(kind), kind + "（字符串简写）⇒ 诊断必须点名收到的 kind：" + JSON.stringify(env.diagnostics))
+    assert.equal(env.runner.kind, kind, kind + "（字符串简写）⇒ 信封 runner.kind 必须如实报收到的 kind（不冒充 codex-cli）：" + JSON.stringify(env.runner))
     assert.ok(env.userMessage.includes("误路由") && env.userMessage.includes(kind),
       kind + "（字符串简写）⇒ 人话必须点名「误路由」与收到的 kind：" + JSON.stringify(env.userMessage))
     assert.equal(spawnCalls, 0, kind + "（字符串简写）⇒ 零子进程（探测子进程也不得启动）")
@@ -5988,6 +5997,7 @@ test("t-38 #1b runCodexTask: 字符串简写 runner 与对象同判——非 cod
     assert.equal(env.ok, false, JSON.stringify(padded) + " ⇒ 必须 fail-closed（trim 后再判 kind），实得 " + env.ok)
     assert.equal(env.code, "RUNNER_UNAVAILABLE", JSON.stringify(padded) + " ⇒ RUNNER_UNAVAILABLE，实得 " + env.code)
     assert.ok(env.userMessage.includes("误路由"), JSON.stringify(padded) + " ⇒ 人话必须点名误路由：" + JSON.stringify(env.userMessage))
+    assert.equal(env.runner.kind, padded.trim(), JSON.stringify(padded) + " ⇒ 信封 runner.kind 必须报归一后的 kind：" + JSON.stringify(env.runner))
     assert.equal(spawnCalls, 0, JSON.stringify(padded) + " ⇒ 零子进程（trim 前的旧实现会把它静默当 codex-cli 起进程）")
   }
   // 反侧（钉住归一不得过度收窄）：合法缺省 kind 的**字符串简写**必须仍走 codex 通道并跑通。
@@ -6091,4 +6101,35 @@ test("t-39 probeCodex 单飞：并发 cache-miss 调用共享同一次 --version
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+// L5（★ t-41 #6，0.43.28 代码评审 🔵 #6；变异方向：① 删掉 runCodexTask 里同传的 WARN(...) ⇒
+// 点名两者的告警条数 0 ⇒ 第一条断言红；② 把 globals 优先的三元改成 config 优先 ⇒ config 里那个
+// 不可解析的 executable 生效 ⇒ RUNNER_UNAVAILABLE ⇒ 第二条断言红。globals 是生产调用点之外的
+// 测试缝，本腿只钉「同传时谁赢 + 必须响亮」这两件对外可感事实。）
+test("t-41 #6 runCodexTask: globals 与 config 同传 ⇒ globals 优先 + 恰一条告警点名两者", async () => {
+  const spawn = fakeSpawnFactory((args) => args.includes("--version")
+    ? probeScript(args)
+    : { events: [], exitCode: 0, outText: "GLOBALS-WINS" })
+  const warnings = []
+  const origWarn = console.warn
+  console.warn = (m) => { warnings.push(String(m)) }
+  let env
+  try {
+    env = await runCodexTask(baseDeps(spawn), {
+      taskText: "hi", cwd: tmpdir(), sandbox: "read-only", runner: RUNNER,
+      // 两者刻意不同：globals 的 executable 可解析（process.execPath），config 的不可解析 ⇒ 谁赢可观测。
+      globals: { ...GLOBALS, maxConcurrent: 4 },
+      config: { codexCli: { executable: "D:/no/such/codex-ignored.exe", maxConcurrent: 2 } },
+    })
+  } finally {
+    console.warn = origWarn
+  }
+  // (a) 恰一条告警、同时点名两者 + 明说 config 被忽略（删掉 WARN ⇒ 这里变 0）
+  const both = warnings.filter((w) => w.includes("globals") && w.includes("config"))
+  assert.equal(both.length, 1, "同传必须恰一条告警点名两者（实得：" + JSON.stringify(warnings) + "）")
+  assert.ok(both[0].includes("忽略"), "告警必须说明 config 被忽略：" + JSON.stringify(both[0]))
+  // (b) 跑的是 globals 的值：config 的不可解析 executable 若生效 ⇒ RUNNER_UNAVAILABLE
+  assert.equal(env.code, "OK", "globals 的可解析 executable 必须生效（config 的假 exe 被忽略）：" + JSON.stringify(env.diagnostics))
+  assert.equal(env.text, "GLOBALS-WINS")
 })
