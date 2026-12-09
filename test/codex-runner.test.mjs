@@ -18,6 +18,8 @@
 // 前移到 fin 之前（`let watchdog = null` + 判空 clearTimeout，消除 TDZ 隐患）；#8 globals 由
 // runCodexTask 解析一次并以第三参传入 runCodexTaskInner（一处真相）。两者的验收 = 实读 + 既有
 // 套件保持全绿（由宿主执行）。
+// t-39（t-38 复核 🔵 #5）：追加**L4**——并发 cache-miss 的探测单飞（同一 executable 恰一次
+// `--version` 探测子进程）。缓存语义（成功永久 / 失败 30s TTL / deps.now）逐字不变。
 process.env.DSH_HOME = ""
 import { test } from "node:test"
 import assert from "node:assert/strict"
@@ -6053,6 +6055,39 @@ test("t-38 #6 probeCodex: 失败缓存带 30s TTL（10s 内命中缓存不重探
     const r4 = await probeCodex(depsAt(T0 + 86_400_000), exe)
     assert.equal(r4.ok, true)
     assert.equal(probeSpawns, 2, "成功结果永久缓存（不随时间过期）")
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// L4（★ t-39，t-38 复核 🔵 #5；变异方向：删掉 probeCodex 的 in-flight 去重 ⇒ 两个并发
+// runCodexTask 各自 spawn 一次 "--version" ⇒ probeSpawns 变 2 ⇒ 本腿红。缓存语义（成功永久 /
+// 失败 30s TTL / deps.now 时钟）保持不变——唯一差异是**并发 cache-miss 共享同一次探测**。）
+test("t-39 probeCodex 单飞：并发 cache-miss 调用共享同一次 --version 探测（probeSpawns 恰 1）", async () => {
+  // 独立可执行文件路径：探测缓存按 executable 键控，且必须**未缓存**（cache miss 才进单飞）。
+  const dir = mkdtempSync(join(tmpdir(), "codex-probe-single-flight-"))
+  const exe = join(dir, "codex-fake.exe")
+  writeFileSync(exe, "")
+  let probeSpawns = 0
+  // 刻意慢的探测（事件延迟 25ms + fakeSpawnFactory 的 exitDelay）：保证两个调用都到达
+  // probeCodex 时首个探测仍在飞——否则测试会因「第二次调用命中已完成缓存」而恒绿（假腿）。
+  const spawn = fakeSpawnFactory((args) => {
+    if (!args.includes("--version")) return { events: [], exitCode: 0, outText: "TASK-OK" }
+    probeSpawns++
+    return { events: [{ data: "codex-cli 9.9.9\n", delay: 25 }], exitCode: 0 }
+  })
+  const deps = { spawn, platform: "win32", env: {} }
+  try {
+    const [a, b] = await Promise.all([
+      runCodexTask(deps, { taskText: "single-flight-a", cwd: tmpdir(), sandbox: "read-only", runner: { kind: "codex-cli", executable: exe }, globals: GLOBALS }),
+      runCodexTask(deps, { taskText: "single-flight-b", cwd: tmpdir(), sandbox: "read-only", runner: { kind: "codex-cli", executable: exe }, globals: GLOBALS }),
+    ])
+    assert.equal(probeSpawns, 1, "并发 cache-miss 必须共享同一次 --version 探测（删掉单飞 ⇒ 2）")
+    for (const [label, env] of [["a", a], ["b", b]]) {
+      assert.equal(env.code, "OK", label + " ⇒ 两个调用都必须正常结算（实得 " + env.code + "：" + JSON.stringify(env.diagnostics) + "）")
+      assert.equal(env.text, "TASK-OK", label + " ⇒ 任务输出（并发调用不得互相污染）")
+      assert.equal(env.runner.version, "9.9.9", label + " ⇒ 共享探测得到的版本")
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
