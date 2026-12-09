@@ -767,7 +767,9 @@ test("T-15（N-6 · FR-10）: 零新增依赖、零宿主 import、零 todo_writ
   // ① 依赖面逐字不变（本仓零依赖：`dependencies` 键必须**不存在**）
   const pkg = JSON.parse(readFileSync(join(PLUGIN_DIR, "package.json"), "utf8"))
   assert.equal(pkg.dependencies, undefined, "package.json 不得出现 dependencies（零新增运行时依赖，N-6）")
-  assert.deepEqual(Object.keys(pkg.scripts).sort(), ["release:check", "test"], "scripts 面不得漂移")
+  // ★ 2026-12-09 补：批 57 新增了 `npm run release`（发版脚本自动避让），本锁的期望面同步
+  //   —— 旧值 ["release:check","test"] 在加了 release 之后恒红（那是漏同步，不是真漂移）。
+  assert.deepEqual(Object.keys(pkg.scripts).sort(), ["release", "release:check", "test"], "scripts 面不得漂移")
 
   // ② 宿主半边：批 36 触碰的档里，导入说明符只允许 `node:` 内建与仓内相对路径
   const hostFiles = ["lib/tasks.mjs", "lib/tool-tasks.mjs", "lib/index.mjs"]
