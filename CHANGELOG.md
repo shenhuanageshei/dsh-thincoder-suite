@@ -2,6 +2,33 @@
 
 本插件遵循语义化版本。完整设计文档见 [`docs/`](./docs/)，工程方法论见 [METHODOLOGY.md](./METHODOLOGY.md)。
 
+## [0.43.34] — 2026-12-10
+
+> **一句话（人话）**：保存设置页不再把没碰过的配置节删掉（旧实现是「整份替换」，只发脏节 ⇒ 其余全丢，实测丢过 `antigravityCli` 三次以上）；清空某一栏 = 明确删除该覆盖、回落内置默认；两个窗口同时保存时后到的一方会被明确指出「配置已被其他会话修改」而不会静默覆盖。顺带，大 Git 工作区的只读评审重新可用：副本改为**按 git 清单真拷贝**（ignored 大目录不进副本），非 Git 工作区则按文件数 / 字节 / 时间**有界**，超限默认拒绝而不是悄悄改跑真实工作区。
+
+**【计数行】**：`node --test` **896/896**（**基线 864 + 本批 32**）——**896 为推算值**（本批只实测定向档 32 条 + 相关命名档），未执行全量套件（用户既定约束）；Windows 工作树另有既存 CRLF 豁免。
+
+**一、你会看到什么**
+
+- **保存不再删节**：`PUT /config` 改为 user 层**深合并补丁**——没发送的键保留现网值；`null` 是**唯一**的删除哨兵（顶层节 / `advisor.<组>.<字段>` / `advisor.<组>.runner.<子键>` / `codexCli.<键>` / `antigravityCli.<键>`）；`{}` 零改动、不物化空节；数组整体替换。旧脚本「靠缺席删键」**有意失效**，改发 `null`；项目文档三键发**空串**现在 400（清空请发 `null`）。`ledger` 的 null 清空不在本批面（仍 400）。
+- **清空字段 = 明确回落**：设置页清空一栏就发 `null`（`idleTimeoutMs: 0` 仍保留为「关闭」）；CLI runner 组切回 `dsh` 会真的落盘，跨 kind 切换会**整替** runner（旧 kind 的 `sandbox` / `executable` 不残留）。
+- **并发保护**：`GET /config` 返回 `revision`（原始字节 sha256；文件不存在时 `missing`），设置页保存携带 `expectedRevision`；基于旧版本的保存返回 **409 + code CONFIG_STALE**，盘字节不变，页面刷新后重试。
+- **损坏与不可读**：JSON / 外层形状损坏 ⇒ 先把原始字节**排他备份**（回读一致才继续）再按空 user 层合并保存（响应给 `backupPath`）；文件**不可读**（EACCES/EPERM/EBUSY/路径不可解析）⇒ **500 零写入**，绝不按空配置覆盖。
+- **大 Git 工作区的只读评审**：`isolation:"copy"` 改为 **git 清单驱动真拷贝**（tracked + 非忽略未跟踪；ignored 文件**不进副本**，任务正文与诊断如实列出——不得声称已评审被排除的路径）；force-added 的 `dist` 按内容保留。
+- **非 Git / 清单不可用**：改为**流式有界测量**（遍历条目 work、文件数、字节、5000ms 预算、abort 全有界）；超限 / 不可判定 / 部分读数**默认 fail-closed**（零任务子进程，绝不改跑真实工作区）。要显式接受降级需设 `antigravityCli.isolationOverLimit: "allow-none"`（真实工作区 + 写模式 + 强制 `strictReadOnly`，诊断固定前段 `isolation=auto-degraded`）。
+- **排除表**：基础设施 `node_modules` / `.git` / `.thincoder` 任意深度不可覆盖；通用产物 `build` / `dist` **仅工作区根**；`ci-out` / `coverage` / `.next` / `.nuxt` / `.turbo` 任意深度；**`out` 不再默认排除**；`antigravityCli.isolationExcludes` 是自定义任意深度排除，**整体替代**默认产物表（`[]` = 无产物排除）。新增 `isolationMaxFiles`（缺省 50000）与 `isolationMaxBytes`（缺省 512MB）两个上限键。
+
+
+**二、验证**
+
+- 单测（定向，不跑全量）：`config-safety.test.mjs` **32/32**（AG-17…AG-37 每条都能被删实现打红）· `config-api.test.mjs` **34/34**（T-D31 的「整份替换」断言按 D1 翻案，新增 null 删除 / 409 断言）· `path-kind.test.mjs` **15/15**（T-PK13 / T-PK14c 翻案）· `antigravity-agy.test.mjs` **14/14** · `agy-cleanup.test.mjs` **5/5** · `antigravity-runner.test.mjs` **79/79**。
+- 文档闸：`doc-hygiene.test.mjs` · `test-lifecycle.test.mjs` · `guard-e.test.mjs` 同批登记（新档 + 台账行 + T-E19；全仓 40 档 → 41 档，用例 864 → 896 为推算）。
+- **未跑全量套件**（用户既定约束，防本机 OOM）；**未重启 DSH**。
+
+> ⚠️ **生效条件**：本次是**代码**变更——已安装的 profile 需要**重启 DSH** 才能装载新版本；设置页的配置保存在重启后仍是保存即生效。是否、何时重启由用户决定（本批不自行重启，也不替用户重启）。
+
+---
+
 ## [0.43.33] — 2026-12-09
 
 > **一句话（人话）**：上一版发版脚本有个隐患——它推的是 `main` 分支，但我们在工作树里干活，HEAD 根本不是 main；在错误目录里跑就会**静默推一条过期的 main**。这版给脚本加了护栏：**不是 main 就拒跑、一个字节都不写**，并直接告诉你该去哪个目录跑。

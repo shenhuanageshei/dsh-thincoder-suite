@@ -51,6 +51,11 @@
           mode: standalone             # off | standalone（缺省 standalone；off 只关个人台账分区，防漂移状态区仍在）
           docPaths: []                 # 结构化验收档路径清单（相对工作区根；最多 8 条；只读渲染勾选态）
           # copyTemplate: 说人话大白话，说清楚前因后果，给建议。   # 复制话术模板（缺省即此句）
+        # antigravityCli（批 58 四新键；本批**不进设置页**，手编 user 层 config.json 可用）：
+        #   isolationMaxFiles 整数 1..1000000（缺省 50000；遍历条目 work 的派生上界 = 本值 × 4）
+        #   isolationMaxBytes 整数 1048576..10737418240（缺省 536870912）
+        #   isolationExcludes 最多 32 项的单段目录名（缺省 = 内置产物表；[] = 无产物排除）
+        #   isolationOverLimit fail | allow-none（缺省 fail = 超限即拒；allow-none 才降级真实工作区 + 强制 strictReadOnly）
 
     # ── 批 39 / 设计档 §二十二：Agent Preset 随包分发（两档）──────────────────────
     # 一个预设 = 组合里的一行 Loader 条目（`@deepseek-ai/dsh-agent-preset`；config 要求 id + plugins）。

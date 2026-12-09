@@ -412,10 +412,11 @@ test("T-PK13 (AC-P13, §6.7 面⑥ · 批 13/AC-22): 设置页 projectdocs 卡�
   assert.match(effDefs, /var mapDocSource = fieldSource\(base, user, \["advisor", "documentMapDoc"\]\)/, "mapDocSource 走 fieldSource(地图键)")
   assert.match(effDefs, /var effCritDoc = .*\.criteriaDoc.*: undefined;/, "effCritDoc 取自生效配置的 criteriaDoc（批 13 第三键）")
   assert.match(effDefs, /var critDocSource = fieldSource\(base, user, \["advisor", "criteriaDoc"\]\)/, "critDocSource 走 fieldSource(判据键)")
-  // ★撤销语义可达（锚 B11 的客户端面）：空串必须**照发**，不是「空字段不发送」
+  // ★撤销语义可达（锚 B11 的客户端面 · **批 58 翻案**）：清空必须发 **null**（null 是唯一删除哨兵；
+  //   服务端对空串 400）。「空字段不发送」会把用户锁死在已声明态。
   const payload = srcSlice(src, "function draftToPayload(", "\n\t\t\tvar config = {};")
-  assert.match(payload, /if \(v === ""\) advisor\[k\] = ""/,
-    "空串照发（服务端据此删键 = 撤销声明）——「空字段不发送」会把用户锁死在已声明态")
+  assert.match(payload, /if \(v === ""\) advisor\[k\] = null/,
+    "清空发 null（批 58：唯一删除哨兵；空串服务端 400）——「空字段不发送」会把用户锁死在已声明态")
   assert.match(payload, /else if \(v\.trim\(\) !== ""\) advisor\[k\] = v/,
     "纯空白跳过（§6.7：纯空白不是撤销；服务端也会以非文档路径 400 拒它）")
   // 常量区：不加 min/max（D-P15 / 锚 B8 的客户端面）
@@ -570,28 +571,31 @@ test("T-PK14b (AC-P12b, J11): PUT 文档路径前置校验——非文档 ⇒ ok
   assert.equal(both.sanitized.advisor.documentMapDoc, "docs/map.md")
 })
 
-test("T-PK14c (AC-P12c, 锚 B11): 撤销语义——\"\"/null ⇒ ok:true 且 sanitized **无**该键（回到未声明）", () => {
-  for (const emptyV of ["", null]) {
-    for (const k of PK_KEYS) {
-      const r = putAdvisor({ [k]: emptyV })
-      assert.equal(r.ok, true, "撤销（" + k + "=" + JSON.stringify(emptyV) + "）⇒ ok:true（**不是** 400）: " + JSON.stringify(r.errors))
-      assert.ok(!r.sanitized.advisor || !(k in r.sanitized.advisor),
-        "锚 B11: 撤销值**不得**写进 advOut（" + k + "=" + JSON.stringify(emptyV) + "）")
-    }
+test("T-PK14c (AC-P12c, 锚 B11 · **批 58 翻案**): 撤销语义——null ⇒ ok:true 且 sanitized 透传 null 哨兵；\"\" ⇒ 400", () => {
+  // 旧契约（空串 = 撤销）**翻案**：删除哨兵只剩 null，且 null 必须**透传进 sanitized**
+  // （mergeForSave 据它删 user 层键；sanitizer 若把 null 吃掉，删除永远落不了盘）。
+  for (const k of PK_KEYS) {
+    const r = putAdvisor({ [k]: null })
+    assert.equal(r.ok, true, "撤销（" + k + "=null）⇒ ok:true: " + JSON.stringify(r.errors))
+    assert.equal(r.sanitized.advisor[k], null, "锚 B11 · 批 58: null 删除哨兵必须透传进 sanitized（" + k + "）")
+    const bad = putAdvisor({ [k]: "" })
+    assert.equal(bad.ok, false, "批 58: 空串不再是删除哨兵 ⇒ 400（" + k + "）: " + JSON.stringify(bad.errors))
+    assert.ok(bad.errors.some((e) => e.includes("advisor." + k) && e.includes("null")),
+      "空串 400 的文案必须提示改用 null（" + k + "）: " + JSON.stringify(bad.errors))
   }
   // 撤销一键、保留另一键 ⇒ 只删被撤销的那个（逐键独立，防「一撤两键都掉」）
-  const mixedA = putAdvisor({ standardsDoc: "", documentMapDoc: "docs/map.md" })
+  const mixedA = putAdvisor({ standardsDoc: null, documentMapDoc: "docs/map.md" })
   assert.equal(mixedA.ok, true)
-  assert.equal("standardsDoc" in mixedA.sanitized.advisor, false, "被撤销的 standardsDoc 已删")
+  assert.equal(mixedA.sanitized.advisor.standardsDoc, null, "被撤销的 standardsDoc 以 null 哨兵落 sanitized")
   assert.equal(mixedA.sanitized.advisor.documentMapDoc, "docs/map.md", "另一键保留")
   const mixedB = putAdvisor({ standardsDoc: "docs/std.md", documentMapDoc: null })
   assert.equal(mixedB.ok, true)
-  assert.equal("documentMapDoc" in mixedB.sanitized.advisor, false, "被撤销的 documentMapDoc 已删")
+  assert.equal(mixedB.sanitized.advisor.documentMapDoc, null, "被撤销的 documentMapDoc 以 null 哨兵落 sanitized")
   assert.equal(mixedB.sanitized.advisor.standardsDoc, "docs/std.md", "另一键保留")
-  // 两键都撤销 ⇒ advisor 组不出现（不做空组噪音）
-  const both = putAdvisor({ standardsDoc: "", documentMapDoc: "" })
+  // 两键都撤销 ⇒ sanitized 只有两个 null 哨兵（不再引入 base 值，也不再吞掉删除意图）
+  const both = putAdvisor({ standardsDoc: null, documentMapDoc: null })
   assert.equal(both.ok, true)
-  assert.ok(!both.sanitized.advisor, "两键都撤销 ⇒ sanitized 不引入空 advisor 组")
+  assert.deepEqual(both.sanitized.advisor, { standardsDoc: null, documentMapDoc: null }, "两键都撤销 ⇒ 两个 null 哨兵")
 })
 
 test("T-PK14d (AC-P13 面③): mergeGlobalConfig——三键生效；空串不合并（撤销后 base 重新显现）", () => {

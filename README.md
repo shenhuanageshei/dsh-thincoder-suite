@@ -286,6 +286,20 @@ node -e "const fs=require('fs');const p='<profile>/node_modules/@dsh-external/ds
 { "version": 1, "config": { "advisor": { "round1": { "provider": "…", "model": "…" } } } }
 ```
 
+**写入语义（批 58 起：PUT 是**补丁**，不是整份替换）**：
+
+| 输入 | 结果 |
+|---|---|
+| 白名单键**缺席** | 保留现网 user 层值（未发送的节不再被删——此前设置页只发脏节，保存一次就会丢掉其它节，实测丢过 `antigravityCli`） |
+| 白名单键 = `null` | **删除该 user 层键**（删除的唯一哨兵）。层级 = 顶层节 / `advisor.<组>.<字段>` / `advisor.<组>.runner.<子键>` / `codexCli.<键>` / `antigravityCli.<键>`；`ledger` 的 null 清空**不在本批面**（仍 400） |
+| 白名单键 = `{}` | 零改动（不删节、不物化空节） |
+| 数组 / 标量 | 整体替换（数组不逐索引合并） |
+| 非白名单键（含 null / 原型键） | 400，盘字节不变 |
+
+- **旧脚本迁移**：靠「缺席」删键的调用方**有意失效**——改成发 `null`。项目文档三键（`standardsDoc` / `documentMapDoc` / `criteriaDoc`）发**空串**现在返回 400（清空请发 `null`）。
+- **乐观并发**：`GET /config` 返回 `revision`（原始文件字节 sha256；文件不存在时固定串 `missing`）；设置页保存携带 `expectedRevision`，基于旧版本的保存返回 **409 + `code:"CONFIG_STALE"`** 且盘字节不变（页面刷新后重试）。省略 `expectedRevision` 仍兼容旧调用方，但**没有**冲突保护。
+- **损坏与不可读**：JSON/外层形状损坏 ⇒ 先把原始字节**排他备份**（`config.json.bak-<时间戳>-<pid>-<序号>`，回读一致才继续）再按空 user 层合并保存，响应给 `backupPath`；文件不可读（EACCES/EPERM/EBUSY/路径不可解析）⇒ **500 零写入**，绝不按空配置覆盖。
+
 > 部署侧 bundle 安装时 `cordis.patch.yml` 会作为默认 patch 应用——本仓库文件是 base 示例（**单一事实源**）；`link:` 安装直接编辑克隆目录即可。
 
 ### 设置面板「Thincoder」页
@@ -362,6 +376,13 @@ host API 前缀 `/thincoder-suite/api`（GET/PUT/DELETE `/config`、GET/DELETE `
           maxConcurrent: 8               # 全局并发上限（fail-fast 不排队；缺省 8）
           strictReadOnly: false          # true ⇒ 只读评审期间仓变化按失败处理（默认只告警；isolation:none 时被强制 true）
           isolation: copy                # copy（默认）= 隔离副本里跑（结构性只读）· none = 真实工作区 + 事后判定（正文标注「只读降级」）
+          # 批 58：隔离副本的**准入上限与排除表**（不在设置页，手编本文件或 user 层 config.json）。
+          # Git 仓 ⇒ 清单驱动真拷贝（tracked + 非忽略未跟踪；**ignored 文件不进副本**——任务正文与诊断会如实列出，
+          #   不得声称已评审被排除的路径）；明确非 Git ⇒ 流式有界测量 + 同源整树拷贝。
+          isolationMaxFiles: 50000       # 1..1000000（缺省 50000；遍历条目 work 的上界 = 本值 × 4）
+          isolationMaxBytes: 536870912   # 1048576..10737418240（缺省 512MB）
+          # isolationExcludes: []        # 自定义**任意深度**排除（整体替代默认产物表；[] = 无产物排除；基础设施 node_modules/.git/.thincoder 始终排除）
+          isolationOverLimit: fail       # fail（缺省）= 超限/不可判定即拒（零任务子进程）· allow-none = 才降级**真实工作区 + 写模式**，强制 strictReadOnly，正文与诊断标注 isolation=auto-degraded
           agentsMdPolicy: disable        # 默认不读项目规则（干净根 + repo 链接；零拷贝）
         # 可选：其余开关
         engineering: false             # 所有会话默认进工程模式（默认 false）

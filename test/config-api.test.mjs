@@ -557,8 +557,14 @@ test("U3c2 (D10-10 / AC-D5 / 锚 M6): 设置页可产出的顶层键 ⊆ 服务�
   assert.deepEqual(writeCalls.sort(), [
     "DELETE /config", "DELETE /session", "POST /apply-session", "POST /tasks/claim", "PUT /config",
   ].sort(), "C-L4 ②：写端点闭集（设置页保存只许 PUT /config，台账**不新增第二个写盘点**）：实测 " + JSON.stringify(writeCalls))
-  assert.ok(lgClientSrc.includes('apiCall("PUT", "/config", { config: draftToPayload(draft) })'),
-    "C-L4 ②：保存路径仍是既有的 `PUT /config` + draftToPayload")
+  // ★ 批 58（D1）：载荷仍是 `PUT /config` + draftToPayload，但改为**先组 putPayload**（多带
+  //   expectedRevision）——保存路径与唯一写盘点不变，故这里断言两步形态。
+  assert.ok(lgClientSrc.includes('var putPayload = { config: draftToPayload(draft) };'),
+    "C-L4 ②：保存路径仍是既有的 `PUT /config` + draftToPayload（批 58：载荷先组 putPayload）")
+  assert.ok(lgClientSrc.includes('apiCall("PUT", "/config", putPayload)'),
+    "C-L4 ②：写端点仍是 PUT /config（台账不得新增第二个写盘点）")
+  assert.ok(lgClientSrc.includes('putPayload.expectedRevision = configRevisionRef.current'),
+    "批 58（N-5/AG-17b）：设置页保存必须携带 expectedRevision（并发保护才生效）")
   assert.ok(lgClientSrc.includes("validateDraft(draft).concat(ledgerDraftErrors(draft))"),
     "C-L4 ②③：前端提前提示**只用** ledgerDraftErrors（与既有内联校验合并成一处，不另写规则）")
   assert.ok(lgClientSrc.includes("if (draft.ledgerDirty && draft.ledger) {")
@@ -1101,6 +1107,13 @@ test("U7e: sanitizeSessionAdvisor drops unknown keys, rejects empty-string field
   assert.deepEqual(v3.advisor, { round1: { provider: "acme", model: "model-a", timeoutMs: 300000 } })
   const v4 = sanitizeSessionAdvisor({})
   assert.equal(v4.advisor, null)
+  // ★ 修复轮 🔴#5：null 删除哨兵只属于 PUT 补丁面——会话面必须剥掉它（旧实现直接写进运行时
+  //   advisorOverride ⇒ {round1:{provider:null}} 会变成含 null 的覆盖对象而不是「无覆盖」）。
+  const v5 = sanitizeSessionAdvisor({ round1: { provider: null, model: null } })
+  assert.equal(v5.ok, true)
+  assert.equal(v5.advisor, null, "全 null 组 ⇒ 无覆盖（泄漏 null 哨兵 ⇒ 红）")
+  const v6 = sanitizeSessionAdvisor({ round1: { provider: "acme", model: "model-a", effort: null } })
+  assert.deepEqual(v6.advisor, { round1: { provider: "acme", model: "model-a" } }, "null 子键被剥离")
 })
 
 test("U7f: describeSessionView returns override + effective summary for a known session; no-session otherwise", () => {
@@ -1435,15 +1448,45 @@ test("T-D31 (AC-D1/AC-D2/AC-D3 / 锚 M7+M8): 含未知顶层键的 PUT ⇒ 400 +
     assert.equal(r2.status, 400, "混合请求同样 400")
     assert.equal(readFileSync(storePath, "utf8"), before, "混合请求同样不动盘")
 
-    // ③ 全已知键 ⇒ 200 且真的落盘（零回归）
+    // ③ 全已知键 ⇒ 200 且**只覆盖该键**（★ 批 58 / D1 深合并翻案；旧「整体替换」断言已废）
     const r3 = await PUT({ config: { engCoderMaxTokens: 32768 } })
     assert.equal(r3.status, 200, "全已知键照旧 200：" + JSON.stringify(r3.payload))
-    assert.deepEqual(loadUserConfig(home), { engCoderMaxTokens: 32768 }, "整体替换语义不变（D10-12）")
+    assert.deepEqual(loadUserConfig(home), { advisor: seeded.advisor, engCoderMaxTokens: 32768 },
+      "深合并：只改发送的键，未发送的 advisor 节原样保留（整份替换 ⇒ 本腿红）")
+    assert.deepEqual(r3.payload.user, loadUserConfig(home), "响应必须是**合并后的完整 user**（不是补丁）")
+    assert.deepEqual(r3.payload.user.advisor, seeded.advisor, "★ AG-17：响应里未触碰节深相等")
+    assert.equal(typeof r3.payload.revision, "string", "成功响应必须带新 revision")
 
-    // ④ `{config:{}}` = 有意清空 ⇒ 仍 200 且盘为空配置（边界 6：删除键靠「缺席」表达）
+    // ④ `{config:{}}` = **零改动**（批 58：空对象不是清空；旧「有意清空」断言已废）
+    const beforeEmpty = readFileSync(storePath, "utf8")
     const r4 = await PUT({ config: {} })
-    assert.equal(r4.status, 200, "空配置是有意清空，不是错误：" + JSON.stringify(r4.payload))
-    assert.deepEqual(loadUserConfig(home), {}, "盘上留下空配置（语义不受损）")
+    assert.equal(r4.status, 200, "空配置是零改动，不是错误：" + JSON.stringify(r4.payload))
+    assert.equal(readFileSync(storePath, "utf8"), beforeEmpty, "`{config:{}}` ⇒ 盘字节一字不变（AG-24）")
+    assert.deepEqual(loadUserConfig(home), { advisor: seeded.advisor, engCoderMaxTokens: 32768 },
+      "空对象不删节、不物化空节")
+
+    // ④b null = 删除该 user 键（批 58 / AG-18）；嵌套删除只剪本次删空的父对象（AG-26）
+    const r5 = await PUT({ config: { advisor: { round1: { model: null } } } })
+    assert.equal(r5.status, 200, "嵌套 null 删除 ⇒ 200：" + JSON.stringify(r5.payload))
+    assert.deepEqual(loadUserConfig(home), { advisor: { round1: { provider: "acme" } }, engCoderMaxTokens: 32768 },
+      "只删被点名的 model；provider 与同节其余键保留（AG-26）")
+    const r6 = await PUT({ config: { advisor: { round1: { provider: null } } } })
+    assert.equal(r6.status, 200, "删掉组内最后一个键 ⇒ 200")
+    assert.deepEqual(loadUserConfig(home), { engCoderMaxTokens: 32768 },
+      "★ AG-26：本次删空的父组被剪掉（既存空对象不剪——本夹具无既存空对象）")
+
+    // ④c revision 乐观并发（AG-17b）：基于旧版本保存 ⇒ 409 + code + 盘字节不变
+    const g0 = await call("GET", CONFIG_API_PREFIX + "/config")
+    assert.equal(typeof g0.payload.revision, "string", "GET 必须返回 revision（乐观并发判据）")
+    const staleRev = g0.payload.revision
+    assert.equal((await PUT({ config: { engCoderMaxTokens: 65536 }, expectedRevision: staleRev })).status, 200, "同版本保存 ⇒ 200")
+    const beforeStale = readFileSync(storePath, "utf8")
+    const rStale = await PUT({ config: { engCoderMaxTokens: 1 }, expectedRevision: staleRev })
+    assert.equal(rStale.status, 409, "旧 revision ⇒ 409：" + JSON.stringify(rStale.payload))
+    assert.equal(rStale.payload.code, "CONFIG_STALE", "★ 机器判别用 code（不靠 HTTP status 文案）")
+    assert.equal(rStale.payload.currentRevision, (await call("GET", CONFIG_API_PREFIX + "/config")).payload.revision,
+      "409 必须回带 currentRevision（页面据此刷新）")
+    assert.equal(readFileSync(storePath, "utf8"), beforeStale, "409 ⇒ 盘字节一字不变")
 
     // —————————— C-L1 / C-L2（批 36-补2 / 设计档 §十七 §17.5）：台账三键的 PUT 面 ——————————
     // ★ 为什么**并入本块**而不是新开顶层 `test(`：`docs/test-lifecycle.md` 的 T-LC2 把「每档用例数」
@@ -1455,7 +1498,8 @@ test("T-D31 (AC-D1/AC-D2/AC-D3 / 锚 M7+M8): 含未知顶层键的 PUT ⇒ 400 +
     const legal = { mode: "off", docPaths: ["docs/验收.md", "docs/plan.md"], copyTemplate: "说人话，给建议。" }
     const rL1 = await PUT({ config: { ledger: legal } })
     assert.equal(rL1.status, 200, "C-L1：三键合法 ⇒ 200：" + JSON.stringify(rL1.payload))
-    assert.deepEqual(loadUserConfig(home), { ledger: legal }, "C-L1：三键原样进 user 层")
+    // ★ 批 58：深合并 ⇒ 既有 engCoderMaxTokens 保留（旧「整份替换只剩 ledger」断言已废）
+    assert.deepEqual(loadUserConfig(home), { engCoderMaxTokens: 65536, ledger: legal }, "C-L1：三键原样进 user 层（其余键保留）")
     const gL1 = await call("GET", CONFIG_API_PREFIX + "/config")
     assert.equal(gL1.status, 200, "C-L1：GET /config 可用")
     assert.deepEqual(gL1.payload.effective.ledger, legal,
@@ -1467,7 +1511,7 @@ test("T-D31 (AC-D1/AC-D2/AC-D3 / 锚 M7+M8): 含未知顶层键的 PUT ⇒ 400 +
 
     // C-L2：四种非法值 ⇒ 400 + **点名那个键** + **零写入**（盘字节前后比对）
     const beforeL2 = readFileSync(storePath, "utf8")
-    assert.deepEqual(loadUserConfig(home), { ledger: legal }, "C-L2 前置：盘上已是刚写入的合法台账配置")
+    assert.deepEqual(loadUserConfig(home), { engCoderMaxTokens: 65536, ledger: legal }, "C-L2 前置：盘上已是刚写入的合法台账配置")
     const badCases = [
       ["ledger.mode", { ledger: { mode: "on" } }],
       ["ledger.docPaths", { ledger: { docPaths: Array.from({ length: LG_MAX_DOC_PATHS + 1 }, (_, i) => "d" + i + ".md") } }],
@@ -1483,7 +1527,7 @@ test("T-D31 (AC-D1/AC-D2/AC-D3 / 锚 M7+M8): 含未知顶层键的 PUT ⇒ 400 +
         "C-L2：errors 必须**点名** " + keyName + "（实测 " + JSON.stringify(errs) + "，输入 " + JSON.stringify(cfg) + "）")
       assert.equal(readFileSync(storePath, "utf8"), beforeL2,
         "C-L2：被拒的 " + keyName + " **不得触碰盘**（零写入）")
-      assert.deepEqual(loadUserConfig(home), { ledger: legal }, "C-L2：既有台账配置原样保留")
+      assert.deepEqual(loadUserConfig(home), { engCoderMaxTokens: 65536, ledger: legal }, "C-L2：既有台账配置原样保留")
     }
   } finally { rmHome(home) }
 })

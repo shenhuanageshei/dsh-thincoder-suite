@@ -976,6 +976,18 @@ test("T-E19 (AC-E19, N-1): 既有测试档零修改——测试档清单 = 下�
     //   **零 git / 零网络 / 零子进程**（纯函数 + 只读脚本源码字节）。
     // 授权面 = **只改本清单数组与本注释**，不动本档其它任何断言（先例 = 批 27/28/29/34/36/42/46/49/50/52/53 同款）。
     "release-script.test.mjs",
+    // 批 58（配置保全 + 隔离副本体量上限 · docs/2026-12-09-config-safety-design.md，需求档同名）
+    // 新增档——**在其落地的同一 stage 内登记**
+    // （批 9 §七 纪律：T-E19 的「fs ↔ 本表」等值腿会在「fs 已 +1 而本表未登记」时先红）。
+    // 理由与设计档引用（§四 D1…D4 / §八 锚表 AG-17…AG-37 / §十二 定向验收）：
+    //   config-safety.test.mjs = AG-17…AG-37 的**唯一机验锚档**：深合并 + null 删除 + runner 整替/分流 ·
+    //   revision 乐观并发（409 code=CONFIG_STALE）· 损坏排他备份与不可读 500 零写入 · legacy 键保留 ·
+    //   原型键防御 · Git 清单驱动真拷贝（ignored 不进 / force-added dist 在 / 未提交在）· 非 Git 流式有界
+    //   测量（work/files/bytes/墙钟/abort）· D4 默认 fail-closed 与 allow-none 降级（含 partial 仍 STRICT）·
+    //   排除表同源（build/dist 仅根 / ci-out 等在任意深度 / out 不再默认排 / 自定义整体替代）· 排除面可见。
+    //   零真实 agy、零出网；真实 git 只在临时仓里跑（不联网、不 push）。
+    // 授权面 = **只改本清单数组与本注释**，不动本档其它任何断言（先例 = 批 27/28/29/34/36/42/46/49/50/52/53 同款）。
+    "config-safety.test.mjs",
   ]
   assert.deepEqual(files, [...existing, "guard-e.test.mjs"].sort(),
     // ★ 批 10 交付代码评审 🔵#3（收尾轮）：本消息串此前自报「既有 11 档 + 批 7/8/9 各批登记档」
