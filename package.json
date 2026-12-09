@@ -36,6 +36,7 @@
   "license": "MIT",
   "scripts": {
     "test": "node --test",
-    "release:check": "node release-check.mjs"
+    "release:check": "node release-check.mjs",
+    "release": "node scripts/release.mjs"
   }
 }

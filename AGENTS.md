@@ -49,6 +49,12 @@ count-marks: 项|处|条|档|值|步|腿
 4. **不碰别人在飞的文件**：需要临时验证就复制到 `%TEMP%` 做 —— 复制时**排除 `node_modules` / `.git`**、**不跟随 junction**；验完**先删 junction（非递归）再删副本**（`rmdir /s` 会跟随 ReparsePoint 删掉真目标）。
 5. **删目录前先确认里面没有 ReparsePoint** —— 本仓所在生态有实打实的事故记录：递归删除跟随 junction，把真的 `node_modules` 删了。
 
+### 发版：撞号自动避让（2026-12-09 立）
+
+**发版一律走 `npm run release`**。脚本先 `git fetch --tags origin`，在远端 tag 与 `origin/main` 的版本号里取**最大号**；本地号不大于它就自动改号（最大号 patch+1），并重写 `package.json` 与 CHANGELOG 的**首节**版本头，然后只提交这两个文件、push、建 tag；push 被拒则合并远端后重算再推（三次封顶）。
+
+**禁止人手挑号、禁止 `git push --force`** —— 两台机器共享同一个仓但不共享一张桌子，号码由脚本按远端事实算出，不靠喊话。
+
 ## 五、本仓专有：怎么跑测试 / 文档纪律
 
 - **测试**：`npm test`（= `node --test`，全仓 **30 档**，批 36 起；此前 29）。
