@@ -956,6 +956,10 @@ test("T49-7 result SUCCESS ⇒ text / usage / conversationId / numTurns", async 
     "干净根名必须带本插件前缀：" + taskCall.options.cwd)
   assert.notEqual(taskCall.options.cwd, tmpdir(), "干净根不是临时目录本身")
   assert.equal(taskCall.options.env.HTTPS_PROXY, "http://127.0.0.1:7897")
+  // ★ 批 55（2026-12-09 真机实测）：agy 只认 `AGY_PROXY`（官方 agy.cmd 亦设它）；缺它时 agy
+  //   **不走代理**，Google 侧看到直连 IP ⇒ 403 "Verify your account"（伪装成账号问题）。
+  assert.equal(taskCall.options.env.AGY_PROXY, "http://127.0.0.1:7897", "agy 专用代理变量必须设：缺它 agy 不路由")
+  assert.equal(taskCall.options.env.ALL_PROXY, undefined, "ALL_PROXY 仍按既定口径清除（实测 AGY_PROXY 单独即够）")
 
   // 修复（🟡 #6）：response 纯空白但 text_delta 有真实文本 ⇒ 不得误判 NO_OUTPUT。
   _resetAntigravityCachesForTests()
