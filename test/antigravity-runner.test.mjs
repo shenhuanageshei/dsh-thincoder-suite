@@ -3425,12 +3425,15 @@ test("T49-38 CLEANUP_FAILED：killTree 失败保住原失败码；清理失败 �
       taskText: "x", cwd: tmpdir(), mode: "plan", timeoutMs: 5000,
       runner: { kind: "antigravity-cli" }, config: { antigravityCli: { proxyUrl: "http://127.0.0.1:7897", executable: "agy" } },
     })
-    assert.equal(envOk.ok, false, "清理失败必须判失败")
-    assert.equal(envOk.code, "CLEANUP_FAILED", "成功结算 + 清理失败 ⇒ CLEANUP_FAILED：" + envOk.code)
-    assert.ok(String(envOk.diagnostics).includes("repo 链接删除失败"), envOk.diagnostics)
-    assert.ok(String(envOk.userMessage).includes("清理失败"), envOk.userMessage)
-    // t-17 #3：§4.7 的「可操作建议」必须进人话（旧实现只描述现象）。
-    assert.ok(String(envOk.userMessage).includes("检查残留进程"), "清理失败人话必须给建议：" + envOk.userMessage)
+    // ★ 批 56（2026-12-09 用户裁定 C · 真机教训）：**成功结果不被清理问题抹掉**。
+    //   实测：agy 留下常驻 helper 进程占住临时目录 ⇒ rm 失败 ⇒ 旧实现把一次**已拿到完整评审结论**
+    //   的成功运行改写成 CLEANUP_FAILED（用户看不到评审、后台 job 判 failed）。
+    //   新语义：清理是尽力而为 —— 失败只进诊断，不覆写成功语义（与 v0.43.26 FR-1 同一哲学）。
+    assert.equal(envOk.ok, true, "成功结算 + 清理失败 ⇒ 仍判成功（清理只标注）")
+    assert.equal(envOk.code, "OK", "清理失败不得覆写成功码：" + envOk.code)
+    assert.ok(String(envOk.diagnostics).includes("repo 链接删除失败"), "清理原因必须写进诊断：" + envOk.diagnostics)
+    assert.ok(String(envOk.diagnostics).includes("cleanup="), "清理原因须带固定前缀，便于机器识别：" + envOk.diagnostics)
+    assert.equal(envOk.userMessage, "", "成功面 userMessage 应为空（清理问题走诊断，不打扰用户）")
     assert.ok(String(envOk.diagnostics).length <= 4000, "诊断仍须 ≤4000")
     // ★ t-19 #3（t-18 代码评审 🟡 #3）：t-18 的原缺陷是「成功 + 清理失败 ⇒ 信封丢」，而此前只断言
     //   ok/code/userMessage/诊断长度 ⇒ 把改码**改回「新建信封」时本腿仍全绿**（变异不可红）。
