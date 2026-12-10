@@ -2,6 +2,31 @@
 
 本插件遵循语义化版本。完整设计文档见 [`docs/`](./docs/)，工程方法论见 [METHODOLOGY.md](./METHODOLOGY.md)。
 
+## [0.43.35] — 2026-12-10
+
+> **一句话（人话）**：agy 报「账号需要验证」时，插件不再把它压成笼统的 `PROCESS_ERROR`——信封给专门的 `ACCOUNT_VALIDATION_REQUIRED`，文案直接说「账号需要验证（不是代理问题）」，并把 Google 验证链接抄进诊断。代理探活仍然**先行**（代理不通还是 `PROXY_UNREACHABLE`、零子进程）；日志只是**临时资产**：结算即删，失败也只保留提取出的那个链接。
+
+**【计数行】**：`node --test` **905/905**（**基线 896 + 本批 9**）——**905 为推算值**（本批只实测定向档 9 条 + 相关命名档，未执行全量套件（用户既定约束））；Windows 工作树另有既存 CRLF 豁免。
+
+**一、你会看到什么**
+
+- **失败面可分**：账号被 Google 判定需要验证（Cloud Code API 403 `VALIDATION_REQUIRED`）⇒ 信封 `code=ACCOUNT_VALIDATION_REQUIRED`，`userMessage` = 「agy 账号需要验证（不是代理问题）：请在浏览器打开 <链接> 完成验证后重试」，诊断带 `phase=eligibility` 与 `validation_url=<链接>`（需求 US-1 / US-2）。其它 CLI 失败仍是 `PROCESS_ERROR`（**文案不变**），代理失败语义也不动。
+- **链接怎么来的**：任务运行带 `--log-file <独占临时目录>/run.log`（每次 `mkdtemp`，并发不撞名）；结算后**只读末尾 256 KiB**，取**最后一个** `validation_url`（`\u0026` 反转义成 `&`），随后**删除整个临时目录**——成功 / 失败 / 异常三态都删，日志不常驻（N-3）。提取不到 ⇒ 仍报账号码，诊断写 `validation_url=(unavailable)`，文案改走「可用 `agy usage --log-file <路径>` 自查验证链接」的兜底句。
+- **代理不被混淆**：代理探活仍**先于**一切子进程（死端口 / 未配 ⇒ 零子进程）；账号分类只发生在**已跑起来的 CLI** 失败之后，输入 = stderr + stdout 尾部 + result.error + 日志尾部，**纯本地文本分类**（N-1：零新增网络、零新增子进程）。
+- **`agy models` 探测**同样走分类：命中账号特征（实测短句 `not eligible`）⇒ 同一 `ACCOUNT_VALIDATION_REQUIRED`；该探测**不传** `--log-file`，故诊断写 `validation_url=(unavailable)`。
+- **日志写盘失败**（磁盘满 / 权限）⇒ 不传 `--log-file`，判定退回纯文本分类，**失败面分类不因此放弃**。
+- **本批不新增任何配置键**（`AGY_LLM_GATEWAY_PROXY_URL` 注入已移出本批，见设计档 §三 非目标 / §四 D4）。
+
+**二、验证**
+
+- 单测（定向，不跑全量）：`agy-failure-classify.test.mjs` **9/9**（AG-38 四类实态文本 · AG-39 文案面 · AG-40 探活先行 · AG-41 乱码负控 · AG-42 / AG-42b 取最后一个 + 反转义 · AG-43 三态删目录 · AG-45 models 路径 · AG-46 兜底文案 · AG-47 日志写盘失败仍判定）· `antigravity-agy.test.mjs` **14/14** · `agy-cleanup.test.mjs` **5/5** · `antigravity-runner.test.mjs` **79/79**。
+- 文档闸：`doc-hygiene.test.mjs` · `test-lifecycle.test.mjs` · `guard-e.test.mjs` 同批登记（新档 + 台账行 + T-E19；全仓 41 档 → 42 档，用例 896 → 905 为推算）。
+- **未跑全量套件**（用户既定约束，防本机 OOM）；**未重启 DSH**。
+
+> ⚠️ **生效条件**：本次是**代码**变更——已安装的 profile 需要**重启 DSH** 才能装载新版本。是否、何时重启由用户决定（本批不自行重启，也不替用户重启）。
+
+---
+
 ## [0.43.34] — 2026-12-10
 
 > **一句话（人话）**：保存设置页不再把没碰过的配置节删掉（旧实现是「整份替换」，只发脏节 ⇒ 其余全丢，实测丢过 `antigravityCli` 三次以上）；清空某一栏 = 明确删除该覆盖、回落内置默认；两个窗口同时保存时后到的一方会被明确指出「配置已被其他会话修改」而不会静默覆盖。顺带，大 Git 工作区的只读评审重新可用：副本改为**按 git 清单真拷贝**（ignored 大目录不进副本），非 Git 工作区则按文件数 / 字节 / 时间**有界**，超限默认拒绝而不是悄悄改跑真实工作区。
