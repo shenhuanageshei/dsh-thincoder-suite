@@ -52,7 +52,7 @@ count-marks: 项|处|条|档
 | **N-2** | **零新增依赖、零构建**：仍是纯 JS `lib/*.mjs`；不引入 TypeScript 编译步骤 |
 | **N-3** | **不减弱既有 fail-closed**：派发前的「宿主子代理契约断层」判据、只读预设的存在性/内容核验两条闸门**只准放宽形状识别，不准放宽拒绝条件** |
 | **N-4** | **文档卫生**：两档带 `doc-shape` 声明、同批登记进 `docs/README.md`、零 U+FFFD、按语义并入既有一节而非追加 |
-| **N-5** | **跨会话不碰**（**点名，不用通配**——通配会连本批自己的两档一起匹配上）：对方在飞的文件是 `CHANGELOG.md` · `docs/test-lifecycle.md` · `lib/consult.mjs` · `test/eng-discipline.test.mjs`，以及他们的四份 `2026-12-12-consult-watch-requirements.md` / `2026-12-12-consult-watch-design.md` / `docs/ops/2026-12-12-dsh-subagent-readonly-requirement.md`（含 `docs/ops/` 目录）。本批对这些一律**不改**；唯一共享文件 `docs/README.md` **只追加本批两行**，冲突时以对方为准后 rebase |
+| **N-5** | **跨会话不碰**（**点名，不用通配**——通配会连本批自己的两档一起匹配上）：对方在飞的文件是 `CHANGELOG.md` · `docs/test-lifecycle.md` · `lib/consult.mjs` · `test/eng-discipline.test.mjs`，以及他们的三份 `2026-12-12-consult-watch-requirements.md` / `2026-12-12-consult-watch-design.md` / `docs/ops/2026-12-12-dsh-subagent-readonly-requirement.md`（含 `docs/ops/` 目录）。本批对这些一律**不改**；唯一共享文件 `docs/README.md` **只追加本批两行**，冲突时以对方为准后 rebase |
 | **N-6** | **可失败**：每条新判据都要能红——形状判据用夹具证明「旧形状仍绿、故障形状变红」 |
 
 ## §五 非目标（本批明确不做，已登记为待办）
