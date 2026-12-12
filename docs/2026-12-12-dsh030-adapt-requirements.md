@@ -30,6 +30,7 @@ count-marks: 项|处|条|档
 | 10 | 子会话在派发时只继承**父会话的显式 override**；调用方**没有**可传的沙箱字段 | `packages/subagent/subagent/src/child-agent.ts:262-275` · `manager.ts:1016-1031`（组合先挂、`sandbox/mode` 后追加） |
 | 11 | 会话可存 SQLite（`<root>/.segments/sessions.sqlite`），但**出厂 profile 仍用 JSONL** | `packages/session/session-persistence-sqlite/README.md` |
 | 12 | 会诊的「模型面证据」是**直读**子会话落盘日志 `session.v4.jsonl.zstd` | `lib/consult.mjs:1011` |
+| 13 | **`restrict` 的三条语义**（评审 #7 + 本轮复核实测）：① 多条 restriction **取交集**（`packages/core/tools/src/index.ts:263`）；② `allow` 只收**该 scope 继承来的**名字（`docs/subsystems/tools.md:240`；基线版 `@0.2.2-rc.5` 同档 `:157` 明文写 scope-local names fail）；③ **未知名行为两版不对称**——rc.1 只校验 `allow`（`:291`），基线版 `deny` 也校验（`:182`，文案 `unknown global tool`） | `packages/core/tools/src/index.ts`（rc.1）· `git show dsh-v0.2.2-rc.5:` 同档 |
 
 ## §三 功能用户故事
 
@@ -51,7 +52,7 @@ count-marks: 项|处|条|档
 | **N-2** | **零新增依赖、零构建**：仍是纯 JS `lib/*.mjs`；不引入 TypeScript 编译步骤 |
 | **N-3** | **不减弱既有 fail-closed**：派发前的「宿主子代理契约断层」判据、只读预设的存在性/内容核验两条闸门**只准放宽形状识别，不准放宽拒绝条件** |
 | **N-4** | **文档卫生**：两档带 `doc-shape` 声明、同批登记进 `docs/README.md`、零 U+FFFD、按语义并入既有一节而非追加 |
-| **N-5** | **跨会话不碰**：另一会话在 `main` 检出里改动的文件（`CHANGELOG.md` / `docs/README.md` / `docs/test-lifecycle.md` / `lib/anti-drift.mjs` / `lib/index.mjs` / `test/anti-drift.test.mjs` 与 `docs/2026-12-12-*.md`）本批**只追加登记行**，其余不动 |
+| **N-5** | **跨会话不碰**（**点名，不用通配**——通配会连本批自己的两档一起匹配上）：对方在飞的文件是 `CHANGELOG.md` · `docs/test-lifecycle.md` · `lib/consult.mjs` · `test/eng-discipline.test.mjs`，以及他们的四份 `2026-12-12-consult-watch-requirements.md` / `2026-12-12-consult-watch-design.md` / `docs/ops/2026-12-12-dsh-subagent-readonly-requirement.md`（含 `docs/ops/` 目录）。本批对这些一律**不改**；唯一共享文件 `docs/README.md` **只追加本批两行**，冲突时以对方为准后 rebase |
 | **N-6** | **可失败**：每条新判据都要能红——形状判据用夹具证明「旧形状仍绿、故障形状变红」 |
 
 ## §五 非目标（本批明确不做，已登记为待办）
@@ -61,9 +62,11 @@ count-marks: 项|处|条|档
 3. **只读的「需求口径」成文**（什么叫只读、验收到什么程度、转给上游的需求档）——归批 61（账本 `t-19`，另一会话）。理由见 §七。
 4. **不改 codex / antigravity 适配器**：codex provider 在 0.3.0 仍有 `start` ⇒ 其路线不受影响；antigravity 是自管子进程，与本轮契约无关。
 
+> 账本指代：`t-21` = 批 63（本批实现：peer 门 + provider 声明面）· `t-22` = 批 64（本批实现：只读两层）· `t-23` = 批 65（SQLite 兼容）· `t-24` = 批 66（其余破坏面复核）。四条均为 `status=待办` 且各带可验 `check`；定义以账本为唯一事实源，本档只作指针。
+
 ## §六 边界
 
-- **空集**：`ctx.tools.restrict({allow: []})` 是无效调用（平台会拒绝空过滤器）；allow 名单里的名字若平台不认识，`restrict()` **抛错**而非静默忽略——本批必须把「名字不认识」收敛成**跳过该名 + 一条可读告警**，而不是整条会诊崩。
+- **空集**：`restrict({ deny: [] })` 是无效调用（平台拒绝空过滤器）。名单里若有本部署不认识的名字，**基线版连 deny 也校验** ⇒ 整次调用抛错。收敛方向 = **零注册 + 一条可读告警 + 返回 false**（判「未收窄」），**绝不逐名重试**（限制取交集，重试只会把工具面收窄到空）——详见设计档 FR-3 与 AC-10。
 - **畸形输入**：`subagents.getProvider()` 返回 `undefined`、`capabilities` 缺失、`continuable` 非布尔 ⇒ 一律按「不支持」处理（fail-closed），不得把异常当可用。
 - **并发**：会诊是多行并发派发；收窄是按 scope 的**只读**注册，并发安全；沙箱 append 是每子会话一条事件，互不影响。
 - **重启/升级**：`sandbox/mode` 与 `agent-preset/selected` 都在会话日志里 ⇒ 重放保留；升级后旧会话的 `sandbox/mode` 仍生效。
@@ -88,4 +91,15 @@ count-marks: 项|处|条|档
 | peer 闸门 / provider 声明面 | 批 62（本批） | 0.3.0 适配的实现归因 |
 | preset 内 `restrict` 行的落地 | 批 62 实现批次（`t-22`） | 若批 61 先动 `lib/consult.mjs`，以先落者为准、后者 rebase |
 
-> ★ **协商状态如实登记**：边界提案已于 2026-12-12 23:44 投递给 `session-b48a3393-0eda-408d-bc17-dc9c2687747c`（批 61 的编排会话），**对方回复尚未到达**。在回复到达之前，本批**不修改**任何被列为对方在飞的文件，也不在文档里替对方做只读口径的裁定。
+> ★ **协商状态：已双向确认**（2026-12-12 23:51 对方 `type=ruling` 回执 + 23:58 二次回执）。
+
+对方裁定要点（原文要点，逐条落点如下）：
+
+| # | 对方裁定 | 本批落点 |
+|---|---|---|
+| 1 | 需求面归批 61，已写成档 `docs/ops/2026-12-12-dsh-subagent-readonly-requirement.md`（随 v0.43.37 发布定稿）⇒ 本批**引用不改** | 设计档头部引用该档为「根治」；本批不重述其口径 |
+| 2 | **不许改 `lib/consult.mjs`**（对方正在改它） | D62-4：沙箱层落 **`lib/subagent-dispatch.mjs`**，调用方零改动 |
+| 3 | 对方**不碰** `lib/preset-readonly-guard.mjs` / `cordis.patch.yml` 的 preset 段 / `test/consult.test.mjs`（T-42 锁） | 这三处归本批，T-42 同批改 |
+| 4 | restrict 情报采纳但**不背书**：先做真机探针再写硬契约 | 设计档 **FR-0 前置探针**，探针失败 ⇒ FR-3 不下发 |
+
+**本批因此确认的改动文件面**（全部在对方不碰清单之外）：`package.json` · `lib/contract-baseline.mjs` · `lib/subagent-dispatch.mjs` · `lib/preset-readonly-guard.mjs` · `test/consult.test.mjs`（T-42）· `cordis.patch.yml`（preset 段）· 两个新增叶子模块 · `docs/README.md`（追加两行）。

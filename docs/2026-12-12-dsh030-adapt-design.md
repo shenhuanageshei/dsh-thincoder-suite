@@ -4,15 +4,18 @@
 count-marks: 项|处|条|档
 -->
 
-- **日期**：2026-12-12 · **批次**：批 62 · **状态**：待评审
+- **日期**：2026-12-12 · **批次**：批 62 · **状态**：待复审（设计评审轮 1 `VERDICT: PASS`，本版为其后的一轮修订）
 - **需求档**：[2026-12-12-dsh030-adapt-requirements.md](./2026-12-12-dsh030-adapt-requirements.md)
+- **上游只读需求档**：[2026-12-12-dsh-subagent-readonly-requirement.md](./ops/2026-12-12-dsh-subagent-readonly-requirement.md)（批 61 定稿；本设计只把它当**根治**引用，不重述）
 - **上游目标**：`dsh-v0.3.0-rc.1`（本仓已验证基线 `0.2.2-rc.5`，本机当前也是 `0.2.2-rc.5`）
 
 ## §一 背景
 
 上游 `0.2.2-rc.5 → 0.3.0-rc.1` 共 13184 个文件变更、17 条 breaking 提交。逐条核对后，**只有两处**真正打在我们要害上：版本闸门（`^0.2.1-rc.2` 判 `0.3.0-rc.1` 为不满足 ⇒ 整行被禁）与子代理 provider 声明面（`prepareContinuable` 被 `continuable: true` 取代）。其余（SQLite 持久化、exec-host 改名、worktree 合并、Python PTC 移除、declarative agents 移除）与本仓零交集或非即时。
 
-同时，平台在这版把**作用域级工具收窄**讲清楚了：`ctx.tools.restrict()` 过滤该 scope **继承**来的工具，且 **PTC 的 SDK 由收窄后的集合决定**——这正是「会诊只读」缺的那一块。
+平台在这版还把**作用域级工具收窄**讲清楚了：`ctx.tools.restrict()` 过滤该 scope **继承**来的工具，且 **PTC 的 SDK 由收窄后的集合决定**。
+
+**定位（本版新增，必须读）**：会诊只读的**根治**是上游给 `SubagentStartRequest` 加一个文件系统策略字段（批 61 的需求档已定稿并转上游）。本设计的 FR-3 / FR-4 是**过渡手段**——在今天的平台上把工具面与文件效应尽量收窄，**不宣称**达到了上游判据的全部口径（详见 FR-4 的「定位如实」）。
 
 ## §二 问题（现象 + 根因）
 
@@ -22,25 +25,36 @@ count-marks: 项|处|条|档
 | 2 | 会诊 / eng_coder / 飞刀（spawn）三条路同时报「宿主子代理契约断层」 | `lib/subagent-dispatch.mjs:82-99` 的可用判据是 `typeof provider.start === "function"` **或** `typeof provider.prepareContinuable === "function"`；上游 `types.ts:294-331` 已把后者删除，`subagent-spawn-in-process/src/index.ts:34-45` 只有 `continuable = true` ⇒ 两判据皆假 ⇒ route 解析为 null |
 | 3 | 会诊子会话仍能写工作区（现状已登记为弱证） | preset 只**省略**自己那层模块，全局注册的工具照旧被继承；本部署 PTC 呈现下模型面是 `[run_code]`，程序里能调到全部工具。`lib/consult.mjs:1436` 的 `CONSULT_READONLY_DISCLAIMER` 是这条现状的如实登记 |
 | 4 | 子会话沙箱模式**不可由调用方指定** | 派发时只继承父会话的显式 override（`child-agent.ts:262-275` 的 `captureDelegatedPolicyOverrides` 只读 parent）；`SubagentStartRequest` 没有沙箱字段（`types.ts:152-195`） |
+| 5 | **原设计的收窄形态根本跑不通**（评审轮 1 #1 打穿后重核） | ① 限制**取交集**（`packages/core/tools/src/index.ts:263` / `docs/subsystems/tools.md:240`）⇒ 逐名多次调用收成空集；② `allow` 只收**继承来的**名字（同上；基线版明文 `@0.2.2-rc.5` 的 `packages/core/tools/src/index.ts:157` 写 scope-local names fail）⇒ preset 自有的 `read`/`glob`/`grep` 写不进 allow；③ 未知名校验两版不对称：rc.1 只校验 allow（`:291`），基线版 deny 也校验（`:182`） |
 
 ## §三 目标与非目标
 
-**目标**：同一份代码在 `0.2.2-rc.5` 与 `0.3.0-rc.1` 上都装配、都派发得出去；会诊子会话的工具面被确定性收窄、文件效应尽量只读，且**没有实测证据时不许改写免责声明**。
+**目标**：同一份代码在 `0.2.2-rc.5` 与 `0.3.0-rc.1` 上都装配、都派发得出去；会诊子会话的工具面被收窄、文件效应尽量只读，且**没有实测证据时不许改写免责声明**。
 
-**非目标**：SQLite 迁移（批 65 / `t-23`）、其余破坏面复核（批 66 / `t-24`）、只读需求口径（批 61 / `t-19`）、codex 与 antigravity 适配器。
+**非目标**：SQLite 迁移（批 65 / `t-23`）、其余破坏面复核（批 66 / `t-24`）、只读需求口径与上游诉求（批 61 / `t-19`）、codex 与 antigravity 适配器。
 
 ## §四 决策与理由
 
 | # | 决策 | 理由 | 被否决的备选（否决理由） |
 |---|---|---|---|
-| **D62-1** | peer 范围改 `>=0.2.1-rc.2 <0.4.0` | 实测两版本都 `true`（`0.2.2-rc.5` / `0.3.0-rc.1`），语义直观、上下界一眼可读 | ① 用或号拼两个 caret：等价但更容易被误改；② 直接抬到 `^0.3.0-rc.1`：现网 0.2.2 机器立刻装不上，而桌面版是自动更新的，会造出一段谁都装不上的窗口 |
-| **D62-2** | 派发判据**增加** `provider.continuable === true`，不改 `startActivation` 的优先序 | 这是**加形状**而不是改语义：老宿主的 `start` / `prepareContinuable` 判据原样保留，新宿主按 `continuable` 声明识别；两版同时成立 | ① 版本嗅探（读平台版本再分支）：与 N-1 冲突，且本仓批 47 已被「源码文本锁全绿 ≠ 运行时契约不变」教育过；② 只留 `continuable`：断掉 0.1.x / 0.2.x 老宿主 |
-| **D62-3** | 工具面收窄放**独立 preset 行**（新叶子模块），不改主 `apply` | preset 行随预设分发、只在只读会诊子会话的作用域内生效，作用域天然隔离；主 `apply` 改动面为零 | ① 在主 `apply` 里按 agent 名判断再 restrict：要读 agent 身份、易误伤；② 只靠 preset 省略模块（现状）：全局工具收不到 |
-| **D62-4** | 子会话沙箱只读用 **startActivation 返回后 append + 回读断言** | 平台没有调用方旋钮；append 的 `sandbox/mode` 事件在 delegation 事件**之后**写入 ⇒ 按「最后一条胜」的折叠语义，我们的值生效 | ① 临时把父会话切成 read-only 再派发：污染用户会话、并发下不可接受；② 改上游 `captureDelegatedPolicyOverrides`：不是我们的仓；③ 不做沙箱层：用户已裁定要两层 |
-| **D62-5** | 免责声明**只在取得 `request/header` 实测后**改写，并写明读数来源与时间 | 现状是「如实登记弱证」；没有实测就改文案 = 把弱证升级成断言，违反本轮证据纪律 | ① 收窄代码落地即改写文案：无证据；② 完全不动文案：收窄生效了用户也看不到 |
-| **D62-6** | `PEER_FLOOR` 与 `PLATFORM_VERSION_BASELINE` **分开表述**，抬基线必须同批更新证据串 | 本仓批 45 已经踩过「两个值分开后旧文案拿基线拼只支持某某」的坑 | 合成一个常量：会让「支持范围」与「复核到哪」再次混淆 |
+| **D62-1** | peer 范围改 `>=0.2.1-rc.2 <0.4.0` | 实测两版本都 `true`（`0.2.2-rc.5` / `0.3.0-rc.1`），语义直观、上下界一眼可读 | ① 用或号拼两个 caret：等价但更容易被误改；② 直接抬到 `^0.3.0-rc.1`：现网 0.2.2 机器立刻装不上，而桌面版是自动更新的 |
+| **D62-2** | 派发判据**增加** `provider.continuable === true`，不改 `startActivation` 的优先序 | 加形状而非改语义：老宿主的 `start` / `prepareContinuable` 判据原样保留；两版同时成立 | ① 版本嗅探：与 N-1 冲突；② 只留 `continuable`：断掉老宿主 |
+| **D62-3** | 工具面收窄放**独立 preset 行**（新叶子模块），不改主 `apply` | preset 行随预设分发、作用域天然隔离；主 `apply` 改动面为零 | ① 在主 `apply` 里按 agent 名判断：易误伤；② 只靠 preset 省略模块（现状）：全局工具收不到 |
+| **D62-4** | 子会话沙箱只读**落在 `lib/subagent-dispatch.mjs`**（派发成功后按预设 id 触发），**不改 `lib/consult.mjs`** | 跨会话边界裁定：对方正在改 consult。落在派发助手 ⇒ **调用方零改动**，且 eng / escalate 带别的预设时自动 no-op | ① 在 `startConsultChild` 里 append：与对方在飞文件撞车（**本项为协商后更正**）；② 临时把父会话切只读：污染用户会话；③ 不做这层：用户裁定要两层 |
+| **D62-5** | 免责声明**只在取得 `request/header` 实测后**改写，并写明读数来源与时间 | 无实测就改文案 = 把弱证升级成断言，违反证据纪律 | ① 收窄代码落地即改写：无证据；② 完全不动文案：收窄生效了也看不到 |
+| **D62-6** | `PEER_FLOOR` 与 `PLATFORM_VERSION_BASELINE` **分开表述**，抬基线必须同批更新证据串 | 批 45 已踩过「两个值分开后旧文案拿基线拼只支持某某」的坑 | 合成一个常量：会让「支持范围」与「复核到哪」再次混淆 |
+| **D62-7** | 收窄形态用**单次 `deny`**，不用 `allow` | 见 §二-5 的三条硬事实：`allow` 收不了 preset 自有名字，逐名调用会收成空集 | ① 单次 `allow` 继承名：继承面因部署而异，名字猜不出；② 循环 `restrict`：交集语义下必错 |
+| **D62-8** | 名单**由探针产出**，探针失败则**不下发 restrict 行** | 名单是「这台部署继承了哪些写类工具」，猜不出来；且跨会话已约定「先探针再写硬契约」 | 拍脑袋写死名单：探针一跑就可能大面积被拒 |
 
 ## §五 方案（FR-x 交付单元）
+
+### FR-0 前置探针（先于 FR-3 / FR-4，决定二者是否下发）
+
+- 在 **`0.2.2-rc.5`** 上跑（`restrict` 在基线版已存在，见附录证据），不必等升级。
+- 产出三件事：① 该 scope 的**可拒绝继承工具名集合**；② `deny` 与 `allow` 在**本版本**的未知名行为（是否抛、抛什么）；③ 子会话 `request/header` 的模型面是否随 restriction 变化。
+- **一红一绿夹具**（跨会话约定的判据形态）：同一夹具只翻转一个变量（restriction 在 / 不在），两边必须**一红一绿**；两边同色 ⇒ 探针测的不是这件事。
+- 探针结果回填：本档 §八 AC-6 的读数、以及批 61 上游档的「待验候选路径」处。
+- **门控**：探针失败 ⇒ FR-3 **不下发**（只保留 FR-4）；FR-4 的两个 API 面探不通 ⇒ FR-4 也判降级并回拍本设计。
 
 ### FR-1 装得上：peer 门双版本
 
@@ -60,37 +74,62 @@ count-marks: 项|处|条|档
 ```mermaid
 flowchart TD
   A["父会话派发会诊子代理<br/>startActivation({agentPreset: thincoder-consult-ro})"] --> B["presets.mount(childCtx, id)"]
-  B --> C["preset 行: consult-ro-restrict<br/>ctx.tools.restrict({allow: [...]})"]
+  B --> C["preset 行 consult-ro-restrict<br/>单次 ctx.tools.restrict({ deny: [...] })"]
   C --> D["restriction 注册在 preset scope"]
   D --> E["子 agent scope（reparent 到 preset scope）"]
-  E --> F["继承来的全局工具被过滤"]
-  F --> G["PTC: SDK 只绑定 allow 内的工具"]
-  F --> H["native: 模型面只看到 allow 内的工具"]
+  E --> F["继承来的写/执行类工具被剔除"]
+  F --> G["PTC: SDK 只绑定剔除后剩下的工具"]
+  F --> H["native: 模型面只看到剩下的工具"]
+  F --> I["preset 自有读工具（scope-local）不受影响"]
 ```
 
 - 新增叶子模块 `lib/consult-ro-restrict.mjs`，导出 `apply(ctx)`；`package.json#exports` 增子路径 `./consult-ro-restrict`。
 - `cordis.patch.yml` 的 `preset-thincoder-consult-ro` 增一行该模块。
-- 允许名单**先探后收**：名字平台不认识时 `restrict()` 会抛 ⇒ 逐名 try，抛的名字丢进告警、其余照收；**全部被拒**才降级为「未收窄」并响亮标注。
+- **形态 = 单次调用 + deny 名单**（D62-7 / D62-8，三条硬事实见 §二-5）。循环调用与 `allow` 两条路都已排除。
+- **名单来源 = FR-0 探针**，不猜。
+- 失败面：单次调用抛错（老版本上名单含本部署没有的名字）⇒ **不注册 + 响亮告警**，判「未收窄」。**绝不**逐名重试（交集语义下重试只会把面收窄到空）。
+- **代价如实登记**：`deny` 是黑名单，方向 fail-open——平台将来新增的写类工具**不会被挡**（`docs/subsystems/tools.md:240`「A deny-only filter admits later unlisted inherited tools」）。这是被 §二-5 的 ①② 逼出来的；根治归上游 `filePolicy`。
 - `CONSULT_READONLY_MODULES`（`lib/preset-readonly-guard.mjs`）与 `test/consult.test.mjs` 的 T-42 静态锁**同批**增加该模块名，否则内容漂移守卫会把新行当成「多出来的模块」判红。
-- **判据**：T-42 绿；子会话 `request/header` 的模型面不含写/执行类工具。
+- **判据**：T-42 绿；子会话 `request/header` 的模型面**不含**写/执行类工具**且包含**预期读侧工具（双向，见 AC-6）。
 
-### FR-4 子会话文件效应只读（尽力而为）
+### FR-4 子会话文件效应只读（尽力而为 · 落点在派发助手）
 
-- 在 `startConsultChild` 拿到 `childId` 后：`ctx.agents.get(childId)` → `agent.session.append('sandbox/mode', { mode: 'read-only' })` → **回读** `sandboxPolicy.overrideOf(session)`。
-- 回读不等于 `read-only` ⇒ 记一条降级原因，并进 digest 的如实声明段。
-- **顺序依据**：delegation 事件在 `manager.ts:1016-1031` 的 `setup` 里写入（早于 `startActivation` 返回），我们这条在之后 ⇒ 折叠取最后一条，我们胜。
-- **判据**：回读相等；负向：把 append 摘掉，回读必须变回父会话的值（证明这条不是恒真）。
+```mermaid
+sequenceDiagram
+  participant C as 调用方（consult）
+  participant D as subagent-dispatch.mjs
+  participant S as ctx.subagents
+  participant A as 子 Agent 的 Session
+  C->>D: dispatchSubagent(ctx, kind, request)
+  Note over D: request.agentPreset === thincoder-consult-ro ?
+  D->>S: startActivation(spec)
+  S-->>D: receipt { childId }
+  Note over S: setup() 内已写入 delegation 的 sandbox/mode（父的显式值）
+  D->>A: append('sandbox/mode', { mode: 'read-only' })  ← 后者胜
+  D->>A: 回读 sandboxPolicy.overrideOf(session)
+  A-->>D: 'read-only' | 其它
+  D-->>C: 原样返回 receipt（调用方零改动）
+```
+
+- **落点 = `lib/subagent-dispatch.mjs`，不改 `lib/consult.mjs`**（D62-4）。
+- 触发：`dispatchSubagent()` 成功后，若 `request.agentPreset === 'thincoder-consult-ro'` ⇒ 按只读意图处理；其它预设一律 no-op。
+- 动作：`ctx.agents.get(childId)`（`packages/core/agent/src/index.ts:648`）→ `agent.session.append('sandbox/mode', ...)`（写路径见 `packages/sandbox/sandbox-policy/src/session-mode.ts:53` 的 `setSandboxMode`）→ **回读** `sandboxPolicy.overrideOf(session)`（`packages/sandbox/sandbox-policy/src/index.ts:288`）。
+- 回读不等于 `read-only` ⇒ 记一条降级原因，进 digest 的如实声明段。
+- **顺序依据**：delegation 事件在 `packages/subagent/subagent/src/manager.ts:1016-1031` 的 `setup` 里写入（早于 `startActivation` 返回），我们这条在之后 ⇒ 折叠取最后一条，我们胜。
+- **定位如实**：本层是过渡手段。它能做到「写被沙箱拒」，**做不到**上游判据里「父侧必然可读到拒绝原因」那一条——那一条仍是未验（见 §十）。
+- **判据**：回读相等；负向：把 append 摘掉，回读必须变回父会话的值。
 
 ### FR-5 证据面与免责声明
 
 - 证据来源沿用既有通道：子会话落盘日志的 `request/header` 事件（即模型可见工具面）。
-- 只有取到「模型面 ⊆ 允许名单」的实测读数，才允许把 `CONSULT_READONLY_DISCLAIMER` 从「本部署无法保证只读」改写为「工具面已收窄（证据：某次 request/header 读数）」。
+- 只有取到「模型面 ⊆ 允许面」的实测读数，才允许把 `CONSULT_READONLY_DISCLAIMER` 改写为「工具面已收窄（证据：某次 request/header 读数）」。
 - 取不到 ⇒ 文案**逐字不变**，并追加一行「收窄已下发但模型面未验」。
 - **判据**：有/无证据两条路径的文案可区分；无证据路径的文案与今天逐字相同。
 
 ### FR-6 状态行与文档同步
 
-- `lib/contract-baseline.mjs` 的基线常量与证据串、`README.md` 的能力声明、`CHANGELOG.md` 首节，三处同批改。
+- `lib/contract-baseline.mjs` 的基线常量与证据串、`README.md` 的能力声明：随 FR-1 同批改。
+- `CHANGELOG.md`：**新增一节，不改既有节**；且按仓规把【计数行】写在**死区**（`AGENTS.md` §四「发版」段 2026-12-12 新增纪律）。
 - `docs/README.md` 同批登记本批两档。
 - **判据**：`test/contract-baseline.test.mjs` 与 `test/doc-hygiene.test.mjs` 全绿。
 
@@ -116,22 +155,25 @@ export function resolveSubagentRoute(ctx, kind) {
   return { route: null, provider: null, reason: "getProvider 未返回可派 provider" }
 }
 
-// ── FR-3：只读收窄行（住 preset 的 scope）─────────────────────────────
+// ── FR-3：只读收窄行（住 preset 的 scope；单次 deny，名单来自 FR-0 探针）──
 // @pre  ctx 必须已带 agent scope（否则 ctx.tools.restrict 会抛，这是平台的防御）
-// @post 单个名字不被认识 ⇒ 只少那一个 + 一条告警；全部被拒 ⇒ 返回 null（判未收窄）
+// @post 成功 ⇒ 注册一条 restriction；失败 ⇒ 零注册 + 一条告警 + 返回 false（判未收窄）
+export const READONLY_DENY = [/* FR-0 探针产出，写死；不在源码里猜 */]
 export function apply(ctx) {
-  const wanted = ["read", "read_image", "glob", "grep", "web_search", "web_fetch", "skill"]
-  const accepted = []
-  for (const name of wanted) {
-    try { ctx.tools.restrict({ allow: [name] }); accepted.push(name) }   // 探名：不认就抛
-    catch { console.warn("[thincoder-suite] 只读收窄：工具名不被平台认识 -> " + name) }
+  if (!ctx?.tools || typeof ctx.tools.restrict !== "function") return false
+  if (READONLY_DENY.length === 0) return false        // 空名单 = 显式失败，不是 no-op
+  try {
+    ctx.tools.restrict({ deny: [...READONLY_DENY] })  // ★ 只调一次：限制取交集
+    return true
+  } catch (e) {
+    console.warn("[thincoder-suite] 只读收窄未生效（名单被拒）：" + String(e?.message ?? e))
+    return false                                       // 不逐名重试（交集语义下只会更窄）
   }
-  return accepted.length === 0 ? null : true
 }
 
-// ── FR-4：给子会话补一条只读沙箱（尽力而为 + 回读）──────────────────────
-// @pre  childId 是刚派发成功的子会话 id
-// @post 返回 { ok, mode, reason }；永不抛
+// ── FR-4：派发成功后给只读预设的子会话补一条只读沙箱（尽力而为 + 回读）──
+// @pre  receipt.childId 是刚派发成功的子会话 id；request.agentPreset 已校验
+// @post 返回 { ok, mode, reason }；永不抛；绝不修改父会话
 export function seedReadOnlySandbox(ctx, childId) {
   try {
     const child = ctx.agents?.get?.(childId)
@@ -147,9 +189,9 @@ export function seedReadOnlySandbox(ctx, childId) {
 
 **前置/后置条件汇总**：
 
-- `resolveSubagentRoute` 新增判据**只放宽形状识别**：原先能派的三条路一条不少，原先判「断层」的老形态（两个旧判据皆假且 `continuable` 不是 `true`）仍然判断层。
+- `resolveSubagentRoute` 新增判据**只放宽形状识别**：原先能派的三条路一条不少；两个旧判据皆假且 `continuable` 不是 `true` 的形态仍然判断层。
+- `apply` 的失败**不抛**（preset 行抛错会让整个子 agent 创建失败，比只读没做上更糟）；但**空名单必须显式返回 false**，不许当 no-op 静默通过。
 - `seedReadOnlySandbox` 的失败**不阻断会诊**（与现状的失败方向一致：收窄没做上仍继续，但如实标注）；它绝不修改父会话。
-- `apply`（收窄行）的失败**不抛**：preset 行抛错会让整个子 agent 创建失败，那比只读没做上更糟。
 
 ## §七 状态与 schema
 
@@ -158,8 +200,9 @@ export function seedReadOnlySandbox(ctx, childId) {
 | 会话日志事件 `sandbox/mode` | `{ mode: 'read-only' }`（平台既有事件，本批只是多一个写入者） | FR-4 的 `seedReadOnlySandbox` | `sandboxPolicy.resolve()`（每次受限调用）、`overrideOf()`（回读） |
 | 会话日志事件 `agent-preset/selected` | `{ agentPreset: 'thincoder-consult-ro' }`（平台既有） | 平台（`manager.ts` 的 setup） | 只读预设核验、冷恢复 |
 | preset scope 的 restriction 层 | 平台内部 `CompiledToolRestriction`（非我们的持久化状态） | FR-3 的 `apply`（`ctx.tools.restrict`） | 工具注册表每次装配 |
+| `READONLY_DENY` | 名字数组（探针产出，写死进源码） | FR-0 探针 → FR-3 模块 | FR-3 的 `apply` |
 | `CONSULT_READONLY_MODULES` | 模块名数组（新增一个元素） | 本批（`lib/preset-readonly-guard.mjs`） | `verifyReadonlyPresetContent`、T-42 静态锁 |
-| 会诊会话对象上的只读结果 | `{ ok, mode, reason }`（本批新增的**加性**字段，只进 digest，不落盘） | FR-4 | `settleAndDeliver` 的如实声明段 |
+| 派发结果的只读账目 | `{ ok, mode, reason }`（**加性**字段，只进 digest，不落盘） | FR-4 | `settleAndDeliver` 的如实声明段 |
 | `PEER_FLOOR` | `">=0.2.1-rc.2 <0.4.0"` | FR-1 | 版本哨兵、`contractWatch`、`test/contract-baseline.test.mjs` |
 
 **不新增**任何磁盘文件、任何 `$DSH_HOME` 下的新状态。
@@ -175,18 +218,20 @@ export function seedReadOnlySandbox(ctx, childId) {
 | 3 | AC-3 四形状派发 | T1 | 新增夹具：老 `prepareContinuable` / 新 `continuable` / 外部 `start` / 裸 `provider.start` 四形态各得预期 route |
 | 4 | AC-4 断层不消失 | T2 | 四形态皆缺 ⇒ 仍抛「宿主子代理契约断层」（负向断言：证明放宽没放宽到 fail-open） |
 | 5 | AC-5 收窄行在位 | T2 | T-42 静态锁绿，且 `compositionInventory()` 的行里出现该模块名 |
-| 6 | AC-6 收窄真的收 | T3 | 子会话 `request/header` 的模型面不含写/执行类工具（真机读数，写进本节） |
+| 6 | AC-6 收窄**双向** | T3 | 子会话 `request/header` 的模型面 **⊆ 允许面**（不含写/执行类）**且 ⊇ 预期读侧核心**（读到 `read`/`glob`/`grep` 一类）。**只测单向会漏掉「过收窄」** |
 | 7 | AC-7 沙箱回读 | T2 | 回读等于 `read-only`；摘掉 append ⇒ 回读变回父会话值 |
 | 8 | AC-8 文案两态可分 | T2 | 有证据 / 无证据两条路径的文案可区分；无证据时与今天逐字相同 |
 | 9 | AC-9 老平台不回归 | T1 | `0.2.2-rc.5` 上全量 `node --test` 绿 |
+| 10 | AC-10 空名单显式失败 | T2 | `apply` 在 `READONLY_DENY` 为空时返回 `false`（不是静默通过） |
 
 **层标语义**：T1 = 本机可机械跑；T2 = 需要夹具或静态锁；T3 = 需要真机派发（本轮**不可**完成，如实登记）。
 
 ### 负向断言（必须能红）
 
-- 把 FR-2 的 `continuableNew` 判据删掉 ⇒ AC-3 的「新 `continuable`」形态必须变红（证伪「这条夹具恒绿」）。
-- 把 FR-4 的 append 删掉 ⇒ AC-7 的回读断言必须变红。
-- 把 FR-3 的 `allow` 名单换成空数组 ⇒ AC-5/AC-6 必须变红（平台会拒绝空过滤器，`apply` 必须把这次拒绝变成显式失败）。
+- 删掉 FR-2 的 `continuableNew` 判据 ⇒ AC-3 的「新 `continuable`」形态必须变红（证伪「这条夹具恒绿」）。
+- 删掉 FR-4 的 append ⇒ AC-7 的回读断言必须变红。
+- 把 `READONLY_DENY` 置空 ⇒ **AC-10 必须变红**（锚在 `apply` 显式返回 false 的夹具用例上；不再拿 AC-5 冒充——AC-5 是清单在场性，空名单不会让它红，评审轮 1 #6）。
+- 把 FR-3 改回逐名循环调用 ⇒ AC-6 的「⊇ 预期读侧核心」必须变红（交集语义下会收成空集）。
 
 ### 锚（机械可检索）
 
@@ -196,30 +241,51 @@ export function seedReadOnlySandbox(ctx, childId) {
 | 2 | 锚 A2 | `package.json` 的 `@deepseek-ai/dsh` peer 字面 | 恰一处，且值等于 `PEER_FLOOR` |
 | 3 | 锚 A3 | `CONSULT_READONLY_MODULES` 数组内 `consult-ro-restrict` | 恰一次 |
 | 4 | 锚 A4 | `seedReadOnlySandbox` 的 `overrideOf` 调用点 | 恰一处 |
+| 5 | 锚 A5 | `ctx.tools.restrict(` 的调用点 | **恰一处**（多处即撞交集语义） |
+| 6 | 锚 A6 | `READONLY_DENY` 的非空断言 | 恰一处（空数组即 AC-10 红） |
 
 ## §九 边界
 
 | 情形 | 行为 | 方向 |
 |---|---|---|
-| `ctx.tools` 不存在（老宿主无该服务） | 收窄行直接返回，不注册 | fail-open（老宿主本来就没有这条通道） |
-| `restrict()` 全部名字被拒 | 返回 null + 响亮告警；会诊继续但标注「未收窄」 | 不阻断，如实标注 |
-| preset 行 `apply` 抛错 | 内部全 catch，绝不把异常冒泡到子 agent 创建 | fail-open（保护派发本身） |
+| `ctx.tools` 不存在（老宿主无该服务） | 收窄行返回 false，不注册 | fail-open（老宿主本来没有这条通道） |
+| `restrict()` 抛错（名单被拒） | **零注册** + 响亮告警，返回 false | 不阻断，如实标注 |
+| `READONLY_DENY` 为空 | 返回 false（显式失败，不是 no-op） | fail-closed（不许悄悄变成「收窄了」） |
+| preset 行 `apply` 抛错 | 内部全 catch，绝不冒泡到子 agent 创建 | fail-open（保护派发本身） |
 | `ctx.agents.get(childId)` 返回 undefined | 记 `{ok:false, reason:子会话不可达}`，继续 | 不阻断 |
 | 回读不是 `read-only` | 记降级原因并入 digest | 不阻断，如实标注 |
 | `request/header` 读不到 | 免责声明**逐字不变** + 追加「收窄已下发但模型面未验」 | fail-closed（不许冒充只读） |
+| FR-0 探针失败 | FR-3 不下发（无名单可用）；FR-4 照常 | 退化为单层，并在档里如实降级 |
 | 同一会话重复派发 | 每子会话独立 append 一条事件；互不影响 | 幂等 |
 | 升级后旧会话重放 | `sandbox/mode` 在日志里 ⇒ 重放保留 | 与平台语义一致 |
-| 与批 61 的并发改档 | 本批不动对方在飞的文件；`docs/README.md` 只追加登记行，冲突时以对方为准后 rebase | 见需求档 §七 |
+| 与批 61 的并发改档 | 本批不动对方在飞的文件；`docs/README.md` 只追加登记行 | 见需求档 §七 |
 
 ## §十 不可真机验证项（如实登记）
 
-1. **AC-6（收窄真的收）**：本机是 `0.2.2-rc.5`，而 0.3.0-rc.1 未安装 ⇒ 本批只能给出判据与读数口径，**实测留到升级后**。由于 `restrict` 在基线版同样存在，AC-6 可以**先在 0.2.2-rc.5 上做探针**（这也是本设计选它的关键理由）。
-2. **AC-7 的竞态**：append 与子会话首回合之间平台不保证顺序。本批的定位是「纵深防御 + 回读断言」，**不宣称**它是可证明的强保证。
-3. **升级后的路线**：0.3.0-rc.1 的 `startActivation` 仍要求活父代理（`index.ts:283-285` 的 `UNAUTHORIZED`），与本仓批 47 的双形状 spec 兼容，但只有真机能证。
+1. **AC-6（收窄真的收）**：本机是 `0.2.2-rc.5`、0.3.0-rc.1 未安装 ⇒ 本批只给判据与读数口径，**实测留到升级后**。但 `restrict` 在基线版已存在（附录证据），AC-6 **可以也应当先在 `0.2.2-rc.5` 上探针**。
+2. **AC-7 的竞态**：append 与子会话首回合之间平台不保证顺序。本批定位 = 纵深防御 + 回读断言，**不宣称**是可证明的强保证。
+3. **FR-4 的服务面**：`ctx.agents.get` 与 `sandboxPolicy.overrideOf` 已给上游 file:line（`packages/core/agent/src/index.ts:648` / `packages/sandbox/sandbox-policy/src/index.ts:288`），但**运行期可用性只有真机能证** ⇒ 列入 FR-0 的前置探针；探不通则 FR-4 判降级。
+4. **US-1 / US-2 的真机验收**（启动 `active` 行 / 三条派发各成功一次）：属 **0.3.0-rc.1 侧**，升级后补测；本轮只能给判据，登记为**延后探针**。这与 AC-1 的静态判据是两件事，别混为一谈。
+5. **升级后的路线**：0.3.0-rc.1 的 `startActivation` 仍要求活父代理（`packages/subagent/subagent/src/index.ts:283-285` 的 `UNAUTHORIZED`），与本仓批 47 的双形状 spec 兼容，但只有真机能证。
+6. **上游判据 2 的「父侧可读拒绝原因」**：沙箱拒绝会在子会话侧留下 EACCES/EPERM 文本，父侧能否读到取决于它是否落进子会话日志——**未验**，本层不承诺。
 
 ## §十一 与需求档的偏离
 
-无偏离。需求档 §五 的三项非目标全部登记为账本待办（`t-23` / `t-24` / `t-19`），未在本设计里偷偷扩范围。
+无偏离。需求档 §五 的三项非目标全部登记为账本待办（`t-23` / `t-24` / `t-19`），未在本设计里扩范围。
+
+**评审轮 1 的九条处置**（全部承认，逐条落在本版）：
+
+| # | 处置 | 落点 |
+|---|---|---|
+| 1 | 收窄形态改**单次 deny**（不止「单次」，allow 整条路线作废） | §二-5 · D62-7 · FR-3 · §六 |
+| 2 | AC-6 补正向腿（⊆ 且 ⊇） | §八 AC-6 |
+| 3 | US-1 / US-2 登记为延后探针 | §十-4 |
+| 4 | 补 `agents.get` / `overrideOf` 的 file:line + 前置探针 | §十-3 · FR-4 · FR-0 |
+| 5 | 补第二张图（FR-4 时序） | FR-4 sequenceDiagram |
+| 6 | 负向断言三改锚到 AC-10 | §八 负向断言 |
+| 7 | `restrict` 未知名行为**分版本**进事实表 | 需求档 §二 · §二-5 ③ |
+| 8 | N-5 的 glob 换点名 · `t-21` 补指代 | 需求档 §四 N-5 · §五 |
+| 9 | FR-6 收窄为「新增一节，不改既有节」 | FR-6 |
 
 ## 附录：本轮勘察的关键命令
 
@@ -230,6 +296,12 @@ git -C /d/workspace/deepseek-harness diff --name-only dsh-v0.2.2-rc.5..dsh-v0.3.
 git -C /d/workspace/deepseek-harness log --oneline dsh-v0.2.2-rc.5..dsh-v0.3.0-rc.1 --no-merges | grep -icE "breaking|!:"   # 17
 # provider 声明面
 grep -n "continuable" /d/workspace/deepseek-harness/packages/subagent/subagent-spawn-in-process/src/index.ts
-# 工具面收窄
-grep -rn "restrict(filter" /d/workspace/deepseek-harness/packages/core/tools/src/index.ts
+# 收窄面的三条硬事实（交集 / allow 只收继承名 / 未知名两版不对称）
+grep -n "Restrictions intersect" /d/workspace/deepseek-harness/packages/core/tools/src/index.ts            # :263
+grep -n "known inherited tools" /d/workspace/deepseek-harness/packages/core/tools/src/index.ts             # :291-294（只校验 allow）
+git show dsh-v0.2.2-rc.5:packages/core/tools/src/index.ts | grep -n "scope-local names\|unknown global tool"   # :157 / :182（两版差异）
+# FR-4 的三个服务面
+grep -n "get(id: SessionId)" /d/workspace/deepseek-harness/packages/core/agent/src/index.ts                # :648
+grep -n "overrideOf(session" /d/workspace/deepseek-harness/packages/sandbox/sandbox-policy/src/index.ts     # :288
+grep -n "export function setSandboxMode" /d/workspace/deepseek-harness/packages/sandbox/sandbox-policy/src/session-mode.ts   # :53
 ```
