@@ -12,7 +12,7 @@ import { readFileSync, readdirSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { dirname, join, resolve } from "node:path"
 import {
-  parseChangelogTopVersion, parseChangelogCountLine, parseTapPass, parseTapFail, parseTapFailures,
+  parseChangelogTopVersion, parseChangelogCountLine, changelogDeadZone, parseTapPass, parseTapFail, parseTapFailures,
   countStaticTests, semverEq, parseFlakeEntries, isKnownFlake, failureToken,
   gateG0, gateG1, gateG2, gateG3, gateG4, gateG6,
   exitCodeOf, settleRerun, rerunOutcomeClaim, flakeRegistrationBlock,
@@ -72,6 +72,24 @@ test("G-常驻3: CHANGELOG 顶部计数行形态合法（可推导式 `基线 X 
     "计数行必须**可推导**（`基线 X + 本批 Y` 之和 == N）：实得 " + JSON.stringify({ raw: c.raw, baseline: c.baseline, added: c.added, actual: c.actual }))
   // 数值**不**在此断言（自指，见文件头）；此处只锁形态
   assert.ok(c.baseline !== null && c.added !== null, "计数行必须写明基线与本批量（可推导性的前提）")
+  // ★ 批 63：**两态定位**的三条腿（代码评审 🔵 #5 —— 本批把定位从「只读首节」改成
+  //   「死区优先、无标记回落首节」，必须逐态有腿，否则另一态可静默漂移）：
+  //   ① 死区态 ⇒ 读到死区（改前此处恒 null ⇒ G-常驻3 红——那正是 2026-12-12 的 main 红）
+  //   ② 首节态 ⇒ 回落首节，行为与改前**逐字一致**（回归腿）
+  //   ③ 两态同存 ⇒ **死区胜**（判别腿：不许悄悄改回首节优先）
+  const DZ_LINE = "**【计数行】**：node --test **10/10**（**基线 8 + 本批 2**）"
+  const FS_LINE = "**【计数行】**：node --test **20/20**（**基线 18 + 本批 2**）"
+  const DEADZONE = "# Changelog\n\n简介\n\n" + DZ_LINE + "\n\n## [1.0.0] — 2026-01-01\n\n首节正文\n"
+  const FIRSTONLY = "# Changelog\n\n简介\n\n## [1.0.0] — 2026-01-01\n\n" + FS_LINE + "\n"
+  const BOTH = "# Changelog\n\n" + DZ_LINE + "\n\n## [1.0.0] — 2026-01-01\n\n" + FS_LINE + "\n"
+  assert.equal(parseChangelogCountLine(DEADZONE).actual, 10,
+    "死区态：计数行住在死区 ⇒ 必须读到它（仓规 AGENTS.md §四 要求计数行放死区）")
+  assert.ok(changelogDeadZone(DEADZONE).includes("**10/10**"), "死区切片必须覆盖计数行")
+  assert.equal(changelogDeadZone(DEADZONE).includes("## ["), false, "死区切片必须**不含**版本头（界定正确）")
+  assert.equal(parseChangelogCountLine(FIRSTONLY).actual, 20,
+    "首节态：死区无标记 ⇒ 回落首节，行为与改前**逐字一致**（回归腿）")
+  assert.equal(parseChangelogCountLine(BOTH).actual, 10,
+    "两态同存 ⇒ **死区胜**（判别腿：不许悄悄改回首节优先）")
 })
 
 test("G-常驻3b: 计数行**两态定位**（死区优先，回落首节）——与 doc-hygiene 同口径", () => {

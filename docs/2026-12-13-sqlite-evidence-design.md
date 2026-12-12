@@ -4,7 +4,7 @@
 count-marks: 项|处|条|档
 -->
 
-- **日期**：2026-12-13 · **批次**：批 65（账本 `t-23`）· **状态**：待实施（叶子模块可即落，接线等对方文件空出）
+- **日期**：2026-12-13 · **批次**：批 65（账本 `t-23`）· **状态**：**叶子模块已实施**（`lib/session-log-evidence.mjs` + `test/session-log-evidence.test.mjs`，8/8 绿）；**接线（§九）待对方文件空出**
 - **上位档**：[2026-12-12-dsh030-adapt-design.md](./2026-12-12-dsh030-adapt-design.md)（批 62；本档只处理它 §十-6 登记的那条残余）
 - **上游事实**：`packages/session/session-persistence-sqlite/README.md` —— 会话可存 SQLite（`<root>/.segments/sessions.sqlite`），但**出厂 profile 仍用 JSONL**
 

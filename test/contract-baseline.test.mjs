@@ -462,6 +462,69 @@ test("jobsDirStats: 目录缺失 ⇒ 全零且不建目录；有文件 ⇒ { fil
 
 // ═════════ 基线常量形状（哨兵文案与 #7 基线的可读性前提） ═════════
 
+// ═════════ 测试本地的极小 range 判定器（零依赖；只覆盖本项目实际出现过的两种形态）═════════
+// 为什么要有它（代码评审 🔴 #1）：AC-1 要求「`semver.satisfies` 对 0.2.2-rc.5 与 0.3.0-rc.1 同为真」，
+//   而原交付里这条**没有任何机械腿**——把 peer 回退成 `^0.2.1-rc.2`（本批要修的原始缺陷形态）后全套件仍绿。
+//   依赖面为零（devDependencies 必须为空），所以在测试本地实现一个**只认这两种形态**的判定器；
+//   它不追求通用 semver，只追求「能锚住本批的头号修复」。
+function verToken(s) {
+  const t = String(s).trim().replace(/^v/, "")
+  const i = t.indexOf("-")
+  const core = i < 0 ? t : t.slice(0, i)
+  const pre = i < 0 ? "" : t.slice(i + 1)
+  return { nums: core.split(".").map(Number), pre: pre === "" ? [] : pre.split(".") }
+}
+function cmpVer(a, b) {
+  const A = verToken(a), B = verToken(b)
+  for (let i = 0; i < 3; i++) {
+    const x = A.nums[i] ?? 0, y = B.nums[i] ?? 0
+    if (x !== y) return x < y ? -1 : 1
+  }
+  if (A.pre.length === 0 || B.pre.length === 0) {
+    if (A.pre.length === B.pre.length) return 0
+    return A.pre.length === 0 ? 1 : -1
+  }
+  const n = Math.max(A.pre.length, B.pre.length)
+  for (let i = 0; i < n; i++) {
+    const x = A.pre[i], y = B.pre[i]
+    if (x === undefined) return -1
+    if (y === undefined) return 1
+    const xn = /^[0-9]+$/.test(x), yn = /^[0-9]+$/.test(y)
+    if (xn && yn) { const d = Number(x) - Number(y); if (d !== 0) return d < 0 ? -1 : 1 }
+    else if (xn !== yn) return xn ? -1 : 1
+    else if (x !== y) return x < y ? -1 : 1
+  }
+  return 0
+}
+/** caret 的**上界**：semver §8 的 0.x 规则；下限带 prerelease 时上界接 `-0`（排除下一版的预发布）。 */
+function caretUpper(lo) {
+  const { nums, pre } = verToken(lo)
+  const [a, b] = nums
+  const core = a === 0 ? a + "." + (b + 1) + ".0" : (a + 1) + ".0.0"
+  return pre.length > 0 ? core + "-0" : core
+}
+/** 只认 `^A.B.C` 与 `>=A <B`（空格分隔比较子）两种形态；其余形态一律 false（不猜）。 */
+function satisfiesRange(range, v) {
+  const r = String(range).trim()
+  if (r.startsWith("^")) {
+    const lo = r.slice(1).trim()
+    return cmpVer(v, lo) >= 0 && cmpVer(v, caretUpper(lo)) < 0
+  }
+  const parts = r.split(/\s+/).filter(Boolean)
+  if (parts.length === 0) return false
+  return parts.every((part) => {
+    const m = /^(>=|<=|>|<|=)?(.+)$/.exec(part)
+    if (m === null) return false
+    const op = m[1] || "="
+    const c = cmpVer(v, m[2])
+    if (op === ">=") return c >= 0
+    if (op === "<=") return c <= 0
+    if (op === ">") return c > 0
+    if (op === "<") return c < 0
+    return c === 0
+  })
+}
+
 test("基线常量: 版本非空且 recorded-at 为 ISO 日期；来源枚举钉死；注册面基线 = 批 28 上调值（D28-6）", () => {
   assert.equal(typeof PLATFORM_VERSION_BASELINE, "string")
   assert.ok(PLATFORM_VERSION_BASELINE.length > 0)
@@ -486,6 +549,20 @@ test("基线常量: 版本非空且 recorded-at 为 ISO 日期；来源枚举钉
     "单 caret 范围（旧声明形态）仍取同一版本（向后兼容）")
   assert.equal(peerFloorVersion(">=0.2.2-rc.5"), "0.2.2-rc.5",
     "自证：下限取自范围本身，不是写死的常量")
+  // ★ 批 63 / AC-1（代码评审 🔴 #1）：**peer 范围的行为腿**。
+  //   评审实测：把 package.json 与本档的 peer 同批回退为 `^0.2.1-rc.2`（本批要修的原始缺陷形态）后，
+  //   全套件仍全绿——互锁腿只因「两值相等」而绿，**没有任何断言真正判定过 0.3.0-rc.1 能否装**。
+  //   以下五条 + 一条谓词自证把「回退即红」钉死：
+  assert.equal(satisfiesRange(PEER_FLOOR, "0.2.2-rc.5"), true, "AC-1：当前平台 0.2.2-rc.5 必须落在 peer 范围内")
+  assert.equal(satisfiesRange(PEER_FLOOR, "0.3.0-rc.1"), true, "AC-1：0.3.0-rc.1 必须落在范围内（本批头号修复）")
+  assert.equal(satisfiesRange(PEER_FLOOR, "0.3.0"), true, "AC-1：上界是开区间，0.3.0 正式版仍在范围内")
+  assert.equal(satisfiesRange(PEER_FLOOR, "0.4.0"), false, "AC-1：上界 `<0.4.0` 必须真的拦住 0.4.0（全仓此前零断言）")
+  assert.equal(satisfiesRange(PEER_FLOOR, "0.2.1-rc.1"), false, "AC-1：下限必须真的拦住 0.2.1-rc.1")
+  // 谓词自证（**回退即红**）：旧单 caret 对 0.3.0-rc.1 判 false——那条红就等于原始缺陷回来了。
+  assert.equal(satisfiesRange("^0.2.1-rc.2", "0.3.0-rc.1"), false,
+    "谓词自证：`^0.2.1-rc.2` 对 0.3.0-rc.1 必须为 false（若本条也 true，说明判定器坏了，上面五条即恒真）")
+  assert.equal(satisfiesRange("^0.2.1-rc.2", "0.2.2-rc.5"), true,
+    "谓词自证②：旧 caret 对 0.2.2-rc.5 为 true（判定器不是一律 false 的哑器）")
   assert.deepEqual([...VERSION_SOURCES], ["ctx.pkg", "profile-manifest", "plugin-manager", "package-json", "unknown"],
     "来源枚举 = 批 31 扩源后的四源 + unknown（顺序即读取链的钉死顺序）")
   assert.deepEqual(REGISTRATION_SURFACE_BASELINE, { toolsRegister: 1, systemPromptSection: 3, textTool: 16 },

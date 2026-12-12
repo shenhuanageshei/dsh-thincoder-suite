@@ -1000,6 +1000,12 @@ test("T-E19 (AC-E19, N-1): 既有测试档零修改——测试档清单 = 下�
     //   agy models 路径同一码 + validation_url=(unavailable)。零真实 agy（假子进程 + 假探活 + 注入 logFs）。
     // 授权面 = **只改本清单数组与本注释**，不动本档其它任何断言（先例 = 批 27/28/29/34/36/42/46/49/50/52/53/54/58 同款）。
     "agy-failure-classify.test.mjs",
+    // 批 65（SQLite 证据面降级）：新增档——**在其落地的同一 stage 内登记**（批 9 §七 落地纪律）。
+    //   session-log-evidence.test.mjs = 三态检测（jsonl / sqlite / unknown）的**唯一机验锚档**：
+    //   三条正控 + 未知态不抛（null/undefined/空串/数字/对象/数组/指向文件）+ 零依赖静态锁（import 面恰 node:fs+node:path）
+    //   + **两条真跑的变异负向断言**（删 sqlite 分支 ⇒ 必红；把 unknown 换成 sqlite ⇒ 必红，且带非空性与阳性对照）。
+    //   授权面 = 只改本清单数组与本注释。
+    "session-log-evidence.test.mjs",
   ]
   assert.deepEqual(files, [...existing, "guard-e.test.mjs"].sort(),
     // ★ 批 10 交付代码评审 🔵#3（收尾轮）：本消息串此前自报「既有 11 档 + 批 7/8/9 各批登记档」

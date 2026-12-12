@@ -61,7 +61,7 @@ count-marks: 项|处|条|档|值|步|腿
 
 ## 五、本仓专有：怎么跑测试 / 文档纪律
 
-- **测试**：`npm test`（= `node --test`，全仓 **42 档**（批 59 起；此前 41 档为批 58 时点数、30 档为批 36 时点数））。
+- **测试**：`npm test`（= `node --test`，全仓 **43 档**（批 65 起；此前 42 档为批 59 时点数、41 档为批 58 时点数、30 档为批 36 时点数））。
   **改档必跑（三闸一起，缺一即可能漏红）**：`node --test test/doc-hygiene.test.mjs test/test-lifecycle.test.mjs test/release-check.test.mjs`。
   ★ **「改既有测试档的顶层 `test(` 数」与「新增测试档」是同族事件**（2026-12-13 真机踩过两次：① 新增档未登记；② 既有 `release-check` 加一条 `G-常驻3b` 后，`docs/test-lifecycle.md` 仍写 9 ⇒ T-LC2 红、main 红）：
   台账 `docs/test-lifecycle.md` 计数 ⊕ `test/guard-e.test.mjs` 的 T-E19 清单 ⊕ `AGENTS.md` §五 档数 —— **三处必须同批改**；改完把**三条闸门一起**跑（只看其中一条会漏红）。
