@@ -7,11 +7,17 @@
 //   · 零网络 / 零真实 LLM / 零真实子代理：所有派发面都是收集器 stub；
 //   · 台账、状态、会诊产物一律落**临时目录**（mkdtemp）——绝不写本仓 .thincoder/ 与真实 DSH_HOME；
 //   · 每条断言都对应设计档 §八 的一个锚，且每条腿都写明「删掉被测那一行 ⇒ 它变红」的变异方向。
+//
+// 批 61（会诊变更检测加强 + 平台只读需求档 · 设计档 docs/2026-12-12-consult-watch-design.md）：
+//   AG-54…AG-57 = FR-1/2/3 的机验锚（清单上限 20 / 每段封顶 / 目录分布 / 只检测不阻止不归因），
+//   AG-58 = FR-4 的载体验证（docs/ops/ 需求档存在且六节齐全）。四条落在本档是因为本档已承载
+//   AG-11/11b/11c 的变更检测锚（同一段落合成器）。
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs"
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { randomUUID } from "node:crypto"
 import { dropSession, sessionState } from "../lib/state.mjs"
 import {
@@ -29,7 +35,10 @@ import { engDispatchGate } from "../lib/planning-card.mjs"
 // 断言的是接线，不是手搓的中间函数。
 import { apply } from "../lib/index.mjs"
 // 批 50 / FR-3：会诊双读数变更检测（受测对象 = consult.mjs 的生产站点，非手搓等价物）。
-import { startConsultSession, cleanupConsultSessions, workspaceChangeSegment } from "../lib/consult.mjs"
+import {
+  startConsultSession, cleanupConsultSessions, workspaceChangeSegment,
+  summarizeDirs, CONSULT_WS_CHANGE_LIST_MAX,
+} from "../lib/consult.mjs"
 
 // 真实 profile 一律屏蔽：本档除显式传入的临时目录外，不触碰任何 $DSH_HOME（进程内生效）。
 process.env.DSH_HOME = ""
@@ -503,9 +512,99 @@ test("FR-3 单元: 段落合成器——无变化 ⇒ null；双读数分类（�
   // 快照截断 ⇒ 无法完整判断（不冒充「无变化」）
   const trunc = workspaceChangeSegment(snap({}, { partial: true }), snap({}))
   assert.ok(trunc.includes("检测失败") && trunc.includes("截断"), String(trunc))
-  // 有界：最多列 5 个（第 6 个开始只报剩余数）
+  // 有界：按导出常量封顶（超限者只报剩余数）。批 61：常量 5 → 20，故夹具改为「常量 + 3」；
+  // 上限**本身**由 AG-54（字面 20 个全列）与 AG-55（单段 25 个 ⇒ 列 20 + 另有 5）钉住。
   const many = {}
-  for (let i = 0; i < 8; i++) many["f" + i + ".js"] = { status: "??", size: i, mtimeMs: i }
+  for (let i = 0; i < CONSULT_WS_CHANGE_LIST_MAX + 3; i++) many["f" + i + ".js"] = { status: "??", size: i, mtimeMs: i }
   const big = workspaceChangeSegment(snap({}), snap(many))
   assert.ok(big.includes("另有 3 个"), "超出者只报数量（有界，不截断半句）：" + big)
+})
+
+// ═════════ 批 61 / FR-1…FR-3：变更检测加强（AG-54…AG-57）· FR-4 需求档（AG-58） ═════════
+
+/** git 快照构造器（键 = 相对路径；与 production 的 takeWorkspaceSnapshot 同形）。 */
+const gsnap = (files, extra = {}) => ({ ok: true, kind: "git", files, partial: false, ...extra })
+
+test("AG-54: 单段 20 个改动 ⇒ **全部列出**（不出现「另有」行；回到 5 即红）", () => {
+  const names = Array.from({ length: 20 }, (_, i) => "f" + String(i).padStart(2, "0") + ".js")
+  const after = {}
+  names.forEach((n, i) => { after[n] = { status: "??", size: i + 1, mtimeMs: i + 1 } })
+  const seg = workspaceChangeSegment(gsnap({}), gsnap(after))
+  assert.ok(seg.includes("新增 20 个"), "新增段报 20 个：" + seg)
+  for (const n of names) assert.ok(seg.includes(n), "★ AG-54：20 个必须**逐个**列出（漏 " + n + " ⇒ 红）：" + seg)
+  assert.ok(!seg.includes("另有"), "★ 20 个恰在上限内 ⇒ 不得出现「另有」行（常量回到 5 ⇒ 本腿红）：" + seg)
+})
+
+test("AG-55: **每段各自封顶**——单段 25 个 ⇒ 该段列 20 + 「另有 5 个」，另一段 3 个全列", () => {
+  const addedNames = Array.from({ length: 25 }, (_, i) => "a" + String(i).padStart(2, "0") + ".js")
+  const retouchedNames = ["r0.js", "r1.js", "r2.js"]
+  const beforeFiles = {}
+  const afterFiles = {}
+  retouchedNames.forEach((n, i) => {
+    beforeFiles[n] = { status: "M", size: 1, mtimeMs: 1 }
+    afterFiles[n] = { status: "M", size: 9 + i, mtimeMs: 9 + i }
+  })
+  addedNames.forEach((n, i) => { afterFiles[n] = { status: "??", size: i + 1, mtimeMs: i + 1 } })
+  const seg = workspaceChangeSegment(gsnap(beforeFiles), gsnap(afterFiles))
+  const another = seg.split("\n").filter((l) => l.includes("另有"))
+  assert.equal(another.length, 1, "★ AG-55：只允许**一个**「另有」行（封顶按段，不是按总数）：" + seg)
+  assert.ok(seg.includes("另有 5 个"), "★ 25 − 20 = 5（上限不是 20 ⇒ 本数字变；截断不报剩余 ⇒ 本行消失）：" + seg)
+  addedNames.forEach((n, i) => {
+    if (i < CONSULT_WS_CHANGE_LIST_MAX) assert.ok(seg.includes(n), "前 20 个必须列出：" + n)
+    else assert.ok(!seg.includes(n), "第 " + (i + 1) + " 个不得进明细（只进「另有」计数）：" + n)
+  })
+  for (const n of retouchedNames) assert.ok(seg.includes(n), "★ 未超限的另一段必须全列：" + n)
+})
+
+test("AG-56: 目录分布——一级目录计数降序 / 同数按名升序 / 根文件归「（根）」", () => {
+  // 纯函数面（确定性由 deepEqual 的顺序钉住）
+  assert.deepEqual(summarizeDirs(["docs/a.md", "docs/b.md", "lib/b.mjs", "x.txt"]),
+    [["docs", 2], ["lib", 1], ["（根）", 1]], "计数降序 + 同数按名升序 + 根文件归「（根）」")
+  assert.deepEqual(summarizeDirs(["lib/x.mjs", "docs/y.md"]), [["docs", 1], ["lib", 1]],
+    "★ 同数按**名升序**（顺序不定 ⇒ 本腿红）")
+  assert.deepEqual(summarizeDirs([]), [], "空输入 ⇒ []（后置条件）")
+  // 段落面：同一个输入必须产出那一行（缺根 / 顺序不定 ⇒ 红）
+  const after = {
+    "docs/a.md": { status: "??", size: 1, mtimeMs: 1 },
+    "docs/b.md": { status: "??", size: 2, mtimeMs: 2 },
+    "lib/b.mjs": { status: "??", size: 3, mtimeMs: 3 },
+    "x.txt": { status: "??", size: 4, mtimeMs: 4 },
+  }
+  const seg = workspaceChangeSegment(gsnap({}), gsnap(after))
+  assert.ok(seg.includes("目录分布：docs 2 · lib 1 ·（根）1"),
+    "★ AG-56：分布行逐字（一级目录 · 计数降序 · 根归「（根）」）：" + seg)
+  // 全是根文件 ⇒ 分布行只出「（根）N」
+  const rootOnly = { "p.js": { status: "??", size: 1, mtimeMs: 1 }, "q.js": { status: "??", size: 2, mtimeMs: 2 } }
+  assert.ok(workspaceChangeSegment(gsnap({}), gsnap(rootOnly)).includes("目录分布：（根）2"),
+    "全是根文件 ⇒ 只出「（根）2」")
+})
+
+test("AG-57: 任何出段情形 ⇒ 段末含「只检测」「不阻止」「不归因」三词（非 git 分支同款）", () => {
+  const segs = {
+    "正常改动": workspaceChangeSegment(gsnap({}), gsnap({ "a.js": { status: "??", size: 1, mtimeMs: 1 } })),
+    "非 git": workspaceChangeSegment({ ok: false, kind: "not-git" }, { ok: false, kind: "not-git" }),
+    "git 报错": workspaceChangeSegment(gsnap({}), { ok: false, kind: "error", reason: "锁超时" }),
+    "快照截断": workspaceChangeSegment(gsnap({}, { partial: true }), gsnap({})),
+    "缺读数": workspaceChangeSegment(null, gsnap({})),
+  }
+  for (const [name, seg] of Object.entries(segs)) {
+    for (const w of ["只检测", "不阻止", "不归因"]) {
+      assert.ok(String(seg).includes(w), "★ AG-57：" + name + " 段缺「" + w + "」：" + seg)
+    }
+    assert.ok(String(seg).trimEnd().endsWith("本段只检测、不阻止、不归因（PTC 部署下父侧与子侧写入不可区分）"),
+      "★ 该句必须逐字在**段末**（D3 的固定尾注）：" + seg)
+  }
+})
+
+test("AG-58: 平台只读需求档存在且六节齐全（现象/复现/根因/影响/建议修法/可失败判据）", () => {
+  const docPath = join(dirname(fileURLToPath(import.meta.url)), "..", "docs", "ops", "2026-12-12-dsh-subagent-readonly-requirement.md")
+  assert.ok(existsSync(docPath), "需求档必须存在（US-5 的转述载体）：" + docPath)
+  const text = readFileSync(docPath, "utf8")
+  for (const h of ["现象", "复现", "根因", "影响", "建议修法", "可失败判据"]) {
+    assert.ok(new RegExp("^## " + h, "m").test(text), "★ AG-58：缺节标题「## " + h + "」（六节缺一 ⇒ 红）")
+  }
+  // 三个要点（D4 逐字）：filePolicy 请求面 / read-only 取值 / 插件侧接线点
+  for (const needle of ["filePolicy", "read-only", "activationRequestOf"]) {
+    assert.ok(text.includes(needle), "D4 要点必须逐字在场：" + needle)
+  }
 })

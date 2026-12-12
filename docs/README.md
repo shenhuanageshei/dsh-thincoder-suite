@@ -158,3 +158,4 @@
 ## 标准
 
 - [METHODOLOGY.md](../METHODOLOGY.md) — 仓库工程工作流（设计→评审→实现→验证）
+- [ops/2026-12-12-dsh-subagent-readonly-requirement.md](ops/2026-12-12-dsh-subagent-readonly-requirement.md) — **平台能力需求（批 61 · US-5）**：子会话只读（`filePolicy: "read-only"`）的现象 / 复现 / 根因（file:line）/ 影响 / 建议修法 / 可失败判据——可直接转述给 DSH 上游。
