@@ -270,6 +270,11 @@
                   thresholdChars: 8192
                   headChars: 4096
                   tailChars: 1024
+          # 批 64 / FR-3（D62-3 / D62-7 / D62-8）：作用域级工具收窄——**单次** `restrict({ deny })`（只调一次：多条 restriction 取交集）。
+          # 名单在运行时算：写死候选集 ∩ 平台已注册名（0.3.0-rc.1 用 getAll()、基线 0.2.2-rc.5 用
+          # definitions()，按形状二选一）。取不到名字表 / 名单为空 / restrict 抛错 ⇒ 零注册（判未收窄）。
+          - id: consult-ro-restrict
+            name: '@dsh-external/dsh-thincoder-suite/consult-ro-restrict'
           # 刻意**不含**：tool-bash / tool-pwsh / tool-str-replace-editor / tool-jobs / tool-ralph /
           # tool-workflow / tool-subagent* / tool-terminal* / tool-todo / tool-ask-user / tool-goal /
           # tool-schedule / tool-present / tool-worktree —— 写、执行、后台作业、再委派一律不进只读面。

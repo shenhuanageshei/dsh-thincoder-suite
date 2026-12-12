@@ -202,7 +202,7 @@ export function seedReadOnlySandbox(ctx, childId) {
 | 会话日志事件 `sandbox/mode` | `{ mode: 'read-only' }`（平台既有事件，本批只是多一个写入者） | FR-4 的 `seedReadOnlySandbox` | `sandboxPolicy.resolve()`（每次受限调用）、`overrideOf()`（回读） |
 | 会话日志事件 `agent-preset/selected` | `{ agentPreset: 'thincoder-consult-ro' }`（平台既有） | 平台（`manager.ts` 的 setup） | 只读预设核验、冷恢复 |
 | preset scope 的 restriction 层 | 平台内部 `CompiledToolRestriction`（非我们的持久化状态） | FR-3 的 `apply`（`ctx.tools.restrict`） | 工具注册表每次装配 |
-| `READONLY_DENY` | 名字数组（探针产出，写死进源码） | FR-0 探针 → FR-3 模块 | FR-3 的 `apply` |
+| `READONLY_DENY` | **候选**名字数组（写死在源码，只回答「哪些算写/执行类」）；**实际下发的名单 = 候选 ∩ 运行时实际注册名**（D62-8） | FR-3 模块（候选集）+ 平台（存在性，`getAll` / `definitions`） | FR-3 的 `apply` |
 | `CONSULT_READONLY_MODULES` | 模块名数组（新增一个元素） | 本批（`lib/preset-readonly-guard.mjs`） | `verifyReadonlyPresetContent`、T-42 静态锁 |
 | 派发结果的只读账目 | `{ ok, mode, reason }`（**加性**字段，只进 digest，不落盘） | FR-4 | `settleAndDeliver` 的如实声明段 |
 | `PEER_FLOOR` | `">=0.2.1-rc.2 <0.4.0"` | FR-1 | 版本哨兵、`contractWatch`、`test/contract-baseline.test.mjs` |
@@ -304,6 +304,13 @@ export function seedReadOnlySandbox(ctx, childId) {
 | 4 🟡 | AC-9（0.2.2-rc.5 全量）未跑 | **Deferred（用户约束）**：本轮显式禁止跑全量。**登记为发版前待办**：批 63 收口（`npm run release` / `release:check`）前补跑全量并在交付记录回填读数 |
 | 5 🔵 | `release-check.mjs` 两态定位的夹具覆盖无法核实 | **已修**：G-常驻3 增三条腿（死区态读死区 · 首节态回落且行为逐字一致 · 两态同存死区胜） |
 | 6 🔵 | 锚 A1 无 occurrence-count 静态锁（可选） | **Deferred（可选）**：行为腿 + 变异自证注释已实质覆盖；加静态锁会引入「注释里出现该标识符即假红」的风险，收益不抵 |
+
+## §十三 交付与评审落档（批 64）
+
+- **交付面**：`lib/consult-ro-restrict.mjs`（新叶子模块，128 行）· `package.json` exports 子路径 · `cordis.patch.yml` preset 行 · `lib/preset-readonly-guard.mjs`（`CONSULT_READONLY_MODULES` 9→10）· `lib/subagent-dispatch.mjs`（`seedReadOnlySandbox` + 只读预设触发）· `test/consult.test.mjs`（夹具 a–e，顶层用例仍 16 ⇒ 台账计数不变）。
+- **实现相对设计的加性补充（已核，非偏离）**：① `inject = ["tools"]`——保证 tools 服务就绪后再 `apply`，避免早期判一次「未收窄」后不再重试；② `apply(ctx, candidates)` 的第二参**只在数组形态时采用**（否则回落默认候选集），防 cordis 传 `{}` 被误判为空名单而静默 no-op。
+- **实跑**（逐档，未跑全量）：consult 16/16 · contract-baseline 11/11 · doc-hygiene 25/25 · test-lifecycle 6/6 · guard-e 25/25 · session-log-evidence 8/8 · release-check 9/9。
+- **未验（如实）**：AC-6（模型面 ⊆/⊇）与 AC-7 的**运行时可用性**仍属 §十 的未验项——需重启 DSH 后按 `docs/2026-12-13-restart-verify-checklist.md` 第 9/10 项取读数。
 
 ## 附录：本轮勘察的关键命令
 
