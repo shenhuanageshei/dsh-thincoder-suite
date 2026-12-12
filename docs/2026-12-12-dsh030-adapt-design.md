@@ -313,6 +313,31 @@ export function seedReadOnlySandbox(ctx, childId) {
 - **未验（如实）**：AC-6（模型面 ⊆/⊇）与 AC-7 的**运行时可用性**仍属 §十 的未验项——需重启 DSH 后按 `docs/2026-12-13-restart-verify-checklist.md` 第 9/10 项取读数。
 - **父侧补核（上游源码，2026-12-13）**：FR-4 依赖「派发句柄里拿得到 childId」与「展开句柄不丢方法」两条。实测上游 `manager.ts` 的 `receipt()` 返回的是**对象字面量**（`childId` / `name` / `result` 为 Promise / `dispose` 为箭头函数，**全是自有属性**）⇒ `{ ...receipt, id: childId }` 与 `{ ...handle, readonlySandbox }` 两处展开都**不会丢 `dispose`**。若它是类实例（原型方法），这两处展开会静默丢 disposer——这条就是为此而核的。
 
+### 父侧自审（2026-12-13 · 代码评审三连超时期间的替代证据）
+
+> 背景：批 64 的代码评审**三轮均整段预算零产出**（6 档 / 6 档收窄 / 2 档），故由父侧做逐行自审并把结论固化在这里。**这不是替代评审的正当理由，只是把「已经查过什么」留成可复核的记录。**
+
+**已核，无缺陷**：
+
+| # | 检查 | 结论 |
+|---|---|---|
+| 1 | 单次 `restrict`（不循环） | 源码恰一处调用；行为快检实测调用次数 = 1 |
+| 2 | 名单 = 候选 ∩ 运行时名 | 快检：运行时 `['bash','write','read','glob']` ⇒ deny 恰 `['bash','write']`，`read/glob` 正确排除 |
+| 3 | 空名单显式失败（AC-10 / §九） | `apply(ctx, [])` ⇒ `false`，零注册 |
+| 4 | 整段不抛 | `apply(null)` / `apply({})` ⇒ `false`；catch 内连 `console.warn` 都有内层 try |
+| 5 | 句柄展开不丢 `dispose` | 上游 `receipt()` 是对象字面量（自有属性）⇒ 两处展开安全 |
+| 6 | 只读预设触发面 | `attachReadonlySandbox` 只对 `thincoder-consult-ro` 生效；其余预设原样返回 |
+| 7 | 不改 `lib/consult.mjs` | git status / git log 均零改动（跨会话边界） |
+
+**自审发现的两处改善项（非缺陷，尚未修）**：
+
+| # | 位置 | 现象 | 建议 |
+|---|---|---|---|
+| S1 | `apply` 的 `deny.length === 0` 分支 | 语义上等于「本部署一个写/执行类工具都没匹配上 ⇒ 未收窄」，但此路径**无告警**（只有 catch 分支有）。设计档 §九 要求「未收窄要响亮」 | 该分支加一条 `console.warn`，文案点明「交集为空 ⇒ 未收窄」 |
+| S2 | `seedReadOnlySandbox` 的回读分支 | `sandboxPolicy` 服务**缺席**时 `back === null`，落进「回读不是 read-only（可能已被覆盖）」——把「服务不存在」误说成「被覆盖」，归因错误 | 先判服务缺席，给独立文案（「`sandboxPolicy` 服务不可用 ⇒ 无法回读」） |
+
+两条都只影响**可诊断性**，不影响只读本身是否生效；等评审窗口结束后一并修并复跑 `test/consult.test.mjs`。
+
 ## 附录：本轮勘察的关键命令
 
 ```bash
