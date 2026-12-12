@@ -1962,6 +1962,35 @@ test("A29-7 (D-52): 会诊只读白名单对位锁——静态成员集 = 只读
   assert.equal(emptyWarns.length, 1, "自审 S1：未收窄必须恰一条告警（不许静默），实得 " + JSON.stringify(emptyWarns))
   assert.match(emptyWarns[0], /零交集|未收窄/, "自审 S1：告警文案必须点明「未收窄」")
 
+  // ★ 评审 #6（2026-12-13）：句柄展开只能用于**对象字面量**。类实例（`dispose` 挂在原型上）
+  //   若被展开 ⇒ disposer **静默丢失**。而且这条路径是**可从公开入口到达**的：
+  //   `dispatchSubagent` 的 JSDoc 明写「`agentPreset` 不属于被拦的组合字段、原样透传」，
+  //   所以外部调用方能在 `legacy.start` 路线手带 `agentPreset`，而那条路线的句柄形状无人担保。
+  //   **变异自证**：去掉实现里 `Object.getPrototypeOf` 那道守卫 ⇒ 下面第一条断言必红
+  //   （句柄被展开成字面量、`dispose` 丢失）。
+  class ActivationHandle {
+    constructor() { this.childId = "ro-class-child" }
+    dispose() { return "disposed" }
+  }
+  const classCtx = {
+    // provider 既无 start / prepareContinuable、continuable 也非 true ⇒ 路由落到 legacy.start
+    subagents: {
+      getProvider: () => ({ name: "spawn", capabilities: { persona: true, toolFilter: true } }),
+      start: async () => new ActivationHandle(),
+    },
+    agents: { get: () => ({ session: { append() {} } }) },
+    get: () => ({ overrideOf: () => "read-only" }),
+  }
+  const classRun = await dispatchSubagent(classCtx, "spawn", {
+    prompt: [{ type: "text", text: "x" }], parent: {}, agentPreset: "thincoder-consult-ro",
+  })
+  assert.equal(classRun instanceof ActivationHandle, true,
+    "评审 #6：非字面量句柄必须**原样返回**（不得被展开成新对象）",)
+  assert.equal(typeof classRun.dispose, "function",
+    "评审 #6：类实例的 dispose 必须还在（展开会静默丢原型方法）")
+  assert.equal("readonlySandbox" in classRun, false,
+    "评审 #6：非字面量句柄宁可不挂读数，也不冒丢 disposer 的风险（fail-safe）")
+
   // 派发接线：只有 agentPreset === 'thincoder-consult-ro' 触发；其它预设 no-op
   const roDispatchAppends = []
   const roDispatchCtx = {

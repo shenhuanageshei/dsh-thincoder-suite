@@ -307,7 +307,7 @@ export function seedReadOnlySandbox(ctx, childId) {
 
 ## §十三 交付与评审落档（批 64）
 
-- **交付面**：`lib/consult-ro-restrict.mjs`（新叶子模块，128 行）· `package.json` exports 子路径 · `cordis.patch.yml` preset 行 · `lib/preset-readonly-guard.mjs`（`CONSULT_READONLY_MODULES` 9→10）· `lib/subagent-dispatch.mjs`（`seedReadOnlySandbox` + 只读预设触发）· `test/consult.test.mjs`（夹具 a–e，顶层用例仍 16 ⇒ 台账计数不变）。
+- **交付面**：`lib/consult-ro-restrict.mjs`（新叶子模块，139 行，as-of 2026-12-13 实测）· `package.json` exports 子路径 · `cordis.patch.yml` preset 行 · `lib/preset-readonly-guard.mjs`（`CONSULT_READONLY_MODULES` 9→10）· `lib/subagent-dispatch.mjs`（`seedReadOnlySandbox` + 只读预设触发）· `test/consult.test.mjs`（夹具 a–e **+ 自审 S1/S2 + 评审 #6 的 legacy.start 夹具**，顶层用例仍 16 ⇒ 台账计数不变）。
 - **实现相对设计的加性补充（已核，非偏离）**：① `inject = ["tools"]`——保证 tools 服务就绪后再 `apply`，避免早期判一次「未收窄」后不再重试；② `apply(ctx, candidates)` 的第二参**只在数组形态时采用**（否则回落默认候选集），防 cordis 传 `{}` 被误判为空名单而静默 no-op。
 - **实跑**（逐档，未跑全量）：consult 16/16 · contract-baseline 11/11 · doc-hygiene 25/25 · test-lifecycle 6/6 · guard-e 25/25 · session-log-evidence 8/8 · release-check 9/9。
 - **未验（如实）**：AC-6（模型面 ⊆/⊇）与 AC-7 的**运行时可用性**仍属 §十 的未验项——需重启 DSH 后按 `docs/2026-12-13-restart-verify-checklist.md` 第 9/10 项取读数。
@@ -345,7 +345,7 @@ export function seedReadOnlySandbox(ctx, childId) {
 | S1 | `deny.length === 0` 分支补 `console.warn`（点明「零交集 ⇒ 未收窄」） | 零交集 ⇒ `false` 且**恰一条**告警、文案含「未收窄」 | 把该 `console.warn` 删掉 ⇒ **红**（实测 `AssertionError: 自审 S1：未收窄必须恰一条告警…实得 []`） |
 | S2 | 先判 `sandboxPolicy` 服务是否可用，缺席给独立文案；回读不符改为「可能是先前的显式覆盖」 | 服务缺席 ⇒ `/服务不可用/` 且**不出现**「覆盖」 | 退回旧 `?? null` 单句写法 ⇒ **红**（实测 `自审 S2：文案必须点明是「服务缺席」…`） |
 
-**评审窗口结论（如实登记）**：批 64 的代码评审**三轮均整段预算零产出**（① 6 档 · ② 6 档 · ③ 2 档），无任何 partial 输出与落盘文件。按父侧止损线**不再开第四次**；替代证据 = 上表七项逐行自审 + 四次行为快检 + 上游形状补核 + 六档 129 条断言（其中 S1/S2 两条腿已用变异证明能红）。**这不等于评审通过**：本批的正确性证据是「父侧自审 + 机械腿」，不是「独立评审」。
+**评审窗口结论（订正 · 2026-12-13）**：第三轮评审 `advisor-dsh-5960b09f27bf4a4c` **最终交付了**（我先按止损线收口，它在之后才落盘）——`VERDICT: FAIL`，1🔴×2 + 🟡 + 🔵×3。其 #1/#2 是**读到中间态**的误报：它在我做变异自证的窗口里读文件（当时 `lib/` 被临时写成变异体），而修复在 `c0783c2` 已落地、`consult` 16/16 绿。**评审 #6 是真发现**：`{ ...handle }` 只复制自有属性，而 `agentPreset` 按 JSDoc **不属于被拦字段、原样透传** ⇒ 外部调用方能在 `legacy.start` 路线手带它，那条路线的句柄是类实例时 `dispose` 会被静默丢掉 —— 已修（非字面量**原样返回**，fail-safe）并补能红的腿。按父侧止损线**不再开第四次**；替代证据 = 上表七项逐行自审 + 四次行为快检 + 上游形状补核 + 六档 129 条断言（其中 S1/S2 两条腿已用变异证明能红）。**这不等于评审通过**：本批的正确性证据是「父侧自审 + 机械腿」，不是「独立评审」。
 
 ## 附录：本轮勘察的关键命令
 
