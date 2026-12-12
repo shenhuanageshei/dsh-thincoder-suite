@@ -74,6 +74,47 @@ test("G-常驻3: CHANGELOG 顶部计数行形态合法（可推导式 `基线 X 
   assert.ok(c.baseline !== null && c.added !== null, "计数行必须写明基线与本批量（可推导性的前提）")
 })
 
+test("G-常驻3b: 计数行**两态定位**（死区优先，回落首节）——与 doc-hygiene 同口径", () => {
+  // ★ 2026-12-13 真机事故：计数行按**死区态**放置（doc-hygiene 认）⇒ 本档只读首节 ⇒ G-常驻3 恒红。
+  //   本腿锁住「两态可读」：任一态单独存在都能取到计数行；两态并存时**死区优先**。
+  const deadOnly = [
+    "# Changelog",
+    "",
+    "**【计数行】**：`node --test` **100/100**（**基线 90 + 本批 10**）。",
+    "",
+    "## [1.2.3] — 2026-01-01",
+    "",
+    "正文无计数行。",
+  ].join("\n")
+  const secOnly = [
+    "# Changelog",
+    "",
+    "## [1.2.3] — 2026-01-01",
+    "",
+    "**【计数行】**：`node --test` **50/50**（**基线 45 + 本批 5**）。",
+  ].join("\n")
+  const both = [
+    "# Changelog",
+    "",
+    "**【计数行】**：`node --test` **7/7**（**基线 5 + 本批 2**）。",
+    "",
+    "## [1.2.3] — 2026-01-01",
+    "",
+    "**【计数行】**：`node --test` **9/9**（**基线 8 + 本批 1**）。",
+  ].join("\n")
+  const d = parseChangelogCountLine(deadOnly)
+  assert.equal(d.actual, 100, "死区态必须能读到计数行：" + JSON.stringify(d))
+  assert.equal(d.source, "dead-zone")
+  const s = parseChangelogCountLine(secOnly)
+  assert.equal(s.actual, 50, "首节态必须能读到计数行（回落不是回归）：" + JSON.stringify(s))
+  assert.equal(s.source, "first-section")
+  const b = parseChangelogCountLine(both)
+  assert.equal(b.actual, 7, "两态并存 ⇒ **死区优先**：" + JSON.stringify(b))
+  // 负控：两态都无 ⇒ 仍是 null（不许恒真）
+  const none = parseChangelogCountLine("# Changelog\n\n## [1.2.3] — 2026-01-01\n\n没有计数行。\n")
+  assert.equal(none.actual, null, "两态都无 ⇒ null（负控）")
+})
+
 test("G-常驻4: 依赖键集合不变（零新增依赖）+ 门的 script 已在位（N-3 / 评审 #9）", () => {
   assert.deepEqual(Object.keys(pkg.dependencies ?? {}), [], "dependencies 键集合必须为空（现状）——加一个键即红")
   assert.deepEqual(Object.keys(pkg.devDependencies ?? {}), [], "devDependencies 键集合必须为空（现状）——加一个键即红")
