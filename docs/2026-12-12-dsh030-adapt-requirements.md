@@ -29,7 +29,7 @@ count-marks: 项|处|条|档
 | 9 | 沙箱模式是**每会话一条 log-only 事件**；`read-only` 只禁写、**读不受限** | `packages/sandbox/sandbox-policy/src/session-mode.ts:53-55` · `docs/subsystems/sandbox.md` |
 | 10 | 子会话在派发时只继承**父会话的显式 override**；调用方**没有**可传的沙箱字段 | `packages/subagent/subagent/src/child-agent.ts:262-275` · `manager.ts:1016-1031`（组合先挂、`sandbox/mode` 后追加） |
 | 11 | 会话可存 SQLite（`<root>/.segments/sessions.sqlite`），但**出厂 profile 仍用 JSONL** | `packages/session/session-persistence-sqlite/README.md` |
-| 12 | 会诊的「模型面证据」是**直读**子会话落盘日志 `session.v4.jsonl.zstd` | `lib/consult.mjs:1011` |
+| 12 | 会诊的「模型面证据」是**直读**子会话落盘日志 `session.v4.jsonl.zstd` | `lib/consult.mjs:1047（as-of 2026-12-13）` |
 | 13 | **`restrict` 的三条语义**（评审 #7 + 本轮复核实测）：① 多条 restriction **取交集**（`packages/core/tools/src/index.ts:263`）；② `allow` 只收**该 scope 继承来的**名字（`docs/subsystems/tools.md:240`；基线版 `@0.2.2-rc.5` 同档 `:157` 明文写 scope-local names fail）；③ **未知名行为两版不对称**——rc.1 只校验 `allow`（`:291`），基线版 `deny` 也校验（`:182`，文案 `unknown global tool`） | `packages/core/tools/src/index.ts`（rc.1）· `git show dsh-v0.2.2-rc.5:` 同档 |
 
 ## §三 功能用户故事
