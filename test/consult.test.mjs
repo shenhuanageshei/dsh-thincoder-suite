@@ -1931,6 +1931,37 @@ test("A29-7 (D-52): 会诊只读白名单对位锁——静态成员集 = 只读
   assert.equal(unreachable.ok, false, "FR-4-e：agents.get 缺 ⇒ ok:false")
   assert.equal(unreachable.reason, "子会话不可达", "FR-4-e：reason = 子会话不可达")
 
+  // ★ 父侧自审 S2（2026-12-13）：「服务缺席」与「被覆盖」是两件事，文案必须可分。
+  //   **变异自证**：把实现改回 `ctx.get("sandboxPolicy")?.overrideOf?.(...) ?? null` 的旧写法
+  //   ⇒ 下面第二条断言（不得出现「覆盖」）必红——旧写法把缺席也说成「可能已被覆盖」。
+  const noPolicy = seedReadOnlySandbox({
+    agents: { get: () => ({ session: { append() {} } }) },
+    get: () => null,
+  }, "x")
+  assert.equal(noPolicy.ok, false, "自审 S2：sandboxPolicy 缺席 ⇒ ok:false（未验，不冒充只读）")
+  assert.match(String(noPolicy.reason), /服务不可用/, "自审 S2：文案必须点明是**服务缺席**（不是被覆盖）")
+  assert.doesNotMatch(String(noPolicy.reason), /覆盖/, "自审 S2：不得把「服务缺席」归因成「已被覆盖」")
+
+  // ★ 父侧自审 S1（2026-12-13）：候选与已注册名零交集 = **未收窄**，必须响亮（设计档 §九）。
+  //   **变异自证**：删掉该分支的 `console.warn` ⇒ 下面第二条断言（恰一条告警）必红。
+  const emptyWarns = []
+  const origEmptyWarn = console.warn
+  let emptyIntersect
+  try {
+    console.warn = (...a) => { emptyWarns.push(a.map(String).join(" ")) }
+    emptyIntersect = applyConsultReadonlyRestrict({
+      tools: {
+        restrict() { throw new Error("零交集时不得调用 restrict") },
+        getAll: () => ["read", "glob", "grep"],
+      },
+    })
+  } finally {
+    console.warn = origEmptyWarn
+  }
+  assert.equal(emptyIntersect, false, "自审 S1：候选 ∩ 已注册名 = ∅ ⇒ 未收窄（false）")
+  assert.equal(emptyWarns.length, 1, "自审 S1：未收窄必须恰一条告警（不许静默），实得 " + JSON.stringify(emptyWarns))
+  assert.match(emptyWarns[0], /零交集|未收窄/, "自审 S1：告警文案必须点明「未收窄」")
+
   // 派发接线：只有 agentPreset === 'thincoder-consult-ro' 触发；其它预设 no-op
   const roDispatchAppends = []
   const roDispatchCtx = {
