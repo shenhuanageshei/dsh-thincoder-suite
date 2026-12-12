@@ -117,6 +117,7 @@ sequenceDiagram
 - 动作：`ctx.agents.get(childId)`（`packages/core/agent/src/index.ts:648`）→ `agent.session.append('sandbox/mode', ...)`（写路径见 `packages/sandbox/sandbox-policy/src/session-mode.ts:53` 的 `setSandboxMode`）→ **回读** `sandboxPolicy.overrideOf(session)`（`packages/sandbox/sandbox-policy/src/index.ts:288`）。
 - 回读不等于 `read-only` ⇒ 记一条降级原因，进 digest 的如实声明段。
 - **顺序依据**：delegation 事件在 `packages/subagent/subagent/src/manager.ts:1016-1031` 的 `setup` 里写入（早于 `startActivation` 返回），我们这条在之后 ⇒ 折叠取最后一条，我们胜。
+- **运行期合法性已核（两版都成立）**：`sandbox/mode` 在 `packages/core/session/src/known-event-types.ts` 的已知事件表里——**基线 `0.2.2-rc.5` 与 `0.3.0-rc.1` 各有一行**（rc.5 第 54 行 / rc.1 第 55 行）⇒ 这是**登记过的事件类型**，不是我们私造的；`Session.append` 的运行期守卫只看「是否 store-owned 且已宣告」，**不校验跨 agent 归属** ⇒ 父侧替子会话追加是合法的。
 - **定位如实**：本层是过渡手段。它能做到「写被沙箱拒」，**做不到**上游判据里「父侧必然可读到拒绝原因」那一条——那一条仍是未验（见 §十）。
 - **判据**：回读相等；负向：把 append 摘掉，回读必须变回父会话的值。
 
