@@ -29,11 +29,14 @@ count-marks: 项|处|条|档
 
 ## 根因
 
-根因分三层，平台层是能力缺口，插件层只是**没有可下令的字段**：
+根因分三层，平台层是能力缺口，插件层只是**没有可声明、可验证的字段**（**注**：作用域级工具收窄 `ctx.tools.restrict({allow})` 是一条**尚未验证**的候选路径，见第 3 条）：
 
 1. **平台契约层**：`SubagentStartRequest`（DSH 0.2.x）**没有** `filePolicy` / `sandbox` 一类可声明子会话文件系统权限的字段；`SubagentCapabilities` 只有 `agentOptions / agentPreset / outputSchema / depthLimit`。可声明的收窄面只有**工具名单**（`toolFilter`）与 **Agent Preset**，两者都作用在**工具可见性**上，而不是文件系统权限。本仓对平台声明的逐字实证记录见 `lib/subagent-dispatch.mjs:23-36`。
 2. **插件侧**：本仓能做的只有「把不认识的字段剥掉」——`lib/subagent-dispatch.mjs:163-170` 的 `activationRequestOf` 是**唯一**的请求整形点：它删除 `label / signal / persona / toolFilter` 并原样透传其余字段。即使调用方今天写下 `filePolicy: "read-only"`，也只能被原样转发（平台不认则忽略），插件侧**没有任何**可下令的强制手段。
-3. **生效面**：PTC 部署下工具面收窄对 `run_code` 内部的文件写入**无效**（模型面 = `[run_code]`），于是「只读」只剩声明价值。这正是 D-60 的结论：**只读声明必须读模型请求头验证，不能用「restrict 未抛错」代替**。
+3. **生效面（本仓如实标注：以下结论**部分未验证**）**：
+
+   - **已验证的一半**：本部署模型可见工具面 = `[run_code]` 单元素（主/子会话 `request/header` 实测）⇒ **请求级** `toolFilter.allow` 白名单即便下发成功也对模型面不可见，不构成只读保证。这正是 D-60 的结论：**只读声明必须读模型请求头验证，不能用「restrict 未抛错」代替**。
+   - **未验证的一半**：**作用域级** `ctx.tools.restrict({ allow })`（注册在子 agent 所在 scope 上，过滤继承来的全局/祖先工具；PTC 包文档原文为「Scoped restrictions determine the generated SDK」）对 `run_code` 内部可调用的工具集**是否生效**，本仓**尚未做过真机探针**——因此本档**不声称它无效**，只记为待验候选路径；是否足以兜住文件写入取决于探针结果（同一夹具只翻转 allow 名单，须一红一绿）。
 
 ## 影响
 
