@@ -311,6 +311,7 @@ export function seedReadOnlySandbox(ctx, childId) {
 - **实现相对设计的加性补充（已核，非偏离）**：① `inject = ["tools"]`——保证 tools 服务就绪后再 `apply`，避免早期判一次「未收窄」后不再重试；② `apply(ctx, candidates)` 的第二参**只在数组形态时采用**（否则回落默认候选集），防 cordis 传 `{}` 被误判为空名单而静默 no-op。
 - **实跑**（逐档，未跑全量）：consult 16/16 · contract-baseline 11/11 · doc-hygiene 25/25 · test-lifecycle 6/6 · guard-e 25/25 · session-log-evidence 8/8 · release-check 9/9。
 - **未验（如实）**：AC-6（模型面 ⊆/⊇）与 AC-7 的**运行时可用性**仍属 §十 的未验项——需重启 DSH 后按 `docs/2026-12-13-restart-verify-checklist.md` 第 9/10 项取读数。
+- **父侧补核（上游源码，2026-12-13）**：FR-4 依赖「派发句柄里拿得到 childId」与「展开句柄不丢方法」两条。实测上游 `manager.ts` 的 `receipt()` 返回的是**对象字面量**（`childId` / `name` / `result` 为 Promise / `dispose` 为箭头函数，**全是自有属性**）⇒ `{ ...receipt, id: childId }` 与 `{ ...handle, readonlySandbox }` 两处展开都**不会丢 `dispose`**。若它是类实例（原型方法），这两处展开会静默丢 disposer——这条就是为此而核的。
 
 ## 附录：本轮勘察的关键命令
 
