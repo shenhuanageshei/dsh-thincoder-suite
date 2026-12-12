@@ -45,8 +45,9 @@ import { CONSULT_READONLY_MODULES, evaluatePresetDrift } from "../lib/preset-rea
 // 读取器复用 consult.mjs 的补导出——设计 §2.6「不得新建模块」）
 import { readChildModelToolSurface, renderModelSurfaceEvidence } from "../lib/eng.mjs"
 import { sessionState, dropSession } from "../lib/state.mjs"
-// 批 37 / 设计档 §二十（S1）：子代理派发单一入口——T-27…T-30 四条腿的受测对象
-import { dispatchSubagent, subagentDispatchAvailable } from "../lib/subagent-dispatch.mjs"
+// 批 37 / 设计档 §二十（S1）：子代理派发单一入口——T-27…T-30 四条腿的受测对象；
+// ★ 批 63（FR-2）：路线解析函数也直接受测（四形状夹具 T-28b）
+import { dispatchSubagent, subagentDispatchAvailable, resolveSubagentRoute } from "../lib/subagent-dispatch.mjs"
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -1437,6 +1438,53 @@ test("A29-7 (D-52): 会诊只读白名单对位锁——静态成员集 = 只读
   assert.equal(subagentDispatchAvailable({ subagents: {} }, "spawn"), false,
     "T-28 谓词自证：空 ctx.subagents 不可派")
 
+  // —— T-28b（批 63 / FR-2 · 设计档 2026-12-12-dsh030-adapt-design.md §五 FR-2 / AC-3）：
+  //   provider 声明面的**四形状**夹具（同一 `getProvider` + `startActivation` 宿主，只翻转 provider）：
+  //   a) 老宿主外部 provider：有 `start` 函数；
+  //   b) 0.2.x 装机形态：有 `prepareContinuable`；
+  //   c) **0.3.0-rc.1 装机形态：只有 `continuable === true`**（上游已删 `prepareContinuable`）；
+  //   d) 三者皆无 ⇒ 仍落「宿主子代理契约断层」（负向：放宽形状不得放宽到 fail-open）。
+  //   **变异自证**：删掉 lib 里的 continuableNew 判据 ⇒ c 两条断言必红（a/b/d 仍绿）。
+  const routeHost = (provider) => ({
+    subagents: {
+      getProvider: () => provider,
+      async startActivation() {
+        return { childId: "shape-child", result: Promise.resolve({ output: [], stopReason: "completed" }), dispose: async () => {} }
+      },
+    },
+  })
+  const startShape = routeHost({ name: "spawn", async start() {} })
+  const continuableOldShape = routeHost({ name: "spawn", async prepareContinuable() { return {} } })
+  const continuableNewShape = routeHost({ name: "spawn", capabilities: { agentPreset: true }, continuable: true })
+  const noShape = routeHost({ name: "spawn" })
+  assert.equal(resolveSubagentRoute(startShape, "spawn").route, "startActivation",
+    "T-28b-a：有 start 函数 ⇒ startActivation（老宿主外部 provider，判据不变）")
+  assert.equal(resolveSubagentRoute(continuableOldShape, "spawn").route, "startActivation",
+    "T-28b-b：有 prepareContinuable ⇒ startActivation（0.2.x 装机形态，判据不变）")
+  assert.equal(resolveSubagentRoute(continuableNewShape, "spawn").route, "startActivation",
+    "T-28b-c：只有 continuable === true ⇒ startActivation（0.3.0-rc.1 形态，本批新增）")
+  assert.equal(subagentDispatchAvailable(continuableNewShape, "spawn"), true,
+    "T-28b-c：能力判据同口径（dispatchable = true）")
+  const newShapeRun = await dispatchSubagent(continuableNewShape, "spawn",
+    { prompt: [{ type: "text", text: "x" }], parent: {} })
+  assert.equal(newShapeRun.id, "shape-child",
+    "T-28b-c：continuable 形态真的派得出去（receipt.childId → run.id）")
+  assert.equal(resolveSubagentRoute(noShape, "spawn").route, null,
+    "T-28b-d：start / prepareContinuable / continuable 三者皆无 ⇒ route=null（fail-closed）")
+  // 回归锁（N-3「原先能派的三条路一条不少」）：裸 provider.start 与老宿主 legacy.start 两条旧路线仍在，
+  // 且 continuable 判据**不会**把老宿主的新形态从 legacy.start 上抢走。
+  assert.equal(
+    resolveSubagentRoute({ subagents: { getProvider: () => ({ name: "spawn", async start() {} }) } }, "spawn").route,
+    "provider.start", "T-28b 回归：宿主无 startActivation / start ⇒ 裸 provider.start 仍在")
+  assert.equal(
+    resolveSubagentRoute({ subagents: { getProvider: () => ({ name: "spawn", continuable: true }), async start() {} } }, "spawn").route,
+    "legacy.start", "T-28b 回归：老宿主（只有 start）上的 continuable 形态仍落 legacy.start")
+  await assert.rejects(
+    () => dispatchSubagent(noShape, "spawn", {}),
+    (e) => /宿主子代理契约断层/.test(String(e.message)) && /continuable/.test(String(e.message)),
+    "T-28b-d：三者皆无仍抛可读断层（文案点名 continuable 不是 true）",
+  )
+
   // —— T-29 ★：consult 在新宿主拿不到只读保证 ⇒ fail-closed（零派发） ——
   const t29Dispatches = []
   const t29Provider = {
@@ -1638,14 +1686,21 @@ test("A29-7 (D-52): 会诊只读白名单对位锁——静态成员集 = 只读
     }
     return 0
   }
+  // ★ 批 63 / FR-1：peer 声明的形态由单 caret 改成**复合范围**（`>=0.2.1-rc.2 <0.4.0`）⇒
+  //   下限取**首个完整版本号**（与 lib/contract-baseline.mjs 的 peerFloorVersion 同口径）。
+  //   只认 `^x.y.z` 会让本腿在声明换代后恒 false（覆盖不到真声明）。
   const floorAtLeast = (range, floor) => {
-    const m = /^\^\s*([0-9A-Za-z.+-]+)$/.exec(String(range).trim())
+    const m = /^(?:\^|~|>=?|<=?)?\s*([0-9][0-9A-Za-z.+-]*)/.exec(String(range).trim())
     if (!m) return false
     const a = parseVer(m[1]), b = parseVer(floor)
     return a !== null && b !== null && cmpVer(a, b) >= 0
   }
   // 比较器自证（四个方向都要对；否则「≥」恒真/恒假都能混过）
   assert.equal(floorAtLeast("^0.2.1-rc.2", "0.2.1-rc.2"), true, "T-37 谓词自证：等于下限 ⇒ 通过")
+  assert.equal(floorAtLeast(">=0.2.1-rc.2 <0.4.0", "0.2.1-rc.2"), true,
+    "T-37 谓词自证：复合范围（批 63 的声明形态）取**下限** ⇒ 通过")
+  assert.equal(floorAtLeast(">=0.2.0-rc.1 <0.4.0", "0.2.1-rc.2"), false,
+    "T-37 谓词自证：复合范围下限低于门槛 ⇒ 不通过（不是恒真）")
   assert.equal(floorAtLeast("^0.2.0-rc.1", "0.2.1-rc.2"), false, "T-37 谓词自证：低于下限 ⇒ 不通过")
   assert.equal(floorAtLeast("^0.2.2", "0.2.1-rc.2"), true, "T-37 谓词自证：更高正式版 ⇒ 通过")
   assert.equal(floorAtLeast("^0.1.7-rc.2", "0.2.1-rc.2"), false, "T-37 谓词自证：老宿主下限 ⇒ 不通过")

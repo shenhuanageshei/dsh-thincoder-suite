@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url"
 import {
   readPlatformVersion, evaluateVersionSentinel, runVersionSentinel, resetVersionSentinelWarnForTests,
   evaluatePlatformSurfaceLocks, LOCK_IDS, REGISTRATION_SURFACE_BASELINE,
-  PLATFORM_VERSION_BASELINE, BASELINE_RECORDED_AT, PEER_FLOOR, VERSION_SOURCES, jobsDirStats,
+  PLATFORM_VERSION_BASELINE, BASELINE_RECORDED_AT, PEER_FLOOR, peerFloorVersion, VERSION_SOURCES, jobsDirStats,
 } from "../lib/contract-baseline.mjs"
 
 const PLUGIN_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..")
@@ -471,6 +471,21 @@ test("基线常量: 版本非空且 recorded-at 为 ISO 日期；来源枚举钉
   const pkgPeer = JSON.parse(readFileSync(join(PLUGIN_DIR, "package.json"), "utf8")).peerDependencies?.["@deepseek-ai/dsh"]
   assert.equal(PEER_FLOOR, pkgPeer,
     "PEER_FLOOR 必须等于 package.json#peerDependencies[\"@deepseek-ai/dsh\"]（实测 " + JSON.stringify(pkgPeer) + "）——两处必须同批改")
+  // ★ 批 63 / FR-1：**复合范围的下限解析夹具**（实现前发现的派生缺陷，设计档 §五 FR-1）。
+  //   旧实现是 normalizeVersionToken(整串 PEER_FLOOR)，只在单 caret 下等于下限；换成复合范围后
+  //   会得到 "0.2.1-rc.2 <0.4.0" 这种**非版本串**，下游 compareVersionTokens 拿它当 prerelease
+  //   比较 ⇒ 对**恰在下限**的 0.2.1-rc.2 误判「低于下限」（A28-2 的反向旧版指引腿会因此变红）。
+  //   **变异自证**：把 peerFloorVersion 改回 normalizeVersionToken(range) ⇒ 本条必红。
+  assert.equal(peerFloorVersion(">=0.2.1-rc.2 <0.4.0"), "0.2.1-rc.2",
+    "复合范围必须取**下限**（首个完整版本号），不得把整串当归一版本")
+  assert.equal(peerFloorVersion(), "0.2.1-rc.2",
+    "缺省参数 = 当前 PEER_FLOOR 的下限 0.2.1-rc.2（与声明范围一致）")
+  assert.match(peerFloorVersion(), /^\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?$/,
+    "下限必须是**纯版本串**（不含范围符/空格）：实测 " + JSON.stringify(peerFloorVersion()))
+  assert.equal(peerFloorVersion("^0.2.1-rc.2"), "0.2.1-rc.2",
+    "单 caret 范围（旧声明形态）仍取同一版本（向后兼容）")
+  assert.equal(peerFloorVersion(">=0.2.2-rc.5"), "0.2.2-rc.5",
+    "自证：下限取自范围本身，不是写死的常量")
   assert.deepEqual([...VERSION_SOURCES], ["ctx.pkg", "profile-manifest", "plugin-manager", "package-json", "unknown"],
     "来源枚举 = 批 31 扩源后的四源 + unknown（顺序即读取链的钉死顺序）")
   assert.deepEqual(REGISTRATION_SURFACE_BASELINE, { toolsRegister: 1, systemPromptSection: 3, textTool: 16 },

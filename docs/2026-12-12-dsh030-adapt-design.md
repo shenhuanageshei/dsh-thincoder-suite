@@ -60,7 +60,8 @@ count-marks: 项|处|条|档
 
 - 改 `package.json#peerDependencies["@deepseek-ai/dsh"]` 为 `>=0.2.1-rc.2 <0.4.0`。
 - 同步 `lib/contract-baseline.mjs` 的 `PEER_FLOOR`（声明副本），其静态互锁腿（`test/contract-baseline.test.mjs`）必须同批改红→绿。
-- **判据**：`semver.satisfies` 对两版本同为真；互锁腿绿。
+- **复合范围的解析修复（实现前发现）**：`lib/contract-baseline.mjs` 的 `peerFloorVersion()` 现在把**整串** `PEER_FLOOR` 归一（`^0.2.1-rc.2` 时代够用）；换成复合范围后它会得到 `"0.2.1-rc.2 <0.4.0"` 这类**非版本串**，下游 `compareVersionTokens` 会拿它当 prerelease 比较 ⇒ 必须改为**取复合范围的下限**（首个完整版本号），并补夹具：对 `">=0.2.1-rc.2 <0.4.0"` 返回 `"0.2.1-rc.2"`。
+- **判据**：`semver.satisfies` 对两版本同为真；`peerFloorVersion()` 取下限正确；互锁腿绿。
 
 ### FR-2 派发不断：provider 声明面双形状
 
@@ -286,6 +287,7 @@ export function seedReadOnlySandbox(ctx, childId) {
 | 7 | `restrict` 未知名行为**分版本**进事实表 | 需求档 §二 · §二-5 ③ |
 | 8 | N-5 的 glob 换点名 · `t-21` 补指代 | 需求档 §四 N-5 · §五 |
 | 9 | FR-6 收窄为「新增一节，不改既有节」 | FR-6 |
+| 注 | **实现前发现**（不在评审版内，已加入 FR-1）：`peerFloorVersion()` 在复合范围下会取到非版本串 ⇒ 必须解析下限 | FR-1 |
 
 ## 附录：本轮勘察的关键命令
 
