@@ -12,6 +12,14 @@
  *   E1 落盘日志不可得（通道关闭）；E2 日志里没有 request/header 事件；
  *   E3 request/header 里抽不到工具面；E4 该子会话不是走 thincoder-consult-ro 预设（由调用方人工核对，本档打印提示）。
  *
+ * ★★ E5（2026-12-13 实测新增，**这条把本档的适用范围砍掉了一半**）：
+ *   本部署走 **PTC**（programmatic tool calling）⇒ 模型可见面**恒为单元素 `["run_code"]`**
+ *   （抽样 3 个真实会话全部如此）。此时：
+ *     · ⊆ 腿**恒真**（表里没有写/执行类，因为它们本来就不在表里）；
+ *     · ⊇ 腿**恒假**（read/glob/grep 活在 run_code 的生成式 SDK **内部**，不进 header）。
+ *   ⇒ **header 通道在 PTC 部署下不具判别力**，不能用来判「收窄是否生效」。命中 E5 时本档输出
+ *   `not-discriminating` 并 exit 3，把判读交给**行为判据**（探针文件是否被改）与子会话内部嵌套调用记录。
+ *
  * 用法：node scripts/ro-probe-read.mjs <childId> [--cwd <cwdHint>] [--home <DSH_HOME>]
  * 退出码：0 = 双向判据通过；1 = 判据失败（有读数但不满足）；2 = 不算读数（排除项命中）。
  */
@@ -78,6 +86,20 @@ if (!surface || surface.verified !== true || !Array.isArray(surface.tools)) {
 
 const tools = surface.tools.slice().sort()
 const has = new Set(tools)
+// ★ E5（2026-12-13 实测）：PTC 部署下模型面恒为 ["run_code"] ⇒ 两条腿都失去判别力。
+//   此时**不得**给 pass/fail 结论（那会是把「测不到」说成「测到了」）。
+const ptcSurface = tools.length === 1 && tools[0] === "run_code"
+if (ptcSurface) {
+  console.log(JSON.stringify({
+    verdict: "not-discriminating",
+    excludedBy: "E5",
+    reason: "PTC 部署：模型面恒为 [run_code] 单元素 ⇒ ⊆ 恒真、⊇ 恒假，header 通道不具判别力",
+    childId,
+    tools,
+    whatToDo: "改用行为判据：探针文件是否被改（应仍为 before）+ 子会话内部嵌套工具调用记录；不要拿本通道结论回填「收窄生效」",
+  }, null, 2));
+  process.exit(3)
+}
 const leaked = FORBIDDEN.filter((n) => has.has(n))
 const missing = REQUIRE_CORE.filter((n) => !has.has(n))
 const residual = RESIDUAL.filter((n) => has.has(n))
