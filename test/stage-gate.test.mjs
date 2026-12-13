@@ -142,14 +142,17 @@ test("T-SG4 (AC-11 / 锚 N5): 每个成功交付返回点各调一次 stageGateN
   // lib/child-process.mjs（killTree 的 taskkill 回落：未注入 spawn 时用真 spawn，与 codex 原实现
   // 逐字同义；抽模块不改行为）。新基线 = 6；再新增执行面（计数 > 6）仍会红（锁的判别力不降，
   // 只随设计变更换基线）。
-  // 批 58 再换基线 6 → 7：隔离副本的 **Git 清单**读面（`tryGitManifest` → `makeGitRunner`，异步
-  // `execFile("git", …)`；设计档 2026-12-09-config-safety §四 D2「Git 仓优先清单驱动真拷贝」与
-  // 2026-12-04-antigravity-runner §8.1「git 腿用异步 execFile」）落在 lib/antigravity-adapter.mjs
-  // ⇒ 该模块 1 → 2 处（另一处仍是 agy 子进程）、总数 6 → 7。新增执行面须登记理由；锁的判别力
-  // 不降：再新增（计数 > 7）仍会红。
+  // 批 58 的隔离副本 **Git 清单**读面（`tryGitManifest` → `makeGitRunner` 异步 `execFile`；设计档
+  // 2026-12-09-config-safety §四 D2 / 2026-12-04-antigravity-runner §8.1）与既有 agy 子进程**共用**
+  // lib/antigravity-adapter.mjs 的同一条 import ⇒ 导入面不因它变化。
+  // ★ 2026-12-13 评审 #4 订正计数口径：原锁统计 `child_process` 的**字面出现次数**——该档 :1011
+  //   的**注释**（「缺省 = node:child_process.execFile」）被算成一处 ⇒ 基线虚高为 7，且无害的注释
+  //   清理会让 7→6 假红。现口径 = **`node:child_process` 导入语句**计数（`from …` / `require(…)`），
+  //   基线 6 档；新增执行面（新档 import，或把既有用法搬进新档）仍会红。历史行里的 1/2/3/6 是
+  //   旧口径（字面出现次数）下的沿革，不按新口径重算。
   const hits = readdirSync(LIB_DIR).filter((f) => f.endsWith(".mjs"))
-    .reduce((n, f) => n + (readFileSync(join(LIB_DIR, f), "utf8").match(/child_process/g) ?? []).length, 0)
-  assert.equal(hits, 7, "`lib/**` 的子进程调用点计数 = 7（codex 适配器 + lib/host-check.mjs 宿主验收 D48-2 + lib/system-proxy.mjs 系统代理读取 + lib/antigravity-adapter.mjs 的 2 处〔agy 子进程 + 隔离清单 git 腿〕 + lib/workspace-fingerprint.mjs + lib/child-process.mjs，批 58 新基线）——实测 " + hits)
+    .reduce((n, f) => n + (readFileSync(join(LIB_DIR, f), "utf8").match(/(?:from\s+|require\()\s*["']node:child_process["']/g) ?? []).length, 0)
+  assert.equal(hits, 6, "`lib/**` 的 node:child_process 导入语句 = 6 档（antigravity-adapter · child-process · codex-adapter · host-check · system-proxy · workspace-fingerprint）——实测 " + hits)
 })
 
 // ————————————— ③ 端到端：横幅前置 + 报告正文一字不改 + 失败路径反向 —————————————

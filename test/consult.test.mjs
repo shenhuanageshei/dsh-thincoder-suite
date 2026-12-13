@@ -20,9 +20,9 @@
 // 假 subagents 忠实复刻 dsh-subagent-in-process-driver 的取消语义：request.signal abort →
 // 子代理被取消（stopReason "aborted"）；否则 delayMs 后以 reply 完成。零真实 LLM 调用。
 process.env.DSH_HOME = ""
-import { test } from "node:test"
+import { after, test } from "node:test"
 import assert from "node:assert/strict"
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -115,13 +115,30 @@ function makeJobs() {
 /** deps stub：ctx.subagents 假服务 + 假 jobs 服务 + 会话级 state（真实 sessionState 形状）。
  *  `services`：额外宿主服务（批 39 的 `agentPresets` 假注册表就由此注入；缺省 ⇒ 一律 null，
  *  与「服务缺席」同义——这正是 T-29/T-38 的负向夹具）。 */
+/** 2026-12-13 评审 #6：本档每次 makeDeps 都建两个临时目录；cleanup 必须同批回收，
+ *  否则全套一次在 OS temp 残留数百个目录（仓内零残留纪律的 OS 面漏网）。键 = sessionId。 */
+const TEMP_DIRS = new Map()
+
+/** 评审 #6 兜底：本档所有临时目录统一登记，文件级 after 回收（覆盖 cleanup 未触达的夹具与漏调路径）。 */
+const ALL_TEMP = new Set()
+function mkTmp(prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  ALL_TEMP.add(dir)
+  return dir
+}
+after(() => {
+  for (const dir of ALL_TEMP) { try { rmSync(dir, { recursive: true, force: true }) } catch { /* 已清理 */ } }
+  ALL_TEMP.clear()
+})
+
 function makeDeps({ subagents, signal, config = {}, noJobs = false, services = null } = {}) {
   const sessionId = "consult-test-" + (++seq)
   const state = sessionState(sessionId)
   const j = makeJobs()
   // 批 15：纪要档与台账都写盘 ⇒ 落点必须在临时目录（不得污染仓库 docs/ 与真实 DSH_HOME）
-  const cwd = mkdtempSync(join(tmpdir(), "consult-cwd-"))
-  const dshHome = mkdtempSync(join(tmpdir(), "consult-home-"))
+  const cwd = mkTmp("consult-cwd-")
+  const dshHome = mkTmp("consult-home-")
+  TEMP_DIRS.set(sessionId, [cwd, dshHome])
   return {
     sessionId,
     state,
@@ -149,7 +166,16 @@ function makeDeps({ subagents, signal, config = {}, noJobs = false, services = n
   }
 }
 
-const cleanup = (sessionId, state) => { cleanupConsultSessions(state); dropSession(sessionId, (s) => cleanupConsultSessions(s)) }
+const cleanup = (sessionId, state) => {
+  cleanupConsultSessions(state)
+  dropSession(sessionId, (s) => cleanupConsultSessions(s))
+  // 评审 #6：临时目录同批回收（原实现只清会话状态）。
+  const dirs = TEMP_DIRS.get(sessionId)
+  if (dirs) {
+    TEMP_DIRS.delete(sessionId)
+    for (const dir of dirs) { try { rmSync(dir, { recursive: true, force: true }) } catch { /* 已清理 */ } }
+  }
+}
 
 /**
  * 批 15（FR-2）：`checkConsultSession` 与其 `waiters` 机制已随投递改造退役 ⇒
@@ -634,8 +660,8 @@ async function b15GhostOrphanChecks() {
     tools: { register: (t) => { registeredTools.push(t); return () => { } } },
     get: (n) => (n === "jobs" ? jobsService : null),
   }
-  const dshHome = mkdtempSync(join(tmpdir(), "consult-home-"))
-  const cwd = mkdtempSync(join(tmpdir(), "consult-cwd-"))
+  const dshHome = mkTmp("consult-home-")
+  const cwd = mkTmp("consult-cwd-")
   const prevHome = process.env.DSH_HOME
   process.env.DSH_HOME = dshHome // 生产路径的台账落点由 env 解析（index.mjs 的 deps 无 dshHome 注入缝）
   const sessionId = "consult-ghost-" + (++seq)
@@ -994,7 +1020,7 @@ async function b30InjectionAndDiagnosticsChecks() {
 
   // ——— ⑥ A30-9 ③ codex 行：`env.diagnostics`（exit code / stderr）**一并显示**，不再只显示 userMessage ———
   {
-    const codexCwd = mkdtempSync(join(tmpdir(), "consult-codex-home-"))
+    const codexCwd = mkTmp("consult-codex-home-")
     writeFileSync(join(codexCwd, "models_cache.json"), JSON.stringify({
       models: [{ slug: "gpt-a30-9", display_name: "gpt-a30-9", supported_reasoning_levels: [{ effort: "low" }, { effort: "medium" }], default_reasoning_level: "low", visibility: "list", context_window: 128000 }],
     }), "utf8")
@@ -1024,7 +1050,7 @@ async function b30InjectionAndDiagnosticsChecks() {
 
   // ——— ⑦ 模型**不在目录内** ⇒ 该行不派发、digest 点名；同池的 dsh 行照常结算（不连坐） ———
   {
-    const codexHome = mkdtempSync(join(tmpdir(), "consult-pf-a-"))
+    const codexHome = mkTmp("consult-pf-a-")
     writeFileSync(join(codexHome, "models_cache.json"), JSON.stringify({
       models: [{ slug: "gpt-in-catalog", supported_reasoning_levels: [{ effort: "low" }] }],
     }), "utf8")
@@ -1060,7 +1086,7 @@ async function b30InjectionAndDiagnosticsChecks() {
   //   （那是既有回落链的职责，由 codex-runner 测试档的两条回落腿钉住）；只有「连回落都做不到 ⇒
   //   只能把一个已知不被支持的值原样送给 codex」才是配置性必败。
   {
-    const codexHome = mkdtempSync(join(tmpdir(), "consult-pf-b-"))
+    const codexHome = mkTmp("consult-pf-b-")
     writeFileSync(join(codexHome, "models_cache.json"), JSON.stringify({
       // 该模型只声明一个**插件梯子不认识的**档 ⇒ 解析器无法映射 ⇒ 只能原样透传（必败形态）
       models: [{ slug: "gpt-eff-offladder", supported_reasoning_levels: [{ effort: "minimal" }] }],
@@ -1086,7 +1112,7 @@ async function b30InjectionAndDiagnosticsChecks() {
 
   // ——— ⑨ 诚实降级：**目录不可得** ⇒ 不拦（fail-open，退回既有行为）+ 响亮 note（绝不假装拦住） ———
   {
-    const codexHome = mkdtempSync(join(tmpdir(), "consult-pf-c-")) // 空目录：无 models_cache.json ⇒ 目录不可得
+    const codexHome = mkTmp("consult-pf-c-") // 空目录：无 models_cache.json ⇒ 目录不可得
     const log = []
     const h = makeDeps({
       subagents: makeSubagents({ delayMs: 10, reply: "unused" }),
@@ -1114,7 +1140,7 @@ async function b30InjectionAndDiagnosticsChecks() {
   // 这条腿防的是「收窄过头」：model [low,high] + 请求 medium ⇒ 解析器回落 high ⇒ 预检**放行** ⇒
   // 该行照常 exec（与 codex-runner 测试档的两条回落腿同一语义——本批不得把既有回落地判死）。
   {
-    const codexHome = mkdtempSync(join(tmpdir(), "consult-pf-d-"))
+    const codexHome = mkTmp("consult-pf-d-")
     writeFileSync(join(codexHome, "models_cache.json"), JSON.stringify({
       models: [{ slug: "gpt-mappable", supported_reasoning_levels: [{ effort: "low" }, { effort: "high" }] }],
     }), "utf8")
@@ -1191,8 +1217,8 @@ async function b30PermissionSurfaceChecks() {
 
   const zstdOk = typeof nodeZlib.zstdCompressSync === "function" && typeof nodeZlib.zstdDecompressSync === "function"
   const childId = "a30-10-child-" + (++seq)
-  const cwd = mkdtempSync(join(tmpdir(), "consult-a30-10-cwd-"))
-  const home = mkdtempSync(join(tmpdir(), "consult-a30-10-home-"))
+  const cwd = mkTmp("consult-a30-10-cwd-")
+  const home = mkTmp("consult-a30-10-home-")
   const agent = { session: { id: "a30-10-parent", header: { cwd } } }
   const run = { id: childId, localAgent: { session: { id: childId, header: { cwd } } } }
   const dir = join(home, "sessions", projectKeySlug(cwd), childId)
@@ -1882,6 +1908,18 @@ test("A29-7 (D-52): 会诊只读白名单对位锁——静态成员集 = 只读
   for (const ro of ["read", "glob", "grep"]) {
     assert.equal(normalCalls[0].deny.includes(ro), false,
       "FR-3-d：" + ro + " 是本预设 scope-local 读工具，基线版会整次拒绝它")
+  }
+
+  // —— d2) 第二参**非数组** ⇒ 回落默认候选集（设计档 §十三 交付面 ②：cordis 把行 config 当第二参，
+  //        无 config 时是 `{}`；若误当空名单会静默 no-op——这条腿钉住回退分支）——
+  for (const second of [{}, "x"]) {
+    const fallbackCalls = []
+    const fallbackCtx = { tools: { getAll: () => ["bash", "write", "read"], restrict: (filter) => fallbackCalls.push(filter) } }
+    assert.equal(applyConsultReadonlyRestrict(fallbackCtx, second), true,
+      "FR-3-d2：非数组第二参 " + JSON.stringify(second) + " 必须回落默认候选集（不得被当成空名单）")
+    assert.equal(fallbackCalls.length, 1, "FR-3-d2：恰好一次 restrict")
+    assert.deepEqual([...fallbackCalls[0].deny].sort(), ["bash", "write"],
+      "FR-3-d2：默认候选集 ∩ 运行时名 = bash / write（read 不入名单）")
   }
   // 两版两个取名方法：只有 definitions 时同样可用（对象 / 字符串两种声明形状）
   let usedReader = null
