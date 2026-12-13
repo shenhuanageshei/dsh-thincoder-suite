@@ -4,6 +4,29 @@
 
 **【计数行】**：`node --test` **925/925**（**基线 911 + 本批 14**）——本批为 0.3.0-rc.1 适配收口：全量 `node --test` 连跑两次均 925/925、exit 0（**实测，不再推算**）；Windows 工作树另有既存 CRLF 豁免。
 
+## [0.43.39] — 2026-12-13 · DSH 0.3.0-rc.1 适配批次收口
+
+> **一句话（人话）**：把插件搬上 **DSH 0.3.0-rc.1**：合上上游主线、修好设置页/看板的 **HTTP 信任栅栏**（宿主已把授权前移到路由准入，`connection.requestRejection` 已移除），全量 **925/925** 连跑两次绿。
+
+**装配与契约（0.3.0-rc.1 真机）**
+
+- `platformVersion = 0.3.0-rc.1`（来源 plugin-manager）；`contractWatch` **十条锁全绿**；工具面与子代理派发（consult **2/2** · escalate **1/1**）实测可用。
+- 只读两层（consult 子会话 **118** 工具 / `sandbox=delegation`）**如实判未达标**，回传档 §四 记录（AC-6/AC-7 未通过）——本版**不宣称**收窄生效。
+
+**修复**
+
+- **信任栅栏**：0.3.0 的 `WebServer` 在路由准入完成授权并把已鉴权 `peer` 交给 handler（`WebRoute.auth` 缺省 `required`），`connection.requestRejection` 已不存在；handler 改为「`peer` 对象在场 ⇒ 宿主已放行；否则回退旧 `requestRejection`；皆无或契约外 ⇒ 503 fail-closed」，ps8 锁同批改序。
+- **测试收口**：7 条红全部转绿（EOL 归一化读取、批 58 载荷锁、child_process 基线）；`AG-23` 的 50ms 竞态夹具改为永不返回的 `opendir`（确定性 deadline），全量 **925/925** 连跑两次 exit 0。
+- **端点矩阵完备性**：`D-39g` 补 `GET /antigravity/models`（10 → 11），并加「矩阵长度 == `makeApiHandler` 分支数」的机械断言，防再次漂移。
+
+**兼容与工具面**
+
+- `peerDependencies` 放宽为 `@deepseek-ai/dsh >=0.2.1-rc.2 <0.4.0`（0.3.0-rc.1 不再被平台版本闸拒载）；`cordis >=4.0.0-rc.7 <5.0.0`。
+- 新增只读探针器 `scripts/ro-probe-read.mjs`（AC-6 双向判据的机械出口）· 升级验收清单 [`docs/2026-12-13-restart-verify-checklist.md`](docs/2026-12-13-restart-verify-checklist.md) · 换版面复核 [`docs/2026-12-13-dsh030-surface-review.md`](docs/2026-12-13-dsh030-surface-review.md) · 交接页 [`docs/2026-12-13-handoff-0.3.0-rc1.md`](docs/2026-12-13-handoff-0.3.0-rc1.md)。
+
+**文档**：回传档 [`docs/2026-12-13-receipt-0.3.0-rc.1.md`](docs/2026-12-13-receipt-0.3.0-rc.1.md)（§九 信任栅栏 · §十 侧栏看板）· `docs/2026-12-12-dsh030-adapt-design.md` 与验收清单同步。
+
+**外部依赖（不在本仓）**：侧栏看板依赖 `dsh-better-sidebar@0.34.0`——0.33.0 属 0.2.x 线，`@deepseek-ai/dsh-session/surface` 在 0.3.0 已移除 ⇒ 整条插件不激活、客户端半边不注入；本次已在桌面 profile 升级到 0.34.0 并实测。
 ## [0.43.38] — 2026-12-12 · 批 61 补丁：只读需求档措辞更正
 
 > **一句话（人话）**：把上游档里一句**没验过**的否定断言（「作用域级工具收窄对 `run_code` 内部写入无效」）改成「**尚未验证，记为待验候选路径**」。核心论证与结论一字未动。
