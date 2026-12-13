@@ -1308,8 +1308,13 @@ test("D-39f: 放行 ⇒ 原行为零回归；且栅栏收到的是**原始 req �
   // 反证：peer 缺席 + 无 connection ⇒ 仍 503（不是「一律放行」）
   const neither = await hit(makeApiHandler({ get: () => undefined }, { baseConfig: {} }), "GET", CONFIG_API_PREFIX + "/config")
   assert.equal(neither.status, 503, "peer 与 connection 皆无 ⇒ 仍 fail-closed")
-  // 反证 2（评审 #4）：第三参不是对象（标量/布尔）⇒ 不得当成「宿主已放行」
-  for (const scalar of [true, "peer", 42]) {
+  // 优先序（二轮评审 #3）：peer 在场时**不再问 connection**——即使它会回 403，也必须放行。
+  //   没有这条行为腿，优先序只由 ps8 的源码文本锁保证（挪顺序会红，但语义无直接断言）。
+  const peerWins = await hit(makeApiHandler(fenceCtx(403), { baseConfig: {} }), "GET", CONFIG_API_PREFIX + "/config", undefined, { id: "peer-2" })
+  assert.equal(peerWins.status, 200, "peer 优先：宿主已准入 ⇒ 插件不二次拒绝（即使 connection 会回 403）")
+  // 反证 2（评审 #4 / 二轮 #2）：第三参不是「宿主交来的 PeerScope」⇒ 不得当成已放行
+  //   （标量 / 布尔 / 数组；数组也是 object，故判据带 !Array.isArray）。
+  for (const scalar of [true, "peer", 42, []]) {
     const bad = await hit(makeApiHandler({ get: () => undefined }, { baseConfig: {} }), "GET", CONFIG_API_PREFIX + "/config", undefined, scalar)
     assert.equal(bad.status, 503, "标量第三参 " + JSON.stringify(scalar) + " ⇒ 仍 503（不得静默开门）")
   }
