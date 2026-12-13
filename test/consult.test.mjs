@@ -1922,12 +1922,14 @@ test("A29-7 (D-52): 会诊只读白名单对位锁——静态成员集 = 只读
   const b67EmptyWarns = []
   const b67OrigWarn = console.warn
   let b67EmptyResult
+  const b67RegistrationsBefore = b67v030.restricts.length
   try {
     console.warn = (...a) => { b67EmptyWarns.push(a.map(String).join(" ")) }
     b67EmptyResult = applyConsultReadonlyRestrict(b67v030Ctx, [])
   } finally { console.warn = b67OrigWarn }
   assert.equal(b67EmptyResult, false, "AC-67-8：空名单 ⇒ 显式 false（不是静默 no-op）")
-  assert.equal(b67v030.restricts.length, 1, "AC-67-8：空名单时零注册（不得再调 restrict）")
+  assert.equal(b67v030.restricts.length, b67RegistrationsBefore,
+    "AC-67-8：空名单时零注册（不新增任何 restrict 调用）")
   assert.equal(b67EmptyWarns.length, 1, "AC-67-8：空名单必须恰一条告警：" + JSON.stringify(b67EmptyWarns))
   assert.match(b67EmptyWarns[0], /只读收窄未生效/, "AC-67-8：告警必须点名「只读收窄未生效」：" + b67EmptyWarns[0])
 
