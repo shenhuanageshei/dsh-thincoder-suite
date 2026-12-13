@@ -10,7 +10,7 @@ count-marks: 项|处|条|档
 ## §一 总体目标
 
 1. **让只读会诊连 CUA 工具也看不到**：`cua_run_code` 是 agent 作用域注入、名单遮蔽不了（批 67 真机实证）⇒ 用**本机配置绕过**把它换成可遮蔽的全局 raw `cua`；
-2. **免责声明与实测一致**：现在的声明说「本部署无法保证只读（平台面无法收窄）」「实测 [run_code] 单元素」——与真机读数（118 → 38、102 名挡住）不符，按两态纪律用证据改写；
+2. **免责声明与实测一致**：现在的声明说「本部署无法保证只读（平台面无法收窄）」「实测 [run_code] 单元素」——与真机读数（118 → 37、102 名挡住）不符，按两态纪律用证据改写；
 3. **版本基线上调到 `0.3.0-rc.1`**：十条契约锁已在 0.3.0 上全绿，但「验证基线」还是 `0.2.2-rc.5` ⇒ 每次启动打一条告警；
 4. **SQLite 部署下证据面不瞎**：批 65 的检测叶子模块已写好（8/8 绿）、接线未做 ⇒ 接进 `lib/consult.mjs` 的读档点。
 
@@ -19,7 +19,7 @@ count-marks: 项|处|条|档
 | # | 事实 | 来源 |
 |---|---|---|
 | 1 | CUA 工具**按 agent 作用域**注入：`createScope(agent.ctx, agent)` + `scope.tools.include(...)`；配置 `agentPreset`（默认 `ptc`）决定「该预设拿 raw `cua`、其余 agent 拿 `cua_run_code`」 | DSH 源码 `packages/experimental/cua/src/tool-registration.ts:116-169` · `src/config.ts:45` |
-| 2 | `cua_run_code` 已进禁止名单（103 条）但真机仍可见；另一 102 名全挡住（118 → 38） | 回传档 §四-5 · 批 67 设计 §十二-4 |
+| 2 | `cua_run_code` 已进禁止名单（103 条）但真机仍可见；另一 102 名全挡住（批 67 时点 118 → 38；批 68 终验 37） | 回传档 §四-5 · 批 67 设计 §十二-4 |
 | 3 | `agentPreset: false` ⇒ raw `cua` 注册在 **provider 上下文（全局）** ⇒ 可被 preset scope restriction 遮蔽（名单里已有 `cua`） | `tool-registration.ts:116` |
 | 4 | 免责声明仍写「本部署无法保证只读（平台面无法收窄）」「实测 = [run_code] 单元素 ⇒ 残余绕行口在场」 | `lib/consult.mjs:1472-1475` |
 | 5 | 版本基线 `PLATFORM_VERSION_BASELINE` 仍是 `0.2.2-rc.5`（批 47 记录）；0.3.0-rc.1 上十锁实测全绿 | `lib/contract-baseline.mjs:49-57` · `contractWatch` 读数 |

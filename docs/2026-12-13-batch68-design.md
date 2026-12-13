@@ -15,7 +15,7 @@ count-marks: 项|处|条|档
 ## §二 问题（逐条证据）
 
 1. **CUA 遮不住**：`packages/experimental/cua/src/tool-registration.ts:116`（`agentPreset === false` ⇒ raw `cua` 注册在 provider 上下文）· `:123-141`（其余 agent 在 `createScope(agent.ctx, agent)` 里 `include` PTC 注册表）· `:165-169`（注册表名 `cua_run_code`）· `src/config.ts:45`（`agentPreset` 默认 `ptc`）。真机：consult #5 探针 `verdict: fail`，`leaked: [cua_run_code]`。
-2. **免责声明过时**：`lib/consult.mjs:1472-1475` 仍写「本部署无法保证只读（平台面无法收窄）」「实测 = [run_code] 单元素」。
+2. **免责声明过时**：`lib/consult.mjs:1546-1551`（as-of 2026-12-13；批 68 落点）此前仍写「本部署无法保证只读（平台面无法收窄）」「实测 = [run_code] 单元素」。
 3. **基线过时**：`lib/contract-baseline.mjs:49-57` 仍是 `0.2.2-rc.5`（批 47 记录）；0.3.0-rc.1 上十锁实测全绿 ⇒ 每次启动多一条告警，且 `contractWatch` 描述与现状不符（文档卫生第 5 条）。
 4. **SQLite 证据面**：批 65 §九 已给接线点；`lib/session-log-evidence.mjs` 已导出 `detectPersistenceKind` / `evidenceOf` / `locateChildSessionLog` / `readModelSurface`（8/8 绿）。
 
@@ -57,9 +57,9 @@ count-marks: 项|处|条|档
 
 ### FR-68-2 免责声明改写（`lib/consult.mjs`）
 
-把 `CONSULT_READONLY_DISCLAIMER`（`:1472-1475`）改为「批 67/68 真机读数」版本，必须包含：
+把 `CONSULT_READONLY_DISCLAIMER`（现址 `:1546-1551`）改为「批 67/68 真机读数」版本，必须包含：
 
-- 工具面已收窄：**118 → 38**（禁止名单 **102 名挡住**；`read`/`glob`/`grep` 保留）；
+- 工具面已收窄：**118 → 37**（禁止名单 **102 名实际生效**；`read`/`glob`/`grep` 保留）；
 - 声明以「**批 67/68 真机读数**」标明来源（AC-68-3 的机械腿锁该标记）；
 - **沙箱仍 `danger-full-access`** ⇒ 只读是**工具面级**收窄，不是沙箱级强保证；
 - CUA 的处置：`cua_run_code` 名单遮不住（agent 作用域包含项）⇒ 本机用配置绕过（raw `cua` 全局 + 名单含 `cua`）；
@@ -122,7 +122,7 @@ function readChildEvidence(deps, childId, cwd) {
 |---|---|---|---|
 | 1 | **AC-68-1** CUA 不可见 | T3 | 重启后 consult #6 探针：`cua` 与 `cua_run_code` 都不在工具面；`read`/`glob`/`grep` 仍在；夹具未变 |
 | 2 | **AC-68-2** 主会话不受影响 | T3 | 重启后父侧三读数：① `plugin_manager` 读 `cua-windows` 行 config = `agentPreset:false`；② 主会话自身工具声明里 `cua` **仍在场**（读声明，**不实际调用** CUA）；③ consult 子会话工具面无 CUA（与 AC-68-1 同一份读数） |
-| 3 | **AC-68-3** 声明与实测一致 | T2 | `grep` 断言：含「118 → 38」「102」「**批 67/68**」；不含「[run_code] 单元素」 |
+| 3 | **AC-68-3** 声明与实测一致 | T2 | `grep` 断言：含「118 → 37」「102」「**批 67/68**」；不含「[run_code] 单元素」 |
 | 4 | **AC-68-4** 基线 = 0.3.0-rc.1 | T1 | 常量断言 + 哨兵静默腿 + `contractWatch` 描述含新值 |
 | 5 | **AC-68-5** SQLite 三态 | T2 | sqlite ⇒ reason 含「未验」；unknown ⇒ reason 含「未验」；jsonl ⇒ 与现状逐字一致 |
 | 6 | **AC-68-6** 零回归 | T1 | 全量 `node --test` 绿；三文档闸 41/41 |
@@ -140,7 +140,7 @@ function readChildEvidence(deps, childId, cwd) {
 | # | 锚 | 检索目标 | 期望 |
 |---|---|---|---|
 | 1 | `A68-1` | `lib/contract-baseline.mjs` 的 `PLATFORM_VERSION_BASELINE` | `0.3.0-rc.1` |
-| 2 | `A68-2` | `lib/consult.mjs` 的 `CONSULT_READONLY_DISCLAIMER` | 含「118 → 38」与「danger-full-access」 |
+| 2 | `A68-2` | `lib/consult.mjs` 的 `CONSULT_READONLY_DISCLAIMER` | 含「118 → 37」与「danger-full-access」 |
 | 3 | `A68-3` | `lib/consult.mjs` 的 `evidenceOf` 调用（接线点） | 恰一处 |
 
 ## §九 边界与失败方向
@@ -156,6 +156,7 @@ function readChildEvidence(deps, childId, cwd) {
 |---|---|
 | `~/.dsh/profiles/desktop/cordis.patch.yml`（仓外） | FR-68-1 两条 patch（父侧部署步骤） |
 | `lib/consult.mjs` | FR-68-2 声明 + FR-68-4 证据面接线 |
+| `lib/eng.mjs` | 跨档同源句同改（`renderModelSurfaceEvidence` 未验分支）+ `childFailureForensics` 的 `readChildTurnEndReason` 契约外溢（sqlite/unknown ⇒ 「未验」）——评审 #3 补登 |
 | `lib/contract-baseline.mjs` | FR-68-3 常量与证据文本 |
 | `lib/index.mjs` | FR-68-3 `contractWatch` 工具描述 |
 | `test/consult.test.mjs` | FR-68-2 文案腿 + FR-68-4 三态腿（并入既有块） |
@@ -174,7 +175,7 @@ function readChildEvidence(deps, childId, cwd) {
 
 stage 1 的「重启」由用户执行（本仓纪律：agent 不重启 DSH）；其余 stage 由 eng_coder 实施，父侧验收。
 
-- **stage 2 的前置**：CUA 处置句（「本机用配置绕过」）**只在 stage 1 探针绿后写入**；stage 1 红 ⇒ 按 N-2 两态纪律删掉该句，只保留已有证据（118 → 38 与沙箱读数）。
+- **stage 2 的前置**：CUA 处置句（「本机用配置绕过」）**只在 stage 1 探针绿后写入**；stage 1 红 ⇒ 按 N-2 两态纪律删掉该句，只保留已有证据（118 → 37 与沙箱读数）。
 
 ## §十二 未解之谜 / 已知限制
 

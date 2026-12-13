@@ -164,6 +164,23 @@
 | [consult-minutes/2026-11-19-consult-175-minutes.md](consult-minutes/2026-11-19-consult-175-minutes.md) | 2026-11-19 | **会诊 `#175` 纪要（0/4）**：升级 rc.5 后首次暴露子代理派发契约漂移 |
 | [2026-10-22-forced-settle-design.md](2026-10-22-forced-settle-design.md) | 2026-10-22 | **看门狗硬结算 · 设计**：新增叶子模块 `lib/settle-deadline.mjs`（宽限 60s，未武装永不决议）· 五个等待点改 `Promise.race` · 六个既有中止回调各武装一次 · 幂等闩与「先到者赢」· 不新增中止写点 · 强制路径不 await dispose · `forced` 加性账本字段；D1…D6 含被否决备选 · AC-1…AC-12 · 锚 A-1…A-4 · 图 1 状态机 / 图 2 时序 |
 
+## 部署（批 68 · FR-68-1：只读会诊的 CUA 绕过）
+
+> 这一条**不随仓走**：换机器要在该机的 `~/.dsh/profiles/<profile>/cordis.patch.yml` 末尾补上；回滚 = 删掉这两条。
+
+```yaml
+- id: cua-windows
+  name: "@deepseek-ai/dsh-cua-windows"
+  config:
+    agentPreset: false
+- id: cua-macos
+  name: "@deepseek-ai/dsh-cua-macos"
+  config:
+    agentPreset: false
+```
+
+效果与理由见 [2026-12-13-batch68-design.md](2026-12-13-batch68-design.md) FR-68-1：CUA 默认按 **agent 作用域**注入 `cua_run_code`（名单遮不住）；改成全局 raw `cua` 后即可被只读预设的名单遮蔽 ⇒ 只读会诊子会话一个 CUA 工具都看不到。
+
 ## 交接
 
 - [2026-10-16-anti-drift-handoff.md](2026-10-16-anti-drift-handoff.md) — **批 34（长任务防漂）收口交接档**：接手者第一小时该做什么（§8 操作序 + 两条实测可用的诊断命令）、13 条验收里**哪 4 条已实证 / 哪 9 条未执行及原因**（§6）、以及**动手前的三条风险**（§4/§7：并发会话、未提交热修、跨仓项需授权）。**插件可用性存疑时先读 §2 问题 1**（「模块被 import」≠「apply 被调用」）。

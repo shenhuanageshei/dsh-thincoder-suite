@@ -48,7 +48,7 @@ import { SQLITE_EVIDENCE_REASON, UNKNOWN_EVIDENCE_REASON } from "../lib/session-
 import { CONSULT_READONLY_MODULES, evaluatePresetDrift } from "../lib/preset-readonly-guard.mjs"
 // 批 30 / US-6（D30-6 · 锚 A30-10/A30-12）：**模型面**证据的捕获与成文（eng.mjs 侧实现，
 // 读取器复用 consult.mjs 的补导出——设计 §2.6「不得新建模块」）
-import { readChildModelToolSurface, renderModelSurfaceEvidence } from "../lib/eng.mjs"
+import { childFailureForensics, readChildModelToolSurface, renderModelSurfaceEvidence } from "../lib/eng.mjs"
 import { sessionState, dropSession } from "../lib/state.mjs"
 // 批 37 / 设计档 §二十（S1）：子代理派发单一入口——T-27…T-30 四条腿的受测对象；
 // ★ 批 63（FR-2）：路线解析函数也直接受测（四形状夹具 T-28b）
@@ -1107,6 +1107,20 @@ async function b30InjectionAndDiagnosticsChecks() {
     assert.equal(reason, UNKNOWN_EVIDENCE_REASON, "异常 ⇒ 逐字等于 UNKNOWN_EVIDENCE_REASON（不自造第二份文案）")
   }
 
+  // ——— ⑥e 批 68 评审 #3：readChildTurnEndReason 的契约外溢到 eng 取证行（sqlite ⇒ 「未验」，不是「不可读」）———
+  {
+    const childId = "b68-eng-fx-child-" + (++seq)
+    const h = makeDeps({ subagents: makeSubagents() })
+    try {
+      const segDir = join(h.dshHome, "sessions", ".segments")
+      mkdirSync(segDir, { recursive: true })
+      writeFileSync(join(segDir, "sessions.sqlite"), "b68-sqlite-stub", "utf8")
+      const fx = childFailureForensics(h.deps, { id: childId }, { session: { header: { cwd: h.cwd } } }, "dsh")
+      assert.ok(fx.includes("未验"), "★ 评审 #3：eng 取证行在 sqlite 形态下写「未验」：" + fx)
+      assert.ok(!fx.includes("不可读（子会话档定位"), "★ sqlite 形态**不得**落「不可读」兜底句：" + fx)
+    } finally { cleanup(h.sessionId, h.state) }
+  }
+
   // ——— ⑥ A30-9 ③ codex 行：`env.diagnostics`（exit code / stderr）**一并显示**，不再只显示 userMessage ———
   {
     const codexCwd = mkTmp("consult-codex-home-")
@@ -1280,6 +1294,8 @@ async function b30PermissionSurfaceChecks() {
       const dispatch = String(r.text ?? "")
       assert.ok(dispatch.includes(READONLY_CORE),
         "★ A30-10：**派发产物**必须带如实声明「" + READONLY_CORE + "」：" + dispatch)
+      assert.ok(dispatch.includes("批 67/68"),
+        "★ AC-68-3：派发产物必须标读数来源「批 67/68」（删标记 ⇒ 本行红）：" + dispatch)
       assert.ok(dispatch.includes("118 → 37") && dispatch.includes("request/header"),
         "★ 声明必须附**证据口径**（工具面 118 → 37 + 子会话 request/header 探针）：" + dispatch)
       assert.ok(!dispatch.includes("只读会诊"),
@@ -1287,6 +1303,7 @@ async function b30PermissionSurfaceChecks() {
       const digest = await waitDigest(sessOf(h.state, r.id))
       const headLines = digest.split("\n").slice(0, 4).join(" / ")
       assert.ok(digest.includes(READONLY_CORE), "★ A30-10：**digest** 必须带如实声明：" + headLines)
+      assert.ok(digest.includes("批 67/68"), "★ AC-68-3：digest 必须标读数来源「批 67/68」：" + headLines)
       assert.ok(digest.includes("118 → 37") && digest.includes("102 名全挡") && digest.includes("danger-full-access"),
         "★ digest 的声明必须带真机读数（118 → 37 / 102 名全挡 / 沙箱 danger-full-access）：" + headLines)
       assert.ok(!digest.includes("[run_code] 单元素"),
