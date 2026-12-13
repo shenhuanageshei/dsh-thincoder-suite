@@ -220,8 +220,8 @@ export function seedReadOnlySandbox(ctx, childId) {
 | 3 | AC-3 四形状派发 | T1 | 新增夹具：老 `prepareContinuable` / 新 `continuable` / 外部 `start` / 裸 `provider.start` 四形态各得预期 route |
 | 4 | AC-4 断层不消失 | T2 | 四形态皆缺 ⇒ 仍抛「宿主子代理契约断层」（负向断言：证明放宽没放宽到 fail-open） |
 | 5 | AC-5 收窄行在位 | T2 | T-42 静态锁绿，且 `compositionInventory()` 的行里出现该模块名 |
-| 6 | AC-6 收窄**双向** | T3 | 子会话 `request/header` 的模型面 **⊆ 允许面**（不含写/执行类）**且 ⊇ 预期读侧核心**（读到 `read`/`glob`/`grep` 一类）。**只测单向会漏掉「过收窄」** |
-| 7 | AC-7 沙箱回读 | T2 | 回读等于 `read-only`；摘掉 append ⇒ 回读变回父会话值 |
+| 6 | AC-6 收窄**双向** | T3 | 子会话 `request/header` 的模型面 **⊆ 允许面**（不含写/执行类）**且 ⊇ 预期读侧核心**（读到 `read`/`glob`/`grep` 一类）。**只测单向会漏掉「过收窄」**。**2026-12-13 真机读数：未通过**（子会话面 118 工具、`ralph` 泄漏；见 [回传档](./2026-12-13-receipt-0.3.0-rc.1.md) §四-1） |
+| 7 | AC-7 沙箱回读 | T2 | 回读等于 `read-only`；摘掉 append ⇒ 回读变回父会话值。**2026-12-13 真机读数：未通过**（子会话 `sandbox/mode` = `danger-full-access`，无 read-only 追加；见 [回传档](./2026-12-13-receipt-0.3.0-rc.1.md) §四-2） |
 | 8 | AC-8 文案两态可分 | T2 | 有证据 / 无证据两条路径的文案可区分；无证据时与今天逐字相同 |
 | 9 | AC-9 老平台不回归 | T1 | `0.2.2-rc.5` 上全量 `node --test` 绿 |
 | 10 | AC-10 空名单显式失败 | T2 | `apply` 在 `READONLY_DENY` 为空时返回 `false`（不是静默通过） |
@@ -264,7 +264,7 @@ export function seedReadOnlySandbox(ctx, childId) {
 
 ## §十 不可真机验证项（如实登记）
 
-1. **AC-6（收窄真的收）**：本机是 `0.2.2-rc.5`、0.3.0-rc.1 未安装 ⇒ 本批只给判据与读数口径，**实测留到升级后**。但 `restrict` 在基线版已存在（附录证据），AC-6 **可以也应当先在 `0.2.2-rc.5` 上探针**。
+1. **AC-6（收窄真的收）**：本机是 `0.2.2-rc.5`、0.3.0-rc.1 未安装 ⇒ 本批只给判据与读数口径，**实测留到升级后**。但 `restrict` 在基线版已存在（附录证据），AC-6 **可以也应当先在 `0.2.2-rc.5` 上探针**。**2026-12-13 已在 0.3.0-rc.1 真机取到读数：未通过**（子会话面 118 工具 / `ralph` 泄漏 / 沙箱 `danger-full-access`）——见 [回传档](./2026-12-13-receipt-0.3.0-rc.1.md) §四。
 2. **AC-7 的竞态**：append 与子会话首回合之间平台不保证顺序。本批定位 = 纵深防御 + 回读断言，**不宣称**是可证明的强保证。
 3. **FR-4 的服务面**：`ctx.agents.get` 与 `sandboxPolicy.overrideOf` 已给上游 file:line（`packages/core/agent/src/index.ts:648` / `packages/sandbox/sandbox-policy/src/index.ts:288`），但**运行期可用性只有真机能证** ⇒ 列入 FR-0 的前置探针；探不通则 FR-4 判降级。
 4. **US-1 / US-2 的真机验收**（启动 `active` 行 / 三条派发各成功一次）：属 **0.3.0-rc.1 侧**，升级后补测；本轮只能给判据，登记为**延后探针**。这与 AC-1 的静态判据是两件事，别混为一谈。
@@ -310,7 +310,7 @@ export function seedReadOnlySandbox(ctx, childId) {
 - **交付面**：`lib/consult-ro-restrict.mjs`（新叶子模块，139 行，as-of 2026-12-13 实测）· `package.json` exports 子路径 · `cordis.patch.yml` preset 行 · `lib/preset-readonly-guard.mjs`（`CONSULT_READONLY_MODULES` 9→10）· `lib/subagent-dispatch.mjs`（`seedReadOnlySandbox` + 只读预设触发）· `test/consult.test.mjs`（夹具 a–e **+ 自审 S1/S2 + 评审 #6 的 legacy.start 夹具**，顶层用例仍 16 ⇒ 台账计数不变）。
 - **实现相对设计的加性补充（已核，非偏离）**：① `inject = ["tools"]`——保证 tools 服务就绪后再 `apply`，避免早期判一次「未收窄」后不再重试；② `apply(ctx, candidates)` 的第二参**只在数组形态时采用**（否则回落默认候选集），防 cordis 传 `{}` 被误判为空名单而静默 no-op。
 - **实跑**（逐档，未跑全量）：consult 16/16 · contract-baseline 11/11 · doc-hygiene 25/25 · test-lifecycle 6/6 · guard-e 25/25 · session-log-evidence 8/8 · release-check 9/9。
-- **未验（如实）**：AC-6（模型面 ⊆/⊇）与 AC-7 的**运行时可用性**仍属 §十 的未验项——需重启 DSH 后按 `docs/2026-12-13-restart-verify-checklist.md` 第 9/10 项取读数。
+- **未验（如实）**：AC-6（模型面 ⊆/⊇）与 AC-7 的**运行时可用性**仍属 §十 的未验项——需重启 DSH 后按 `docs/2026-12-13-restart-verify-checklist.md` 第 9/10 项取读数。**2026-12-13 已取读数：AC-6 / AC-7 均未通过**（见 [回传档](./2026-12-13-receipt-0.3.0-rc.1.md) §四）——本行不再只是「待验」。
 - **父侧补核（上游源码，2026-12-13）**：FR-4 依赖「派发句柄里拿得到 childId」与「展开句柄不丢方法」两条。实测上游 `manager.ts` 的 `receipt()` 返回的是**对象字面量**（`childId` / `name` / `result` 为 Promise / `dispose` 为箭头函数，**全是自有属性**）⇒ `{ ...receipt, id: childId }` 与 `{ ...handle, readonlySandbox }` 两处展开都**不会丢 `dispose`**。若它是类实例（原型方法），这两处展开会静默丢 disposer——这条就是为此而核的。
 
 ### 父侧自审（2026-12-13 · 代码评审三连超时期间的替代证据）
