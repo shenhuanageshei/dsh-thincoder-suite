@@ -45,8 +45,12 @@ import { CONSULT_READONLY_MODULES, evaluatePresetDrift } from "../lib/preset-rea
 // 读取器复用 consult.mjs 的补导出——设计 §2.6「不得新建模块」）
 import { readChildModelToolSurface, renderModelSurfaceEvidence } from "../lib/eng.mjs"
 import { sessionState, dropSession } from "../lib/state.mjs"
-// 批 37 / 设计档 §二十（S1）：子代理派发单一入口——T-27…T-30 四条腿的受测对象
-import { dispatchSubagent, subagentDispatchAvailable } from "../lib/subagent-dispatch.mjs"
+// 批 37 / 设计档 §二十（S1）：子代理派发单一入口——T-27…T-30 四条腿的受测对象；
+// ★ 批 63（FR-2）：路线解析函数也直接受测（四形状夹具 T-28b）
+// ★ 批 64（FR-4）：只读沙箱的注入与回读也直接受测（seedReadOnlySandbox）
+import { dispatchSubagent, subagentDispatchAvailable, resolveSubagentRoute, seedReadOnlySandbox } from "../lib/subagent-dispatch.mjs"
+// 批 64（FR-3）：只读收窄行的受测入口（单次 deny；名单 = 候选 ∩ 运行时已注册名）
+import { apply as applyConsultReadonlyRestrict, READONLY_DENY } from "../lib/consult-ro-restrict.mjs"
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -1437,6 +1441,53 @@ test("A29-7 (D-52): 会诊只读白名单对位锁——静态成员集 = 只读
   assert.equal(subagentDispatchAvailable({ subagents: {} }, "spawn"), false,
     "T-28 谓词自证：空 ctx.subagents 不可派")
 
+  // —— T-28b（批 63 / FR-2 · 设计档 2026-12-12-dsh030-adapt-design.md §五 FR-2 / AC-3）：
+  //   provider 声明面的**四形状**夹具（同一 `getProvider` + `startActivation` 宿主，只翻转 provider）：
+  //   a) 老宿主外部 provider：有 `start` 函数；
+  //   b) 0.2.x 装机形态：有 `prepareContinuable`；
+  //   c) **0.3.0-rc.1 装机形态：只有 `continuable === true`**（上游已删 `prepareContinuable`）；
+  //   d) 三者皆无 ⇒ 仍落「宿主子代理契约断层」（负向：放宽形状不得放宽到 fail-open）。
+  //   **变异自证**：删掉 lib 里的 continuableNew 判据 ⇒ c 两条断言必红（a/b/d 仍绿）。
+  const routeHost = (provider) => ({
+    subagents: {
+      getProvider: () => provider,
+      async startActivation() {
+        return { childId: "shape-child", result: Promise.resolve({ output: [], stopReason: "completed" }), dispose: async () => {} }
+      },
+    },
+  })
+  const startShape = routeHost({ name: "spawn", async start() {} })
+  const continuableOldShape = routeHost({ name: "spawn", async prepareContinuable() { return {} } })
+  const continuableNewShape = routeHost({ name: "spawn", capabilities: { agentPreset: true }, continuable: true })
+  const noShape = routeHost({ name: "spawn" })
+  assert.equal(resolveSubagentRoute(startShape, "spawn").route, "startActivation",
+    "T-28b-a：有 start 函数 ⇒ startActivation（老宿主外部 provider，判据不变）")
+  assert.equal(resolveSubagentRoute(continuableOldShape, "spawn").route, "startActivation",
+    "T-28b-b：有 prepareContinuable ⇒ startActivation（0.2.x 装机形态，判据不变）")
+  assert.equal(resolveSubagentRoute(continuableNewShape, "spawn").route, "startActivation",
+    "T-28b-c：只有 continuable === true ⇒ startActivation（0.3.0-rc.1 形态，本批新增）")
+  assert.equal(subagentDispatchAvailable(continuableNewShape, "spawn"), true,
+    "T-28b-c：能力判据同口径（dispatchable = true）")
+  const newShapeRun = await dispatchSubagent(continuableNewShape, "spawn",
+    { prompt: [{ type: "text", text: "x" }], parent: {} })
+  assert.equal(newShapeRun.id, "shape-child",
+    "T-28b-c：continuable 形态真的派得出去（receipt.childId → run.id）")
+  assert.equal(resolveSubagentRoute(noShape, "spawn").route, null,
+    "T-28b-d：start / prepareContinuable / continuable 三者皆无 ⇒ route=null（fail-closed）")
+  // 回归锁（N-3「原先能派的三条路一条不少」）：裸 provider.start 与老宿主 legacy.start 两条旧路线仍在，
+  // 且 continuable 判据**不会**把老宿主的新形态从 legacy.start 上抢走。
+  assert.equal(
+    resolveSubagentRoute({ subagents: { getProvider: () => ({ name: "spawn", async start() {} }) } }, "spawn").route,
+    "provider.start", "T-28b 回归：宿主无 startActivation / start ⇒ 裸 provider.start 仍在")
+  assert.equal(
+    resolveSubagentRoute({ subagents: { getProvider: () => ({ name: "spawn", continuable: true }), async start() {} } }, "spawn").route,
+    "legacy.start", "T-28b 回归：老宿主（只有 start）上的 continuable 形态仍落 legacy.start")
+  await assert.rejects(
+    () => dispatchSubagent(noShape, "spawn", {}),
+    (e) => /宿主子代理契约断层/.test(String(e.message)) && /continuable/.test(String(e.message)),
+    "T-28b-d：三者皆无仍抛可读断层（文案点名 continuable 不是 true）",
+  )
+
   // —— T-29 ★：consult 在新宿主拿不到只读保证 ⇒ fail-closed（零派发） ——
   const t29Dispatches = []
   const t29Provider = {
@@ -1638,14 +1689,21 @@ test("A29-7 (D-52): 会诊只读白名单对位锁——静态成员集 = 只读
     }
     return 0
   }
+  // ★ 批 63 / FR-1：peer 声明的形态由单 caret 改成**复合范围**（`>=0.2.1-rc.2 <0.4.0`）⇒
+  //   下限取**首个完整版本号**（与 lib/contract-baseline.mjs 的 peerFloorVersion 同口径）。
+  //   只认 `^x.y.z` 会让本腿在声明换代后恒 false（覆盖不到真声明）。
   const floorAtLeast = (range, floor) => {
-    const m = /^\^\s*([0-9A-Za-z.+-]+)$/.exec(String(range).trim())
+    const m = /^(?:\^|~|>=?|<=?)?\s*([0-9][0-9A-Za-z.+-]*)/.exec(String(range).trim())
     if (!m) return false
     const a = parseVer(m[1]), b = parseVer(floor)
     return a !== null && b !== null && cmpVer(a, b) >= 0
   }
   // 比较器自证（四个方向都要对；否则「≥」恒真/恒假都能混过）
   assert.equal(floorAtLeast("^0.2.1-rc.2", "0.2.1-rc.2"), true, "T-37 谓词自证：等于下限 ⇒ 通过")
+  assert.equal(floorAtLeast(">=0.2.1-rc.2 <0.4.0", "0.2.1-rc.2"), true,
+    "T-37 谓词自证：复合范围（批 63 的声明形态）取**下限** ⇒ 通过")
+  assert.equal(floorAtLeast(">=0.2.0-rc.1 <0.4.0", "0.2.1-rc.2"), false,
+    "T-37 谓词自证：复合范围下限低于门槛 ⇒ 不通过（不是恒真）")
   assert.equal(floorAtLeast("^0.2.0-rc.1", "0.2.1-rc.2"), false, "T-37 谓词自证：低于下限 ⇒ 不通过")
   assert.equal(floorAtLeast("^0.2.2", "0.2.1-rc.2"), true, "T-37 谓词自证：更高正式版 ⇒ 通过")
   assert.equal(floorAtLeast("^0.1.7-rc.2", "0.2.1-rc.2"), false, "T-37 谓词自证：老宿主下限 ⇒ 不通过")
@@ -1758,6 +1816,214 @@ test("A29-7 (D-52): 会诊只读白名单对位锁——静态成员集 = 只读
     assert.ok(!(r38d && typeof r38d.error === "string"),
       "T-38：broken:false（健康）⇒ 必须放行，不得误判为 broken：" + JSON.stringify(r38d))
   } finally { cleanup(hT38d.sessionId, hT38d.state) }
+
+  // ═════ 批 64（台账 t-22 / 设计档 2026-12-12-dsh030-adapt-design.md §五 FR-3 / FR-4）═════
+  // 只读两层的夹具（a–e）**全部并入本既有块**（台账 §三零改：零新增顶层 test()）：
+  //   a) 取不到名字表 ⇒ false；b) 空名单 ⇒ false（AC-10）；c) restrict 抛错 ⇒ 零注册 + false 且不抛；
+  //   d) 正常路径 ⇒ 恰好一次 restrict（防再次写成逐名循环）；e) seedReadOnlySandbox 回读三态 + 派发接线。
+  // ★ 变异自证：把 apply 改成循环调用 ⇒ d 的「恰好一次」必红；删掉 append ⇒ e 的回读/追加腿必红。
+
+  // —— a) 取不到名字表 ⇒ 返回 false（不猜名字；零注册） ——
+  const noReaderCalls = []
+  const pushRestrict = (filter) => noReaderCalls.push(filter)
+  assert.equal(applyConsultReadonlyRestrict({ tools: { restrict: pushRestrict } }), false,
+    "FR-3-a：ctx.tools 没有任何取名方法（getAll / definitions）⇒ 判未收窄返回 false")
+  assert.equal(applyConsultReadonlyRestrict({ tools: { getAll: () => null, restrict: pushRestrict } }), false,
+    "FR-3-a：getAll 返回非数组 ⇒ 名字表取不到 ⇒ false")
+  assert.equal(applyConsultReadonlyRestrict({ tools: { definitions: () => { throw new Error("defs boom") }, restrict: pushRestrict } }), false,
+    "FR-3-a：definitions 抛错 ⇒ 名字表取不到 ⇒ false（且不抛）")
+  assert.equal(noReaderCalls.length, 0, "FR-3-a：判未收窄时零注册（不猜名字）")
+
+  // —— b) 空名单 ⇒ 显式 false（AC-10），零注册 ——
+  const emptyCalls = []
+  const emptyCtx = { tools: { getAll: () => ["read", "bash"], restrict: (filter) => emptyCalls.push(filter) } }
+  assert.equal(applyConsultReadonlyRestrict(emptyCtx, []), false,
+    "FR-3-b / AC-10：空名单 ⇒ 显式 false（不是静默 no-op）")
+  assert.equal(emptyCalls.length, 0, "FR-3-b：空名单时零注册")
+
+  // —— c) restrict 抛错 ⇒ 零注册 + false 且不抛（preset 行绝不能冒泡） ——
+  const warnLines = []
+  const origWarn = console.warn
+  let restrictThrew = false
+  let restrictResult
+  console.warn = (...args) => { warnLines.push(args.map(String).join(" ")) }
+  try {
+    restrictResult = applyConsultReadonlyRestrict({
+      tools: { getAll: () => ["read", "write"], restrict: () => { throw new Error("deny boom") } },
+    })
+  } catch {
+    restrictThrew = true
+  } finally {
+    console.warn = origWarn
+  }
+  assert.equal(restrictThrew, false, "FR-3-c：restrict 抛错不得冒泡（preset 行抛错会让子 agent 创建失败）")
+  assert.equal(restrictResult, false, "FR-3-c：restrict 抛错 ⇒ 返回 false（判未收窄）")
+  assert.equal(warnLines.length, 1, "FR-3-c：必须恰有一条可读告警：" + JSON.stringify(warnLines))
+  assert.match(warnLines[0], /只读收窄未生效/, "FR-3-c：告警必须点明「只读收窄未生效」：" + warnLines[0])
+  assert.match(warnLines[0], /deny boom/, "FR-3-c：告警必须带出平台原文：" + warnLines[0])
+
+  // —— d) 正常路径：名单 = 候选 ∩ 运行时名，**恰好一次** restrict ——
+  const normalCalls = []
+  const normalCtx = {
+    tools: {
+      getAll: () => ["read", "glob", "grep", "bash", "pwsh", "write", "edit", "str_replace_editor",
+        "subagent", "subagent_fork", "workflow", "ralph", "run_code", "terminal"],
+      restrict: (filter) => normalCalls.push(filter),
+    },
+  }
+  assert.equal(applyConsultReadonlyRestrict(normalCtx), true, "FR-3-d：正常路径必须注册成功")
+  assert.equal(normalCalls.length, 1,
+    "FR-3-d：★ 必须**恰好一次** restrict（多条 restriction 取交集；逐名循环会把工具面收成空集）")
+  assert.deepEqual([...normalCalls[0].deny].sort(), [...READONLY_DENY].sort(),
+    "FR-3-d：deny = 候选 ∩ 运行时名（本夹具候选全命中）")
+  assert.equal(normalCalls[0].deny.includes("run_code"), false, "FR-3-d：run_code 不得进名单（平台会整次拒绝）")
+  for (const ro of ["read", "glob", "grep"]) {
+    assert.equal(normalCalls[0].deny.includes(ro), false,
+      "FR-3-d：" + ro + " 是本预设 scope-local 读工具，基线版会整次拒绝它")
+  }
+  // 两版两个取名方法：只有 definitions 时同样可用（对象 / 字符串两种声明形状）
+  let usedReader = null
+  const definitionsCalls = []
+  const definitionsCtx = {
+    tools: {
+      definitions: () => { usedReader = "definitions"; return [{ name: "bash" }, "write", "read"] },
+      restrict: (filter) => definitionsCalls.push(filter),
+    },
+  }
+  assert.equal(applyConsultReadonlyRestrict(definitionsCtx), true, "FR-3-d：基线版 definitions() 形态必须可用")
+  assert.deepEqual([...definitionsCalls[0].deny].sort(), ["bash", "write"],
+    "FR-3-d：definitions 的字符串 / 对象两种声明形状都要读出；未注册的候选不猜")
+  const bothCtx = {
+    tools: {
+      getAll: () => { usedReader = "getAll"; return ["bash"] },
+      definitions: () => { usedReader = "definitions-again"; return ["bash"] },
+      restrict: () => {},
+    },
+  }
+  applyConsultReadonlyRestrict(bothCtx)
+  assert.equal(usedReader, "getAll", "FR-3-d：两个取名方法都在时按形状优先 getAll（零版本嗅探）")
+
+  // —— e) seedReadOnlySandbox：回读三态 + 派发接线 ——
+  const seedAppends = []
+  const seedCtx = {
+    agents: {
+      get: (id) => (id === "ro-seed-child"
+        ? { session: { append: (type, payload) => seedAppends.push([type, payload]) } }
+        : undefined),
+    },
+    get: (name) => (name === "sandboxPolicy" ? { overrideOf: () => "read-only" } : null),
+  }
+  assert.deepEqual(seedReadOnlySandbox(seedCtx, "ro-seed-child"),
+    { ok: true, mode: "read-only", reason: null },
+    "FR-4-e：回读 read-only ⇒ ok:true")
+  assert.deepEqual(seedAppends, [["sandbox/mode", { mode: "read-only" }]],
+    "FR-4-e：必须给**子会话**追加 sandbox/mode = read-only（平台三值之一）")
+
+  const otherReadback = seedReadOnlySandbox({
+    agents: { get: () => ({ session: { append() {} } }) },
+    get: () => ({ overrideOf: () => "read-write" }),
+  }, "x")
+  assert.equal(otherReadback.ok, false, "FR-4-e：回读不是 read-only ⇒ ok:false（不冒充只读）")
+  assert.equal(otherReadback.mode, "read-write", "FR-4-e：mode 必须如实带出回读值")
+  assert.match(String(otherReadback.reason), /read-only/, "FR-4-e：reason 必须点明降级原因")
+
+  const unreachable = seedReadOnlySandbox({}, "missing-child")
+  assert.equal(unreachable.ok, false, "FR-4-e：agents.get 缺 ⇒ ok:false")
+  assert.equal(unreachable.reason, "子会话不可达", "FR-4-e：reason = 子会话不可达")
+
+  // ★ 父侧自审 S2（2026-12-13）：「服务缺席」与「被覆盖」是两件事，文案必须可分。
+  //   **变异自证**：把实现改回 `ctx.get("sandboxPolicy")?.overrideOf?.(...) ?? null` 的旧写法
+  //   ⇒ 下面第二条断言（不得出现「覆盖」）必红——旧写法把缺席也说成「可能已被覆盖」。
+  const noPolicy = seedReadOnlySandbox({
+    agents: { get: () => ({ session: { append() {} } }) },
+    get: () => null,
+  }, "x")
+  assert.equal(noPolicy.ok, false, "自审 S2：sandboxPolicy 缺席 ⇒ ok:false（未验，不冒充只读）")
+  assert.match(String(noPolicy.reason), /服务不可用/, "自审 S2：文案必须点明是**服务缺席**（不是被覆盖）")
+  assert.doesNotMatch(String(noPolicy.reason), /覆盖/, "自审 S2：不得把「服务缺席」归因成「已被覆盖」")
+
+  // ★ 父侧自审 S1（2026-12-13）：候选与已注册名零交集 = **未收窄**，必须响亮（设计档 §九）。
+  //   **变异自证**：删掉该分支的 `console.warn` ⇒ 下面第二条断言（恰一条告警）必红。
+  const emptyWarns = []
+  const origEmptyWarn = console.warn
+  let emptyIntersect
+  try {
+    console.warn = (...a) => { emptyWarns.push(a.map(String).join(" ")) }
+    emptyIntersect = applyConsultReadonlyRestrict({
+      tools: {
+        restrict() { throw new Error("零交集时不得调用 restrict") },
+        getAll: () => ["read", "glob", "grep"],
+      },
+    })
+  } finally {
+    console.warn = origEmptyWarn
+  }
+  assert.equal(emptyIntersect, false, "自审 S1：候选 ∩ 已注册名 = ∅ ⇒ 未收窄（false）")
+  assert.equal(emptyWarns.length, 1, "自审 S1：未收窄必须恰一条告警（不许静默），实得 " + JSON.stringify(emptyWarns))
+  assert.match(emptyWarns[0], /零交集|未收窄/, "自审 S1：告警文案必须点明「未收窄」")
+
+  // ★ 评审 #6（2026-12-13）：句柄展开只能用于**对象字面量**。类实例（`dispose` 挂在原型上）
+  //   若被展开 ⇒ disposer **静默丢失**。而且这条路径是**可从公开入口到达**的：
+  //   `dispatchSubagent` 的 JSDoc 明写「`agentPreset` 不属于被拦的组合字段、原样透传」，
+  //   所以外部调用方能在 `legacy.start` 路线手带 `agentPreset`，而那条路线的句柄形状无人担保。
+  //   **变异自证**：去掉实现里 `Object.getPrototypeOf` 那道守卫 ⇒ 下面第一条断言必红
+  //   （句柄被展开成字面量、`dispose` 丢失）。
+  class ActivationHandle {
+    constructor() { this.childId = "ro-class-child" }
+    dispose() { return "disposed" }
+  }
+  const classCtx = {
+    // provider 既无 start / prepareContinuable、continuable 也非 true ⇒ 路由落到 legacy.start
+    subagents: {
+      getProvider: () => ({ name: "spawn", capabilities: { persona: true, toolFilter: true } }),
+      start: async () => new ActivationHandle(),
+    },
+    agents: { get: () => ({ session: { append() {} } }) },
+    get: () => ({ overrideOf: () => "read-only" }),
+  }
+  const classRun = await dispatchSubagent(classCtx, "spawn", {
+    prompt: [{ type: "text", text: "x" }], parent: {}, agentPreset: "thincoder-consult-ro",
+  })
+  assert.equal(classRun instanceof ActivationHandle, true,
+    "评审 #6：非字面量句柄必须**原样返回**（不得被展开成新对象）",)
+  assert.equal(typeof classRun.dispose, "function",
+    "评审 #6：类实例的 dispose 必须还在（展开会静默丢原型方法）")
+  assert.equal("readonlySandbox" in classRun, false,
+    "评审 #6：非字面量句柄宁可不挂读数，也不冒丢 disposer 的风险（fail-safe）")
+
+  // 派发接线：只有 agentPreset === 'thincoder-consult-ro' 触发；其它预设 no-op
+  const roDispatchAppends = []
+  const roDispatchCtx = {
+    subagents: {
+      getProvider: () => ({ name: "spawn", capabilities: { agentPreset: true }, continuable: true }),
+      async startActivation() {
+        return {
+          childId: "ro-dispatch-child",
+          result: Promise.resolve({ output: [], stopReason: "completed" }),
+          dispose: async () => {},
+        }
+      },
+    },
+    agents: {
+      get: (id) => (id === "ro-dispatch-child"
+        ? { session: { append: (type, payload) => roDispatchAppends.push([type, payload]) } }
+        : undefined),
+    },
+    get: (name) => (name === "sandboxPolicy" ? { overrideOf: () => "read-only" } : null),
+  }
+  const roRun = await dispatchSubagent(roDispatchCtx, "spawn", {
+    prompt: [{ type: "text", text: "x" }], parent: {}, agentPreset: "thincoder-consult-ro",
+  })
+  assert.equal(roRun.readonlySandbox?.ok, true,
+    "FR-4-e：只读预设派发成功 ⇒ 句柄带加性字段 readonlySandbox")
+  assert.deepEqual(roDispatchAppends, [["sandbox/mode", { mode: "read-only" }]],
+    "FR-4-e：派发钩子必须真的给子会话追加只读事件")
+  const plainRun = await dispatchSubagent(roDispatchCtx, "spawn", {
+    prompt: [{ type: "text", text: "x" }], parent: {},
+  })
+  assert.equal("readonlySandbox" in plainRun, false,
+    "FR-4-e：其它预设一律 no-op（不挂字段、不写沙箱事件）")
+  assert.equal(roDispatchAppends.length, 1, "FR-4-e：非只读预设不得再追加事件")
 })
 
 // ═════════ 批 41（台账 t-6 / 设计档 docs/2026-10-18-consult-preset-drift-design.md §八）═════════
@@ -1787,6 +2053,8 @@ const SHIPPED_MODULE_LITERALS = [
   "@deepseek-ai/dsh-compaction-basic",
   "@deepseek-ai/dsh-command-compact",
   "@deepseek-ai/dsh-compaction-tool-result-pruner",
+  // 批 64 / FR-3：本包分发的工具收窄叶子模块（随 preset-thincoder-consult-ro 一起发货）
+  "@dsh-external/dsh-thincoder-suite/consult-ro-restrict",
 ]
 
 /**
@@ -1848,8 +2116,8 @@ const RO_GOOD_DOC = "plugins:\n  - id: tool-fs\n    name: '@deepseek-ai/dsh-tool
 test("T-39（批 41 · 设计档 §八）：模块集合漂移——精确等值（顺序无关），多出 / 缺失 / 停用 / 条件化各自判红", async () => {
   // ① 集合完全一致（**顺序打乱**）⇒ 放行
   //    ★ 修复轮 #6：actual 侧用**字面量**（SHIPPED_MODULE_LITERALS），不取被测常量 —— 常量拼错时本条必须红。
-  assert.equal(SHIPPED_MODULE_LITERALS.length, 9,
-    "T-39① 前置：字面量夹具必须是发货的 9 个模块（修复轮 #6：独立于被测常量）")
+  assert.equal(SHIPPED_MODULE_LITERALS.length, 10,
+    "T-39① 前置：字面量夹具必须是发货的 10 个模块（修复轮 #6：独立于被测常量；批 64 增收窄行）")
   const shuffled = [...SHIPPED_MODULE_LITERALS].reverse()
   assert.notDeepEqual(shuffled, [...SHIPPED_MODULE_LITERALS], "T-39① 前置：顺序确实被打乱（否则「顺序无关」没被测到）")
   const r1 = await resolveConsultReadonlyRoute(roPresetCtx(presetsStub({ rows: shippedRows(shuffled), content: RO_GOOD_DOC })))
@@ -2137,7 +2405,7 @@ test("T-42（批 41 · 设计档 §八）：发货定义同步锁——cordis.pa
     "                name: '@x/tool-b'",
   ].join("\n")
   // ★ 修复轮（独立偏离审计 #3）：自证的期望值必须是**同一份合成集**。旧写法拿合成的 @x/* 清单去比
-  //   **真实 9 个常量**做 notDeepEqual —— 两侧本就无交集 ⇒ 恒真、证明不了解析器（空转）。
+  //   **真实 10 个常量**做 notDeepEqual —— 两侧本就无交集 ⇒ 恒真、证明不了解析器（空转）。
   //   这里先钉死「合成完整集」，再分两条：正向（解析 == 合成完整集）与负向（删一项 ⇒ 解析 != **同一**合成完整集）。
   const SYNTHETIC_FULL = ["@x/tool-a", "@x/tool-b"]
   assert.deepEqual(moduleNamesOfPreset(synthetic).sort(), [...SYNTHETIC_FULL].sort(),

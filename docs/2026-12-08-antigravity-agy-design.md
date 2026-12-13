@@ -178,6 +178,7 @@ async function runReadOnlyAntigravityTask(deps, opts) {
 | 进入时即已取消（`signal.aborted`） | 只读入口直接 `ABORTED`，**零拷贝、零子进程**（第 2 轮修复 #5） |
 | 副本创建失败 | `WORKSPACE_ISOLATION_UNAVAILABLE` fail-closed，**不改跑真实工作区** |
 | `isolation:"none"` | 回落 write + 强制 `strictReadOnly`（事后检测），返回正文标注「降级」 |
+| **批 58 增补**：`isolation:"copy"` 的准入 | 副本来源改为 **Git 清单优先**（tracked + 非忽略未跟踪；ignored 文件不进副本，任务正文与诊断如实列出，不得声称已评审这些路径）；明确非 Git 才走**流式有界测量**（work/files/字节/5000ms 预算/abort）。超限·不可判定·部分读数**默认 fail-closed**（零任务子进程，绝不改跑真实工作区）；只有显式 `antigravityCli.isolationOverLimit:"allow-none"` 才降级真实工作区 + 写模式 + 强制 `strictReadOnly`，诊断固定前段 `isolation=auto-degraded`（见 `docs/2026-12-09-config-safety-design.md` §四 D2/D4）。新增四键：`isolationMaxFiles` / `isolationMaxBytes` / `isolationExcludes` / `isolationOverLimit`。默认 `copy` 的失败方向仍是 fail-closed |
 | 隔离副本目标落在项目目录内部（tmpdir 在项目内） | `WORKSPACE_ISOLATION_UNAVAILABLE` fail-closed，**cp 零调用**（AG-7c；修复轮 #7） |
 | 硬崩（kill -9 / 断电）残留的副本 | **不参与启动清扫**（副本在任务结束即销毁）；残留在系统 tmpdir，由系统/人工清理——修复轮 #8 的显式取舍（见 §12.2） |
 | `agy` <1.5 | 版本门拒绝（判定**不起任务子进程**，评审 #9） |

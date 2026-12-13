@@ -55,12 +55,16 @@ count-marks: 项|处|条|档|值|步|腿
 
 **禁止人手挑号、禁止 `git push --force`** —— 两台机器共享同一个仓但不共享一张桌子，号码由脚本按远端事实算出，不靠喊话。
 
+**改 CHANGELOG 后必须复跑文档闸**：`test/doc-hygiene.test.mjs` 的【计数行】定位器只认**两态** —— 死区（`# Changelog` → 首个 `## [`）内**恰 1 处**，否则**首节必须含**。新增首节而不带计数行 ⇒ **直接红**（2026-12-12 真机：v0.43.38 首节漏计数行，`origin/main` 红到被另一个会话发现）。**纪律**：① 计数行放**死区**（交付时点态，后续新增首节不会冲掉绑定）；② 改完 `CHANGELOG.md`/首节/死区 ⇒ **立刻** `node --test test/doc-hygiene.test.mjs`，别只看发版脚本的退出码。
+
 **必须在 `main` 检出里跑**（脚本推的是 `origin main`，不是当前 HEAD）：工作树或其它分支上真实运行会被**拒跑并零写入**（`--dry-run` 只响亮告警）；detached HEAD 同样拒跑。
 
 ## 五、本仓专有：怎么跑测试 / 文档纪律
 
-- **测试**：`npm test`（= `node --test`，全仓 **40 档**（批 57 起；此前 30 档为批 36 时点数））。
-  **改档必跑**：`node --test test/doc-hygiene.test.mjs test/test-lifecycle.test.mjs`（文档面的回归闸门，现为 **31 条**）。
+- **测试**：`npm test`（= `node --test`，全仓 **43 档**（批 65 起；此前 42 档为批 59 时点数、41 档为批 58 时点数、30 档为批 36 时点数））。
+  **改档必跑（三闸一起，缺一即可能漏红）**：`node --test test/doc-hygiene.test.mjs test/test-lifecycle.test.mjs test/release-check.test.mjs`。
+  ★ **「改既有测试档的顶层 `test(` 数」与「新增测试档」是同族事件**（2026-12-13 真机踩过两次：① 新增档未登记；② 既有 `release-check` 加一条 `G-常驻3b` 后，`docs/test-lifecycle.md` 仍写 9 ⇒ T-LC2 红、main 红）：
+  台账 `docs/test-lifecycle.md` 计数 ⊕ `test/guard-e.test.mjs` 的 T-E19 清单 ⊕ `AGENTS.md` §五 档数 —— **三处必须同批改**；改完把**三条闸门一起**跑（只看其中一条会漏红）。
 - **文档地图**：新档必须在 [`docs/README.md`](./docs/README.md) 登记。
 - **`doc-shape` 块**：`docs/` 下的新档带 `<!-- doc-shape ... count-marks: ... -->`。
   ★ 注意 `doc-hygiene` 的**扫描面 = 根目录（非递归）+ `docs/` + `lib/` + `test/`**（文本扩展名 `.md/.mjs/.js/.json/.txt`）—— 所以**根目录的 `.md` 也会被扫**。

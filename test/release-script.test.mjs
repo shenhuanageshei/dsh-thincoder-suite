@@ -151,7 +151,7 @@ test("T-RS9 setPackageVersionText：只改**顶层** version（方向：其余�
     '  "version": "0.43.30",',
     '  "myVersion": "0.43.30",',
     '  "peerDependencies": {',
-    '    "@deepseek-ai/dsh": "^0.2.1-rc.2"',
+    '    "@deepseek-ai/dsh": ">=0.2.1-rc.2 <0.4.0"',
     "  }",
     "}",
     "",
@@ -159,7 +159,7 @@ test("T-RS9 setPackageVersionText：只改**顶层** version（方向：其余�
   const out = setPackageVersionText(PKG, "0.43.31")
   assert.equal(JSON.parse(out).version, "0.43.31", "顶层 version 被改（方向：0.43.30 → 0.43.31）")
   assert.equal(JSON.parse(out).myVersion, "0.43.30", "名字相近的别的字段**不动**（方向：只动顶层 version）")
-  assert.equal(JSON.parse(out)["peerDependencies"]["@deepseek-ai/dsh"], "^0.2.1-rc.2", "peer 版本区间不动")
+  assert.equal(JSON.parse(out)["peerDependencies"]["@deepseek-ai/dsh"], ">=0.2.1-rc.2 <0.4.0", "peer 版本区间不动")
   assert.ok(out.includes('  "version": "0.43.31",'), "缩进与行尾风格逐字保留（不经 JSON.stringify 重排）")
   assert.equal(out.length, PKG.length, "长度不变（只换字段值，不动格式）")
   assert.throws(() => setPackageVersionText('{"name":"x"}', "1.2.3"), /version/, "缺顶层 version ⇒ 抛（方向：不猜格式）")

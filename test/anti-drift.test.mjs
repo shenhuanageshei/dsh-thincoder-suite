@@ -45,7 +45,7 @@ import {
 import { saveSessionState, loadSessionState } from "../lib/session-store.mjs"
 // 批 52（FR-3 分模式注入 · 设计 §13#9 的行为断言）：**走真实 `apply()` 注册面**抓那**同一条**
 // `systemPrompt.context` 贡献——断言的是生产闭包的输出关系，不是复制一份等价实现。
-import { apply } from "../lib/index.mjs"
+import { apply, resolveCurrentGoal, makeHostHasGoal } from "../lib/index.mjs"
 import { sessionState, dropSession } from "../lib/state.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -1322,6 +1322,103 @@ test("尾-12 setCriteria 显式 goalId：校验器缺席 ⇒ fail-closed（不�
   // ④ 省略 goal_id 仍走待绑槽（不受本次收紧影响）
   const pending = setCriteria({ sessionId: sid(142), criteria: "c", check: "k", ...io() })
   assert.equal(pending.shape, "pending", "省略 goal_id ⇒ 待绑槽（本条路径不得被误伤）")
+})
+
+// ═════════════════════ 批 60：goal_criteria 目标识别（AG-48…AG-53） ═════════════════════
+// 设计档 docs/2026-12-12-goal-criteria-design.md §八（需求档同名 §三 / §六）。
+// **全部用假 goals 服务**（注入的 ctx.get("goals")）——零真实平台调用、零真实 $DSH_HOME。
+// 根因回归：旧 hasGoal 把**目标 id** 传给「取当前目标」的 get ⇒ 恒 undefined。本组夹具的假 get
+// 按**真实形态**实现（只认 agent 实参），所以「再把 id 当参数传」会当场取不到 ⇒ 腿必红。
+
+const GOAL_AGENT = { session: { id: "sess-goal-criteria" } }
+/** 假宿主：`getGoals()` 的返回值 = ctx.get("goals") 的结果；抛错 = 服务读取失败。 */
+const goalCtx = (getGoals) => ({
+  get(name) {
+    if (name !== "goals") return undefined
+    return getGoals()
+  },
+})
+
+test("AG-48 当前目标存在 ⇒ 带该 id 的 goal_criteria set 绑定成功（不再把 id 传给 get）", () => {
+  const goal = { id: "g-1", objective: "把 X 做完" }
+  // 真 API 形态：get(agent) 返回**当前**目标；把目标 id 当实参 ⇒ 取不到（旧缺陷正是这个形态）
+  const ctx = goalCtx(() => ({ get: (a) => (a === GOAL_AGENT ? goal : null) }))
+  assert.deepEqual(resolveCurrentGoal(ctx, GOAL_AGENT), { ok: true, id: "g-1" }, "当前目标必须解析出 id")
+  const r = setCriteria({
+    sessionId: GOAL_AGENT.session.id, criteria: "把 X 做完", check: "npm test 全绿",
+    goalId: "g-1", hostHasGoal: makeHostHasGoal(ctx, GOAL_AGENT), ...io(),
+  })
+  assert.equal(r.ok, true, "存在且等于当前目标 ⇒ 必须绑定成功（修复前这里报「不存在」）")
+  assert.equal(r.shape, "bound")
+  assert.equal(r.goalId, "g-1")
+  assert.equal(hasBoundCriteria("g-1", ...Object.values(io())), true, "绑定必须真的落盘")
+  const raw = JSON.parse(readFileSync(criteriaFile(), "utf8"))
+  assert.equal(raw.goals["g-1"]?.check, "npm test 全绿", "盘上记录必须是刚写的那份判据")
+})
+
+test("AG-49 传入非当前目标 ⇒ 拒写，文案含「只支持绑定当前目标」且点出两个 id", () => {
+  const ctx = goalCtx(() => ({ get: () => ({ id: "g-1" }) }))
+  const r = setCriteria({
+    sessionId: GOAL_AGENT.session.id, criteria: "c", check: "k",
+    goalId: "g-2", hostHasGoal: makeHostHasGoal(ctx, GOAL_AGENT), ...io(),
+  })
+  assert.equal(r.ok, false, "非当前目标必须拒（不铸指向历史目标的绑定）")
+  assert.match(r.reason, /只支持绑定当前目标/u, "拒绝理由必须说清是什么情况（不是笼统「不存在」）")
+  assert.match(r.reason, /g-1/u, "必须点出当前目标 id")
+  assert.match(r.reason, /g-2/u, "必须点出传入的 id")
+  assert.equal(existsSync(criteriaFile()), false, "拒写 ⇒ store 零写入")
+})
+
+test("AG-50 goal 服务缺席 ⇒ 拒写 + 文案含「服务不可用」+ store 零写入", () => {
+  const ctx = goalCtx(() => undefined) // ctx.get("goals") ⇒ 无服务
+  assert.deepEqual(resolveCurrentGoal(ctx, GOAL_AGENT), { ok: false, why: "service-missing" })
+  const r = setCriteria({
+    sessionId: GOAL_AGENT.session.id, criteria: "c", check: "k",
+    goalId: "g-1", hostHasGoal: makeHostHasGoal(ctx, GOAL_AGENT), ...io(),
+  })
+  assert.equal(r.ok, false, "服务缺席必须 fail-closed")
+  assert.match(r.reason, /服务不可用/u)
+  assert.equal(existsSync(criteriaFile()), false, "服务缺席 ⇒ store 零写入")
+})
+
+test("AG-51 无活跃目标（get() 返回 null）⇒ 拒写，文案含「没有活跃目标」且提示 create_goal", () => {
+  const ctx = goalCtx(() => ({ get: () => null }))
+  assert.deepEqual(resolveCurrentGoal(ctx, GOAL_AGENT), { ok: false, why: "no-goal" })
+  const r = setCriteria({
+    sessionId: GOAL_AGENT.session.id, criteria: "c", check: "k",
+    goalId: "g-1", hostHasGoal: makeHostHasGoal(ctx, GOAL_AGENT), ...io(),
+  })
+  assert.equal(r.ok, false, "无活跃目标必须拒写")
+  assert.match(r.reason, /没有活跃目标/u)
+  assert.match(r.reason, /create_goal/u, "文案必须给出修法（先建目标）")
+  assert.equal(existsSync(criteriaFile()), false, "拒写 ⇒ store 零写入")
+})
+
+test("AG-52 目标对象缺 id 字段 ⇒ 拒写，文案含「形状异常」（与其它三情形可分）", () => {
+  const ctx = goalCtx(() => ({ get: () => ({ objective: "没有 id 的目标对象" }) }))
+  assert.deepEqual(resolveCurrentGoal(ctx, GOAL_AGENT), { ok: false, why: "shape" })
+  const r = setCriteria({
+    sessionId: GOAL_AGENT.session.id, criteria: "c", check: "k",
+    goalId: "g-1", hostHasGoal: makeHostHasGoal(ctx, GOAL_AGENT), ...io(),
+  })
+  assert.equal(r.ok, false, "形状异常必须 fail-closed（不当成「不存在」）")
+  assert.match(r.reason, /形状异常/u)
+  assert.equal(existsSync(criteriaFile()), false, "拒写 ⇒ store 零写入")
+})
+
+test("AG-53 goals.get(agent) 抛错 ⇒ 同「服务不可用」，异常不外泄给调用方", () => {
+  const ctx = goalCtx(() => ({ get: () => { throw new Error("host goals boom") } }))
+  assert.deepEqual(resolveCurrentGoal(ctx, GOAL_AGENT), { ok: false, why: "service-error" })
+  let r
+  assert.doesNotThrow(() => {
+    r = setCriteria({
+      sessionId: GOAL_AGENT.session.id, criteria: "c", check: "k",
+      goalId: "g-1", hostHasGoal: makeHostHasGoal(ctx, GOAL_AGENT), ...io(),
+    })
+  }, "读取抛错不得外泄给调用方")
+  assert.equal(r.ok, false, "读取抛错必须 fail-closed")
+  assert.match(r.reason, /服务不可用/u)
+  assert.equal(existsSync(criteriaFile()), false, "拒写 ⇒ store 零写入")
 })
 
 // 清理临时目录（best-effort；测试失败时不掩盖真错误）

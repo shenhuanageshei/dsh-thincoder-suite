@@ -52,14 +52,33 @@ export function firstChangelogSection(md) {
 }
 
 /**
- * CHANGELOG 顶部**计数行**：取首节 `**N/N**` 的 N（含「基线 X + 本批 Y」形态）。
- * 返回 `{ raw, actual, total, baseline, added, derivable }`；`actual === null` = 无计数行（G3 红）。
+ * CHANGELOG **死区**切片（`# Changelog` 之后、首个 `## [x]` 之前）——**两态定位器的第一态**。
+ * 2026-12-13：此前本档只读首节，而 `test/doc-hygiene.test.mjs` 的两态定位器优先认死区 ⇒
+ * 计数行按死区态放置时，`doc-hygiene` 绿、`release-check` 恒红（G-常驻3 实得 null）。
+ * 修法 = 与 doc-hygiene **同口径**：死区含计数行就读死区，否则回落首节（死区无标记时行为逐字不变）。
+ */
+export function changelogDeadZone(md) {
+  const s = String(md ?? "")
+  const first = /^##\s*\[[^\]]+\]/m.exec(s)
+  if (!first) return ""
+  const head = s.slice(0, first.index)
+  // 掐掉 `# Changelog` 标题行本身，只留标题与首个版本头之间的正文
+  return head.replace(/^#\s*Changelog[^\n]*\n?/m, "")
+}
+
+/**
+ * CHANGELOG 顶部**计数行**：**两态**取 `**N/N**` 的 N —— 死区优先，回落首节（含「基线 X + 本批 Y」形态）。
+ * 返回 `{ raw, actual, total, baseline, added, derivable, source }`；`actual === null` = 无计数行（G3 红）。
  * `derivable`：有「基线 + 本批」时，二者之和必须等于 N（**形态**可验——数值留给 tag 时点）。
+ * `source`：`"dead-zone" | "first-section"`（诊断用；两态都无 ⇒ null）。
  */
 export function parseChangelogCountLine(md) {
-  const sec = firstChangelogSection(md)
+  const dead = changelogDeadZone(md)
+  const useDead = /\*\*(\d+)\s*\/\s*(\d+)\*\*/.test(dead)
+  const sec = useDead ? dead : firstChangelogSection(md)
+  const source = useDead ? "dead-zone" : "first-section"
   const m = /\*\*(\d+)\s*\/\s*(\d+)\*\*/.exec(sec)
-  if (!m) return { raw: null, actual: null, total: null, baseline: null, added: null, derivable: false }
+  if (!m) return { raw: null, actual: null, total: null, baseline: null, added: null, derivable: false, source: null }
   const actual = Number(m[1])
   const total = Number(m[2])
   const bm = /基线\s*(\d+)/.exec(sec)
@@ -67,7 +86,7 @@ export function parseChangelogCountLine(md) {
   const baseline = bm ? Number(bm[1]) : null
   const added = am ? Number(am[1]) : null
   const derivable = baseline === null || added === null ? false : baseline + added === actual
-  return { raw: m[0], actual, total, baseline, added, derivable }
+  return { raw: m[0], actual, total, baseline, added, derivable, source }
 }
 
 /** `node --test --test-reporter=tap` 的通过计数（TAP 是**稳定机器格式**；人类可读的 `ℹ pass N` 不是契约）。 */
