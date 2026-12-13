@@ -53,6 +53,23 @@ test("A28-1: 注入与基线一致的版本 ⇒ 哨兵 match、warnings 为空�
     const r2 = await runVersionSentinel({ pkg: { version: PLATFORM_VERSION_BASELINE } }, { ...opts, warn: (...a) => collected.push(a.join(" ")) })
     assert.equal(r2.status, "match")
     assert.equal(collected.length, 0, "match ⇒ 零打印")
+    // ★ 批 68 / FR-68-3（AC-68-4 · 设计档 docs/2026-12-13-batch68-design.md §五 / §八）：
+    //   **常量断言 + 「基线 = 0.3.0-rc.1 时哨兵静默」正向腿**，且**一律用字面值**、不用常量自比。
+    //   为什么必须用字面值：上面三条腿都把 `PLATFORM_VERSION_BASELINE` 当输入 ⇒ 把基线改回
+    //   `0.2.2-rc.5` 时它们会**一起跟着变绿**，什么也证明不了（恒真腿）。字面值把「当前基线是哪一版」
+    //   钉住，正是 §八 负向断言 #2「把基线改回 0.2.2-rc.5 ⇒ AC-68-4 红」要的那条腿。
+    //   **变异自证（实跑口径）**：把 `PLATFORM_VERSION_BASELINE` 改回 `"0.2.2-rc.5"`（或把
+    //   `BASELINE_RECORDED_AT` 改回 `"2026-11-19"`）⇒ 下面三条断言必红。
+    assert.equal(PLATFORM_VERSION_BASELINE, "0.3.0-rc.1", "A68-1：验证基线 = 0.3.0-rc.1（批 68 上调）")
+    assert.equal(BASELINE_RECORDED_AT, "2026-12-13", "基线时点与基线同批同步（批 68）")
+    const literalCase = await evaluateVersionSentinel({ pkg: { version: "0.3.0-rc.1" } }, opts)
+    assert.equal(literalCase.status, "match", "基线字面值 0.3.0-rc.1 ⇒ match（实测 " + literalCase.status + "）")
+    assert.deepEqual(literalCase.warnings, [], "基线 = 0.3.0-rc.1 时哨兵静默（零告警）")
+    const collectedLiteral = []
+    resetVersionSentinelWarnForTests()
+    const rLiteral = await runVersionSentinel({ pkg: { version: "0.3.0-rc.1" } }, { ...opts, warn: (...a) => collectedLiteral.push(a.join(" ")) })
+    assert.equal(rLiteral.status, "match")
+    assert.equal(collectedLiteral.length, 0, "装配入口对基线字面值同样零打印（实测 " + collectedLiteral.length + " 条）")
   } finally { rmTemp(empty) }
 })
 
@@ -672,4 +689,3 @@ test("N-4 README 头部的工具数声明必须等于注册面基线（防跨档
   const other = REGISTRATION_SURFACE_BASELINE.textTool + 1
   assert.notEqual(claimed, other, "自证：本腿断言的是 claimed === 基线，而非恒真")
 })
-

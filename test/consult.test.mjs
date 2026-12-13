@@ -35,9 +35,14 @@ import {
   undigestedConsultSessions, CONSULT_DIGEST_REPLY_CAP,
   // 批 30 / US-5：注入面消毒（A30-8）与落盘日志定位 slug（A30-9 的证据通道）
   sanitizeInjectedText, projectKeySlug,
+  // 批 68 / FR-68-4（AC-68-5）：证据面三态的**受测入口**——出口与 digest 同源（不是手搓等价物）
+  readChildTurnEndReason,
   // 批 41（台账 t-6）：只读预设**内容**闸门的受测入口（T-39…T-41 直接驱动它，不手搓等价物）
   resolveConsultReadonlyRoute,
 } from "../lib/consult.mjs"
+// 批 68 / FR-68-4：三态如实声明的**单一事实源**（digest 里出现的那两句就是这两个常量——
+// 测试从模块 import，不在本档复制文案，否则文案漂移时本档恒绿）。
+import { SQLITE_EVIDENCE_REASON, UNKNOWN_EVIDENCE_REASON } from "../lib/session-log-evidence.mjs"
 // 批 41（台账 t-6 / 设计档 §五 FR-1）：发货模块名常量的单一事实源（T-42 的静态同步锁对位它）
 // + 纯函数层组合判据（T-41⑦ 直接驱动它：rows==null 降级分支 —— 审计 #4b —— 与非数组「形态不符」降级分支 —— 修复轮 #5）
 import { CONSULT_READONLY_MODULES, evaluatePresetDrift } from "../lib/preset-readonly-guard.mjs"
@@ -990,6 +995,12 @@ async function b30InjectionAndDiagnosticsChecks() {
           "★ digest 带出兜底读到的真因（删掉兜底读 ⇒ 本行必红）：" + JSON.stringify(digest.slice(0, 260)))
         assert.ok(digest.includes("Unexpected token"), "真因原文（reason.error.message）在场（不是只给 stopReason）")
         assert.ok(digest.includes("error: A30-9 真因"), "reason.kind 一并带出（单行证据行）")
+        // ★ 批 68 / FR-68-4（AC-68-5 · **jsonl 逐字回归腿**）：三态分流**不得**渗进 jsonl 部署——
+        //   只要真读到 turn/end，digest 里就不能出现另两态的措辞（sqlite / unknown 的如实声明）。
+        //   **变异自证**：把 readChildEvidence 的 jsonl 分支误判成 non-jsonl ⇒ 本三条必红。
+        assert.ok(!digest.includes("子代理面未验"), "jsonl 部署不得出现「子代理面未验」：" + JSON.stringify(digest.slice(0, 300)))
+        assert.ok(!digest.includes(SQLITE_EVIDENCE_REASON), "jsonl 部署不得出现 SQLite 的如实声明")
+        assert.ok(!digest.includes(UNKNOWN_EVIDENCE_REASON), "jsonl 部署不得出现定位失败的如实声明")
       } else {
         assert.ok(digest.includes("子代理面不可诊断"),
           "本运行时不带 zstd ⇒ 如实降级声明「不可诊断」（诚实降级，不假装读到）")
@@ -1017,6 +1028,83 @@ async function b30InjectionAndDiagnosticsChecks() {
           + JSON.stringify(digest.slice(0, 260)))
       assert.ok(!digest.includes("child session turn/end"), "退路里**不得**出现「读到了真因」的措辞")
     } finally { cleanup(h.sessionId, h.state) }
+  }
+
+  // ═══ 批 68 / FR-68-4（AC-68-5 · 设计档 docs/2026-12-13-batch68-design.md §五 FR-68-4 / §八）═══
+  // 判据：**三态各一条**（sqlite / unknown 的 reason 必须进 digest 且含「未验」；两者可分）
+  //      ＋ **jsonl 逐字回归**（见上一条 ④）＋ **异常不抛**（胶水守卫；删掉 try/catch ⇒ 本组红）。
+  // 夹具形态与 ④ 同源：stopReason=error、**无 diagnostic** ⇒ 走 childFailureEvidence 的兜底证据面。
+
+  // ——— ⑥b sqlite 部署：会话根下的 .segments/sessions.sqlite 在场 ⇒ 明写 SQLite 的「未验」 ———
+  {
+    const childId = "b68-sqlite-child-" + (++seq)
+    const sub = {
+      started: [],
+      async start(_kind, req) {
+        sub.started.push(req)
+        return { id: childId, result: Promise.resolve({ output: [], stopReason: "error" }), dispose: async () => { } }
+      },
+    }
+    const h = makeDeps({ subagents: sub })
+    try {
+      const segDir = join(h.dshHome, "sessions", ".segments")
+      mkdirSync(segDir, { recursive: true })
+      writeFileSync(join(segDir, "sessions.sqlite"), "b68-sqlite-stub", "utf8")
+      const r = await startConsultSession(h.deps, "问题", undefined)
+      const digest = await waitDigest(sessOf(h.state, r.id))
+      assert.ok(digest.includes(SQLITE_EVIDENCE_REASON),
+        "★ AC-68-5（sqlite）：模块的如实声明**原样**进 digest（删掉分流 / 换成 null ⇒ 本行必红）："
+          + JSON.stringify(digest.slice(0, 300)))
+      assert.ok(digest.includes("未验"), "sqlite 的 reason 必须含「未验」（硬判据）")
+      assert.ok(!digest.includes("child session turn/end"), "sqlite 部署**不得**出现「读到了 turn/end」的措辞")
+      assert.ok(!digest.includes(UNKNOWN_EVIDENCE_REASON), "三态可分：sqlite 不落 unknown 的那一句")
+      // 受测入口（与 digest 同源）：读取器对 sqlite 的结论 = 模块常量（不是自造文案）
+      assert.equal(readChildTurnEndReason(h.deps, { id: childId }, { session: { header: { cwd: h.cwd } } }),
+        SQLITE_EVIDENCE_REASON, "readChildTurnEndReason 在 sqlite 形态下返回模块常量（含「未验」）")
+    } finally { cleanup(h.sessionId, h.state) }
+  }
+
+  // ——— ⑥c unknown 部署：子会话 id 在场但会话目录 / 库文件都没有 ⇒ 明写「定位失败 ⇒ 未验」 ———
+  {
+    const childId = "b68-unknown-child-" + (++seq)
+    const sub = {
+      started: [],
+      async start(_kind, req) {
+        sub.started.push(req)
+        return { id: childId, result: Promise.resolve({ output: [], stopReason: "error" }), dispose: async () => { } }
+      },
+    }
+    const h = makeDeps({ subagents: sub })
+    try {
+      const r = await startConsultSession(h.deps, "问题", undefined)
+      const digest = await waitDigest(sessOf(h.state, r.id))
+      assert.ok(digest.includes(UNKNOWN_EVIDENCE_REASON),
+        "★ AC-68-5（unknown）：定位失败的如实声明**原样**进 digest（含「未验」）："
+          + JSON.stringify(digest.slice(0, 300)))
+      assert.ok(digest.includes("未验"), "unknown 的 reason 必须含「未验」（硬判据）")
+      assert.ok(!digest.includes(SQLITE_EVIDENCE_REASON), "三态可分：unknown 不落 sqlite 的那一句")
+      assert.ok(!digest.includes("child session turn/end"), "unknown 部署**不得**出现「读到了 turn/end」的措辞")
+    } finally { cleanup(h.sessionId, h.state) }
+  }
+
+  // ——— ⑥d 异常不抛腿（N-4 的胶水守卫）：取证面任何异常 ⇒ 按 unknown 处理，**不抛、不改写** ———
+  {
+    const base = makeDeps({ subagents: makeSubagents() })
+    // 注入一个**读时必抛**的 home 缝（pickDshHome 的第一步就是取 deps.dshHome）
+    //   ⚠ 必须用 defineProperty：`Object.assign` / 展开都会**当场求值** getter ⇒ 在构造期就抛，
+    //   那样测的就不再是取证面的守卫了（假腿）。
+    const throwingDeps = Object.assign({}, base.deps)
+    Object.defineProperty(throwingDeps, "dshHome", {
+      get() { throw new Error("b68-evidence-boom") },
+      enumerable: true,
+      configurable: true,
+    })
+    // 判据：返回**字符串**且逐字等于模块常量。删掉 readChildEvidence 的 try/catch ⇒ 异常冒到
+    // readChildTurnEndReason 的外层 catch ⇒ 返回 null ⇒ 下面第一条与第三条同时红（这就是本腿的可红性）。
+    const reason = readChildTurnEndReason(throwingDeps, { id: "b68-throw-child" }, { session: { header: { cwd: base.cwd } } })
+    assert.equal(typeof reason, "string", "★ 异常不抛腿：取证面异常 ⇒ 仍返回字符串结论（实测 " + JSON.stringify(reason) + "）")
+    assert.ok(String(reason).includes("未验"), "异常按 unknown 处理 ⇒ 「未验」必须在场：" + String(reason))
+    assert.equal(reason, UNKNOWN_EVIDENCE_REASON, "异常 ⇒ 逐字等于 UNKNOWN_EVIDENCE_REASON（不自造第二份文案）")
   }
 
   // ——— ⑥ A30-9 ③ codex 行：`env.diagnostics`（exit code / stderr）**一并显示**，不再只显示 userMessage ———
@@ -1183,7 +1271,7 @@ async function b30PermissionSurfaceChecks() {
   //   renderModelSurfaceEvidence），会诊侧零命中 ⇒ 本段把「会诊产物」这一半钉死。
   // ★ 两条产物各一条独立腿（派发回复的 detail 段 / settle 后的 digest）：**任一**缺声明或被改写成
   //   「只读生效」即红（分离断言 ⇒ 删哪一处都能定位，不是一条恒绿的大断言）。
-  const READONLY_CORE = "本部署无法保证只读（平台面无法收窄）"
+  const READONLY_CORE = "只读是工具面级收窄，不是沙箱级保证"
   {
     const sub = makeSubagents({ delayMs: 10, reply: "artifact-ok" })
     const h = makeDeps({ subagents: sub })
@@ -1192,19 +1280,19 @@ async function b30PermissionSurfaceChecks() {
       const dispatch = String(r.text ?? "")
       assert.ok(dispatch.includes(READONLY_CORE),
         "★ A30-10：**派发产物**必须带如实声明「" + READONLY_CORE + "」：" + dispatch)
-      assert.ok(dispatch.includes("弱证") && dispatch.includes("模型面"),
-        "★ 声明必须附**证据口径**（弱证 = allow 白名单下发 / 模型面 = 子会话 request/header）：" + dispatch)
+      assert.ok(dispatch.includes("118 → 37") && dispatch.includes("request/header"),
+        "★ 声明必须附**证据口径**（工具面 118 → 37 + 子会话 request/header 探针）：" + dispatch)
       assert.ok(!dispatch.includes("只读会诊"),
-        "★ 派发产物**不得**再自称「只读会诊」（平台面不可收窄：allow 白名单 ≠ 只读保证）：" + dispatch)
+        "★ 派发产物**不得**再自称「只读会诊」（沙箱未收窄：工具面收窄 ≠ 沙箱保证）：" + dispatch)
       const digest = await waitDigest(sessOf(h.state, r.id))
       const headLines = digest.split("\n").slice(0, 4).join(" / ")
       assert.ok(digest.includes(READONLY_CORE), "★ A30-10：**digest** 必须带如实声明：" + headLines)
-      assert.ok(digest.includes("弱证") && digest.includes("模型面") && digest.includes("request/header"),
-        "★ digest 的声明必须附证据口径（弱证 + 模型面通道）：" + headLines)
-      assert.ok(digest.includes("[run_code]"),
-        "★ 声明须带本部署实测模型面（[run_code] 单元素 ⇒ 残余绕行口在场）：" + headLines)
+      assert.ok(digest.includes("118 → 37") && digest.includes("102 名全挡") && digest.includes("danger-full-access"),
+        "★ digest 的声明必须带真机读数（118 → 37 / 102 名全挡 / 沙箱 danger-full-access）：" + headLines)
+      assert.ok(!digest.includes("[run_code] 单元素"),
+        "★ 声明**不得**再带已过时的「[run_code] 单元素」读数：" + headLines)
       assert.ok(!digest.includes("只读生效"),
-        "★ 声明**不得**被改写成「只读生效」（现场证据相反：会诊子会话实际改写过设计档）：" + headLines)
+        "★ 声明**不得**被改写成「只读生效」（沙箱未收窄）：" + headLines)
     } finally { cleanup(h.sessionId, h.state) }
   }
   // ★ 跨档防漂移锁：consult 侧与 `lib/eng.mjs`（renderModelSurfaceEvidence 的未验分支）必须**同一句**
@@ -1272,7 +1360,7 @@ async function b30PermissionSurfaceChecks() {
   const missingLine = renderModelSurfaceEvidence(missing, ["pwsh"])
   assert.ok(missingLine.includes("模型面未验"), "★ 明写「模型面未验」：" + missingLine)
   assert.ok(missingLine.includes("不得以「restrict 未抛错」代替"), "★ 明写不得用「未抛错」顶替模型面证据：" + missingLine)
-  assert.ok(missingLine.includes("本部署无法保证只读"), "★ 平台面无法收窄 ⇒ 如实声明「本部署无法保证只读」：" + missingLine)
+  assert.ok(missingLine.includes("只读是工具面级收窄，不是沙箱级保证"), "★ 未验分支必须带同源声明「只读是工具面级收窄，不是沙箱级保证」：" + missingLine)
   assert.ok(!missingLine.includes("收窄生效") && !missingLine.includes("已生效"),
     "★ 未验时**绝不**出现「已生效」类措辞（判据伪装的正是这一格）：" + missingLine)
   // 事件在场但不含工具面（形状漂移）⇒ 同样未验，与「读不到档」分开归因
@@ -2903,6 +2991,3 @@ test("池注册：只有 { runner: \"codex-cli\" } 字符串简写行时 consult
     "对照：空池不得注册 consult_start（否则 ① 无判别力）")
   assert.ok(!b.registered.some((t) => t.name === "escalate"), "对照：空池不得注册 escalate")
 })
-
-
-

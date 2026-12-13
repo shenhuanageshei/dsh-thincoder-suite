@@ -178,4 +178,4 @@ export function apply(ctx, candidates) {
 1. **名单完整性**：平台无通配 ⇒「五类全挡」只能是**截至本批的工具名集合**；平台新增工具时需扩表（需求档 §六 已登记）。
 2. **AC-7（沙箱回读 = read-only）不在本批**：那是另一条平台能力（`sandbox/mode` 事件），本批只解决工具面收窄。
 3. **restriction 与 PTC 程序的交互**：restriction 作用于 PTC 程序内部绑定的工具（平台注释），但本仓**未在本批**做程序内调用面的独立读数——以行为腿兜底，后续若出现 PTC 形态的只读子会话再补。
-4. **`cua_run_code` 遮蔽不了（2026-12-13 真机实证）**：它已进 `READONLY_DENY`（103 条），但 consult #5 的工具面仍列出它 ⇒ preset scope 的 restriction **到不了它**（最可能是该 PTC 程序入口由 agent 自身/包含项提供，平台语义下自身与包含项豁免）。⇒ 「真只读」还差这一条，需**平台面 per-agent 工具过滤**（0.3.0 的 `startActivation` 已证不支持 toolFilter）或插件级方案（查 CUA 根挂载点并阻止它进入子会话），列为下一批设计输入。
+4. **`cua_run_code` 遮蔽不了（2026-12-13 真机实证）**（★ 批 68 已处置：profile 配置绕过 `agentPreset:false`，见 [2026-12-13-batch68-design.md](./2026-12-13-batch68-design.md) FR-68-1）：它已进 `READONLY_DENY`（103 条），但 consult #5 的工具面仍列出它 ⇒ preset scope 的 restriction **到不了它**（最可能是该 PTC 程序入口由 agent 自身/包含项提供，平台语义下自身与包含项豁免）。⇒ 「真只读」还差这一条，需**平台面 per-agent 工具过滤**（0.3.0 的 `startActivation` 已证不支持 toolFilter）或插件级方案（查 CUA 根挂载点并阻止它进入子会话），列为下一批设计输入。

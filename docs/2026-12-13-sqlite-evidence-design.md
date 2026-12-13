@@ -4,7 +4,7 @@
 count-marks: 项|处|条|档
 -->
 
-- **日期**：2026-12-13 · **批次**：批 65（账本 `t-23`）· **状态**：**叶子模块已实施**（`lib/session-log-evidence.mjs` + `test/session-log-evidence.test.mjs`，8/8 绿）；**接线（§九）待对方文件空出**
+- **日期**：2026-12-13 · **批次**：批 65（账本 `t-23`）· **状态**：**叶子模块已实施** + **接线已落（批 68 / FR-68-4）**（`lib/session-log-evidence.mjs` + `test/session-log-evidence.test.mjs`，8/8 绿；接法 = 「前接 + 分流」，见 [2026-12-13-batch68-design.md](./2026-12-13-batch68-design.md) FR-68-4 与本文 §九）
 - **上位档**：[2026-12-12-dsh030-adapt-design.md](./2026-12-12-dsh030-adapt-design.md)（批 62；本档只处理它 §十-6 登记的那条残余）
 - **上游事实**：`packages/session/session-persistence-sqlite/README.md` —— 会话可存 SQLite（`<root>/.segments/sessions.sqlite`），但**出厂 profile 仍用 JSONL**
 
@@ -97,6 +97,14 @@ export function evidenceOf(dir) {
 
 **负向断言**：把 FR-65-2 的 sqlite 分支删掉 ⇒ AC-65-2 必红；把三态压成两态 ⇒ AC-65-3 必红。
 
-## §九 接线点（下一批，非本批）
+## §九 接线点（批 65 不落；**批 68 已落**，见本节末）
 
 `lib/consult.mjs` 的证据段：从 `CHILD_LOG_FILENAME` 常量（`:1011`）到「读日志取 `request/header`」的那一小段。接法：把「按文件名硬读」换成 `evidenceOf(childDir)`；`sqlite` / `unknown` 时把 `reason` 并入 digest 的如实声明段，并**跳过**免责声明改写。
+
+**批 68 落点（2026-12-13 · FR-68-4）**：接线已落，形状 =「前接 + 分流」——
+
+- `lib/consult.mjs` 顶部**别名导入** `locateChildSessionLog as locateChildEvidenceDir` / `evidenceOf` / `SQLITE_EVIDENCE_REASON` / `UNKNOWN_EVIDENCE_REASON`（别名是硬要求：本文件自己有一个同名私有 `locateChildSessionLog`）；
+- 新增私有 `readChildEvidence(deps, childId, cwd)`（[2026-12-13-batch68-design.md](./2026-12-13-batch68-design.md) §六 伪代码逐形）：整段 `try/catch` ⇒ 任何异常按 `unknown` 处理并给 `UNKNOWN_EVIDENCE_REASON`；
+- 消费点 = `readChildTurnEndReason` 与 `childFailureEvidence`：后者把非 `jsonl` 的模块 `reason` 写进 digest 的失败证据行，措辞为「子代理面未验（…）」——**不**借用 `child session turn/end` 标签（那是真读到 turn/end 时才成立的措辞）；
+- `readChildSessionLogText` 的既有导出与 `lib/eng.mjs` 的调用**未动**（本文 §三 非目标 ② 的口径不变）；
+- 测试腿并入既有 `test/consult.test.mjs` 块（零新增顶层 `test(`）：三态各一条 + jsonl 逐字回归 + 异常不抛。
