@@ -56,12 +56,14 @@ count-marks: 项|处|条|档
 | 类 | 名字 |
 |---|---|
 | **A 写盘** | `write` · `edit` · `apply_patch` · `str_replace_editor` · `openpencil_new` · `openpencil_create` · `openpencil_edit` · `openpencil_render` · `openpencil_pipeline_begin` · `openpencil_pipeline_batch` · `openpencil_pipeline_agent_run` · `openpencil_pipeline_finish` · `openpencil_pipeline_abort` · `guizang_library_add` · `ref_init` · `ref_install` · `ref_merge_index` · `team_link_export` · `guizang_voice` |
-| **B 执行** | `bash` · `pwsh` · `terminal_open` · `terminal_send` · `terminal_signal` · `terminal_close` · `terminal_read` · `terminal_list` · `ralph` · `workflow` · `cua` |
+| **B 执行** | `bash` · `pwsh` · `terminal_open` · `terminal_send` · `terminal_signal` · `terminal_close` · `terminal_read` · `terminal_list` · `ralph` · `workflow` · `cua` · `cua_run_code` |
 | **C 再委派** | `subagent` · `subagent_fork` · `consult_start` · `consult_stop` · `escalate` · `eng_coder` · `eng` · `advisor` · `send_message` · `team_link_send` |
 | **D 改宿主状态** | `task_add` · `task_claim` · `task_done` · `task_update` · `create_goal` · `update_goal` · `goal_criteria` · `goal_verify` · `schedule_create` · `schedule_edit` · `team_link_roster` · `team_link_rotate` · `team_link_recover` · `team_link_watch` · `team_link_block` · `team_link_team_append` · `team_link_team_archive` · `anti_drift_config` · `advisor_config` · `job_kill` · `plugin_manager` · `enter_worktree` · `exit_worktree` · `timeline_tree` · `timeline_tasks` · `timeline_reply` |
 | **E 桌面/浏览器控制** | 36 个 `ego_*`：`ego_auth_flush` · `ego_captcha` · `ego_cdp` · `ego_check` · `ego_cli` · `ego_click` · `ego_dialog` · `ego_doctor` · `ego_download` · `ego_drag` · `ego_fill` · `ego_help` · `ego_hover` · `ego_http` · `ego_js` · `ego_key` · `ego_login_import` · `ego_navigate` · `ego_page_info` · `ego_read_element` · `ego_replay` · `ego_script` · `ego_scroll` · `ego_select` · `ego_snapshot` · `ego_space_close` · `ego_space_open` · `ego_status` · `ego_tabs` · `ego_upload` · `ego_verify` · `ego_wait` · `ego_wait_for_human` · `ego_wait_for_response` · `ego_wait_for_selector` · `ego_wait_for_url`（底稿 = 本部署工具面，2026-12-13 读数） |
 
 > **2026-12-13 审计补表（用户裁定「补全 7 个」）**：A 类 +2（`team_link_export` 写 `.dsh-exports/` · `guizang_voice` 的 save/note 覆盖本机语气档案）、D 类 +5（`enter_worktree` / `exit_worktree` 建/切 git worktree · `timeline_tree` / `timeline_tasks` / `timeline_reply` 写计划树）；名单 **95 → 102**。底稿 = 本部署工具面**全量核对**（不再只看设计时能看到的那部分）。
+
+> **2026-12-13 真机补表（用户裁定「补」）**：真机探针复测（子会话 `cd020a49…`）显示工具面 118 → 38、名单零泄漏、读侧核心在，但残留 **`cua_run_code`**（桌面自动化/程序化执行入口，平台暴露名与 `cua` 不同）⇒ B 类 **+1**（`cua_run_code`；`cua` 本来就在名单里），名单 **102 → 103**。这条正是「逐名枚举、平台无通配」的已知限制在真机上第一次现形：机制没问题，是名单少一个名字。
 
 > `run_code` 刻意不在表里（平台禁止点名）。`read` / `read_image` / `glob` / `grep` / `skill` / `web_search` / `web_fetch` 是 preset 自有的读侧工具，**不进名单**（restriction 只作用于继承工具，本来就挡不到它们；写进 deny 也无害，但会让「名单 = 要挡的继承工具」这层语义变糊）。
 

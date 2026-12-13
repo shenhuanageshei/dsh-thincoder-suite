@@ -1865,7 +1865,7 @@ test("A29-7 (D-52): 会诊只读白名单对位锁——静态成员集 = 只读
   for (const [cls, names] of [
     ["A 写盘", ["write", "edit", "apply_patch", "openpencil_pipeline_finish", "ref_merge_index",
       "team_link_export", "guizang_voice"]],
-    ["B 执行", ["bash", "pwsh", "terminal_open", "terminal_send", "ralph", "workflow", "cua"]],
+    ["B 执行", ["bash", "pwsh", "terminal_open", "terminal_send", "ralph", "workflow", "cua", "cua_run_code"]],
     ["C 再委派", ["subagent", "subagent_fork", "consult_start", "escalate", "advisor", "team_link_send"]],
     ["D 改宿主状态", ["task_add", "task_done", "create_goal", "schedule_edit", "team_link_roster", "plugin_manager",
       "enter_worktree", "exit_worktree", "timeline_tree", "timeline_tasks", "timeline_reply"]],
