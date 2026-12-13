@@ -64,9 +64,11 @@ function sessionStubs(knownIds) {
 }
 
 // ————————————— 批 22 / D-39：信任栅栏的测试缝 —————————————
-// `makeApiHandler` 的 handler 现在**无条件**先问宿主 `ctx.get("connection")` 要拒绝码
-// （服务取不到 = 503 fail-closed ⇒ 空 ctx 直调会全变 503）。直调用例必须**显式**声明
-// 「本请求被放行」——放行是白纸黑字，不是靠门缺席。这正是本批的纪律：安全默认不迁就夹具。
+// `makeApiHandler` 的栅栏自 0.3.0 起是**两段**：
+//   ① 宿主路由准入已放行并把已鉴权 peer（对象）作为第三参交进来 ⇒ 直接放行（不再二次拒绝）；
+//   ② peer 缺席（0.2.x 宿主不套栅栏）⇒ 问 `ctx.get("connection").requestRejection`；
+//   两段都拿不到 / 回话契约外 / 第三参不是对象 ⇒ 503 fail-closed（空 ctx 直调即此路径）。
+// 直调用例必须**显式**声明「本请求被放行」——放行是白纸黑字，不是靠门缺席（安全默认不迁就夹具）。
 /** 放行 / 拒绝两态 stub：`undefined` = 放行；401 / 403 = 宿主拒绝码。 */
 const fenceCtx = (rejection = undefined) => ({
   get: (name) => (name === "connection" ? { requestRejection: () => rejection } : undefined),
@@ -1306,20 +1308,36 @@ test("D-39f: 放行 ⇒ 原行为零回归；且栅栏收到的是**原始 req �
   // 反证：peer 缺席 + 无 connection ⇒ 仍 503（不是「一律放行」）
   const neither = await hit(makeApiHandler({ get: () => undefined }, { baseConfig: {} }), "GET", CONFIG_API_PREFIX + "/config")
   assert.equal(neither.status, 503, "peer 与 connection 皆无 ⇒ 仍 fail-closed")
+  // 反证 2（评审 #4）：第三参不是对象（标量/布尔）⇒ 不得当成「宿主已放行」
+  for (const scalar of [true, "peer", 42]) {
+    const bad = await hit(makeApiHandler({ get: () => undefined }, { baseConfig: {} }), "GET", CONFIG_API_PREFIX + "/config", undefined, scalar)
+    assert.equal(bad.status, 503, "标量第三参 " + JSON.stringify(scalar) + " ⇒ 仍 503（不得静默开门）")
+  }
 })
 
 // ★ 2026-10-17 交付评审 #3 修：标题原写「**全部 8 个端点**」—— 而批 36 新增的
 //   `GET /tasks`（看板载荷）与 `POST /tasks/claim`（接手）不在矩阵里 ⇒ 「全部」这个声明
 //   与现役端点数不符（AGENTS.md 卫生第 4 条「状态行与事实同步」）。⇒ 补齐到 **10 个**，标题同步。
-test("D-39g: 全部 10 个端点同此一门（方法 × 路径矩阵，拒绝码一律透传）", async () => {
+// ★ 2026-12-13 评审 #2：批 49 的 `GET /antigravity/models` **又**漏进矩阵（10 → 11，同一缺陷类
+//   第二次）⇒ 本次除补矩阵外，把「全部 N」改成**机械断言**（矩阵长度 == `makeApiHandler` 的
+//   `if (req.method ===` 分支数）——声明与现役面从此同生共死。
+test("D-39g: 全部 11 个端点同此一门（方法 × 路径矩阵，拒绝码一律透传）", async () => {
   const handler = makeApiHandler(fenceCtx(401), { baseConfig: {}, sessionExists: () => false, stateOf: () => ({}) })
   const matrix = [
-    ["GET", "/config"], ["GET", "/session"], ["GET", "/codex/models"], ["GET", "/catalog"],
+    ["GET", "/config"], ["GET", "/session"], ["GET", "/codex/models"], ["GET", "/antigravity/models"], ["GET", "/catalog"],
     ["PUT", "/config"], ["DELETE", "/config"], ["POST", "/apply-session"], ["DELETE", "/session"],
     // 批 36 / 批 36-补 新增的两条（栅栏在 makeApiHandler 分派之前，机制上本已覆盖，
     // 这里补进矩阵是为了让「全部 N 个」这个**声明**与现役端点数对得上）
     ["GET", "/tasks"], ["POST", "/tasks/claim"],
   ]
+  // ★ 2026-12-13 评审 #2：把「全部 N 个」从人工声明变成机械断言（该档已漂过两次：8→10、10→11）。
+  const apiSrc = readFileSync(join(PLUGIN_DIR, "lib", "index.mjs"), "utf8")
+  const apiStart = apiSrc.indexOf("export function makeApiHandler")
+  const apiEnd = apiSrc.indexOf("\nexport ", apiStart + 10)
+  const apiBody = apiSrc.slice(apiStart, apiEnd > 0 ? apiEnd : undefined)
+  const branchCount = (apiBody.match(/if \(req\.method ===/g) ?? []).length
+  assert.equal(matrix.length, branchCount,
+    "「全部 N 个端点」矩阵必须与 makeApiHandler 的分支数一致（实测矩阵 " + matrix.length + " / 分支 " + branchCount + "）")
   const leaks = []
   for (const [method, path] of matrix) {
     const body = method === "PUT" || method === "POST" ? {} : undefined

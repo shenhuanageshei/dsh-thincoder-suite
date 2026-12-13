@@ -721,7 +721,14 @@ test("AG-23 假 fs 的大量空目录 / 单目录大量条目 / 永不返回的 
             config: { antigravityCli: {} },
             isolationLimits: { maxFiles: 1 },
             deadline: Date.now() + 50,
-            isolationFs: { mkdtemp: async () => keep, cp: async () => { cpCalls += 1 }, rm: async () => {} },
+            // ★ 2026-12-13 去抖（本用例在跑量下三次红）：原夹具走真实 fs + 50ms 预算，1 文件的小目录
+            //   常在 50ms 内测完 ⇒ 不触发 deadline ⇒ 期望的 reject 落空（结果取决于机器快慢）。
+            //   现在注入**永不返回**的 opendir（与 ③ 第一段同一形态）⇒ deadline 必定触发，确定性 fail-closed。
+            isolationFs: {
+              opendir: async () => ({ read: () => new Promise(() => {}), close: async () => {} }),
+              lstat: async () => { throw new Error("should not be reached") },
+              mkdtemp: async () => keep, cp: async () => { cpCalls += 1 }, rm: async () => {},
+            },
           }),
           (e) => e && e.code === "WORKSPACE_ISOLATION_UNAVAILABLE",
           "deadline 超限（默认 fail）⇒ fail-closed",
