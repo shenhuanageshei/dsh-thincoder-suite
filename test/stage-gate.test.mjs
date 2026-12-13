@@ -29,7 +29,8 @@ import { sessionState, dropSession } from "../lib/state.mjs"
 process.env.DSH_HOME = ""
 const PLUGIN_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const LIB_DIR = join(PLUGIN_DIR, "lib")
-const ENG_SRC = readFileSync(join(LIB_DIR, "eng.mjs"), "utf8")
+// EOL 归一：见 test/doc-hygiene.test.mjs 同款说明（LF blob 在 core.autocrlf=true 的检出里是 CRLF）。
+const ENG_SRC = readFileSync(join(LIB_DIR, "eng.mjs"), "utf8").replace(/\r\n/g, "\n")
 
 const BANNER_HEAD = "[thincoder-suite] stage verification: "
 
@@ -141,9 +142,14 @@ test("T-SG4 (AC-11 / 锚 N5): 每个成功交付返回点各调一次 stageGateN
   // lib/child-process.mjs（killTree 的 taskkill 回落：未注入 spawn 时用真 spawn，与 codex 原实现
   // 逐字同义；抽模块不改行为）。新基线 = 6；再新增执行面（计数 > 6）仍会红（锁的判别力不降，
   // 只随设计变更换基线）。
+  // 批 58 再换基线 6 → 7：隔离副本的 **Git 清单**读面（`tryGitManifest` → `makeGitRunner`，异步
+  // `execFile("git", …)`；设计档 2026-12-09-config-safety §四 D2「Git 仓优先清单驱动真拷贝」与
+  // 2026-12-04-antigravity-runner §8.1「git 腿用异步 execFile」）落在 lib/antigravity-adapter.mjs
+  // ⇒ 该模块 1 → 2 处（另一处仍是 agy 子进程）、总数 6 → 7。新增执行面须登记理由；锁的判别力
+  // 不降：再新增（计数 > 7）仍会红。
   const hits = readdirSync(LIB_DIR).filter((f) => f.endsWith(".mjs"))
     .reduce((n, f) => n + (readFileSync(join(LIB_DIR, f), "utf8").match(/child_process/g) ?? []).length, 0)
-  assert.equal(hits, 6, "`lib/**` 的子进程调用点计数 = 6（codex 适配器 + lib/host-check.mjs 宿主验收 D48-2 + lib/system-proxy.mjs 系统代理读取 + lib/antigravity-adapter.mjs + lib/workspace-fingerprint.mjs + lib/child-process.mjs，批 49 新基线）——实测 " + hits)
+  assert.equal(hits, 7, "`lib/**` 的子进程调用点计数 = 7（codex 适配器 + lib/host-check.mjs 宿主验收 D48-2 + lib/system-proxy.mjs 系统代理读取 + lib/antigravity-adapter.mjs 的 2 处〔agy 子进程 + 隔离清单 git 腿〕 + lib/workspace-fingerprint.mjs + lib/child-process.mjs，批 58 新基线）——实测 " + hits)
 })
 
 // ————————————— ③ 端到端：横幅前置 + 报告正文一字不改 + 失败路径反向 —————————————
@@ -239,7 +245,12 @@ test("T-SG5 (US-8 / US-9): 端到端——横幅落在交付文本**前部**，�
 })
 
 test("T-SG6 (D9-11 / AC-14): 门不碰任务书——T9 fixture 逐字节未动，brief 渲染零改动", () => {
-  const fixture = readFileSync(join(PLUGIN_DIR, "test", "fixtures", "coder-brief-with-docs.txt"))
+  // EOL 归一：fixture blob 是 LF，core.autocrlf=true 的检出会写成 CRLF；buildCoderBrief 恒产出 LF
+  // ⇒ 归一后比的才是「brief 内容逐字节」，不是 checkout 投影。
+  const fixture = Buffer.from(
+    readFileSync(join(PLUGIN_DIR, "test", "fixtures", "coder-brief-with-docs.txt"), "utf8").replace(/\r\n/g, "\n"),
+    "utf8",
+  )
   const actual = Buffer.from(
     buildCoderBrief("implement the design doc", ["docs/2026-09-02-session-state-stages-design.md", "docs/other.md"]),
     "utf8",

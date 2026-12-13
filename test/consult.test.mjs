@@ -1605,7 +1605,9 @@ test("A29-7 (D-52): 会诊只读白名单对位锁——静态成员集 = 只读
   // （台账 §三零改：零新增顶层 test(）。
 
   // —— T-35：两条 preset 行都在，config.id 精确，plugins 非空 ——
-  const patchSrc = readFileSync(new URL("../cordis.patch.yml", import.meta.url), "utf8")
+  // EOL 归一：patch blob 是 LF，core.autocrlf=true 的检出会写成 CRLF（下面的行清单正则 / 模块名切片
+  // 都按 \n 锚定，归一后同一份 blob 在 LF 与 CRLF 检出上读数一致）。
+  const patchSrc = readFileSync(new URL("../cordis.patch.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n")
   /** 从 patch 源码切出一行 Loader 条目：以同缩进的 `- id:` 兄弟行收尾（缩进感知，避免吞掉相邻行）。 */
   const loaderRow = (src, rowId) => {
     const esc = rowId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -2376,7 +2378,9 @@ test("T-42（批 41 · 设计档 §八）：发货定义同步锁——cordis.pa
     return out
   }
 
-  const patchSrc = readFileSync(new URL("../cordis.patch.yml", import.meta.url), "utf8")
+  // EOL 归一：patch blob 是 LF，core.autocrlf=true 的检出会写成 CRLF（下面的行清单正则 / 模块名切片
+  // 都按 \n 锚定，归一后同一份 blob 在 LF 与 CRLF 检出上读数一致）。
+  const patchSrc = readFileSync(new URL("../cordis.patch.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n")
   const parsed = moduleNamesOfPreset(patchSrc)
   assert.ok(parsed !== null, "T-42：cordis.patch.yml 必须能锚定 id: preset-thincoder-consult-ro 并定位到 plugins:")
   assert.deepEqual([...parsed].sort(), [...CONSULT_READONLY_MODULES].sort(),

@@ -4067,9 +4067,10 @@ test("D-29: 设置页表单接线齐全（静态核对——client.js 无既有 
     // ① 初始态（effective → draft 表单串）
     assert.ok(src.includes(field + ": effective && effective." + field + " !== undefined"),
       field + " 缺 draft 初始态接线（effective → 表单串）")
-    // ② 草稿 → PUT 载荷（空字段不发送）
-    assert.ok(src.includes("config." + field + " = Number(draft." + field + ")"),
-      field + " 缺草稿 → PUT 载荷接线")
+    // ② 草稿 → PUT 载荷（★ 批 58：清空发 null = 删该 user 键、回落 base；旧语义「空字段不发送」
+    //   在整份替换时代等效于删除，深合并下等于「保留旧值」⇒ 用户永远清不掉，已随批 58 翻案）
+    assert.ok(src.includes("config." + field + " = (") && src.includes(") ? null : Number(draft." + field + ")"),
+      field + " 缺草稿 → PUT 载荷接线（批 58 空值映射：清空 = null）")
     // ③ 表单校验分支（区间常量）
     assert.ok(src.includes("draft." + field + " !== \"\"") && src.includes(field + " 必须是 "),
       field + " 缺前端校验分支或错误文案")

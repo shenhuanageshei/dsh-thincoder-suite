@@ -23,7 +23,9 @@ process.env.DSH_HOME = ""
 
 const mkHome = () => mkdtempSync(join(tmpdir(), "thincoder-f13-"))
 const rmHome = (h) => { try { rmSync(h, { recursive: true, force: true }) } catch { /* 已清理 */ } }
-const readFixture = (name) => readFileSync(new URL("./fixtures/" + name, import.meta.url), "utf8")
+// EOL 归一：fixture blob 是 LF，core.autocrlf=true 的检出会写成 CRLF；T9 逐字节比对的对象是
+// buildCoderBrief 的产出（恒 LF），不是检出投影。
+const readFixture = (name) => readFileSync(new URL("./fixtures/" + name, import.meta.url), "utf8").replace(/\r\n/g, "\n")
 
 /** 铸造一枚格式合法的 design token（uuid:expiresAt，两段；D-30 删除了 HMAC 签名腿）。 */
 function makeToken(expiresAt = Date.now() + 3600_000) {

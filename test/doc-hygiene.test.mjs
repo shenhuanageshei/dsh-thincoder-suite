@@ -372,7 +372,10 @@ test("DOC-HYGIENE T3（锚 V5 / V10 / V11② / V12②③）: 批 11 新文本六
 
 // ═══════════════ ④ 失败后缀块与出口边界（锚 V6 / V7 / V8） ═══════════════
 
-const ENG_SRC = read("lib/eng.mjs")
+// EOL 归一（本仓无 .gitattributes：LF blob 在 core.autocrlf=true 的检出里会变成 CRLF）。
+// 本组锚断的是**源文本形状**（子串 / 行序 / 切片），与 checkout 的 EOL 投影无关 ⇒ 读入先归一到 LF，
+// 让同一份 blob 在 LF 与 CRLF 检出上读数一致（归一不改任何被断言的子串与行数）。
+const ENG_SRC = read("lib/eng.mjs").replace(/\r\n/g, "\n")
 /** 失败/abort 返回点的**既有**识别谓词（与 test/stage-gate.test.mjs 的 T-SG4 同款，刻意复用）。 */
 const FAIL_RE = /status: "failed"|failureText\(|eng_coder error|eng_coder aborted|eng_coder ended|failed to start/
 /** 后缀块五项菜单 + 不自动重派 + 用户裁决 + 三要素（§6.2 的逐字交付内容）。 */

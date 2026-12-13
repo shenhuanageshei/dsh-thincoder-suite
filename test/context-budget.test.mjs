@@ -695,8 +695,8 @@ test("T-CB9 (§5.5): 设置页 contextTokens 卡片六条 UI 规格逐条在位�
     "⑤ 内联校验报错串")
   // ⑥ reset 语义：清空 = 删除该键（回落自动跟随）
   assert.ok(src.includes('setOf(["advisor", "contextTokens"], curOf(["advisor", "contextTokens"], ""))'), "⑥ reset 清空 = 删键")
-  // 草稿 payload（空字段不发送 = 不覆盖 base）
-  assert.ok(src.includes("advisor.contextTokens = Number(draft.advisor.contextTokens);"), "payload")
+  // 草稿 payload（★ 批 58：清空发 null = 删 user 键、回落 base；不再是「空字段不发送」）
+  assert.ok(src.includes("advisor.contextTokens = (!draft.advisor ||") && src.includes(") ? null : Number(draft.advisor.contextTokens);"), "payload")
   assert.ok(src.includes('contextTokens: typeof a.contextTokens === "number" ? String(a.contextTokens) : ""'),
     "effective → 草稿回填")
   // 渲染串零 markdown 强调泄漏（** 只允许出现在 JS 注释里，不得进任何渲染字符串）
