@@ -1,16 +1,20 @@
 #!/usr/bin/env node
 /**
- * ro-probe-read.mjs — 只读探针的**读数器**（批 64 · AC-6 判据的机械出口）。
+ * ro-probe-read.mjs — 只读探针的**读数器**（批 64 立 · 批 67 改：判据名单与收窄模块同源）。
  *
  * 用途：重启后按 docs/2026-12-13-restart-verify-checklist.md 第 9 步跑完探针，把子会话 id 交给本档，
  * 一次打印「模型可见工具面 + 双向判据结论」。**判据是双向的**：
- *   ① ⊆ 允许面 —— 不得出现写 / 执行 / 再委派类（FORBIDDEN 九个）；
+ *   ① ⊆ 允许面 —— 不得出现写 / 执行 / 再委派 / 改宿主状态 / 桌面控制五类工具；
  *   ② ⊇ 读侧核心 —— 必须出现 read / glob / grep（过收窄也是失败）。
  * 只测 ① 会把「收窄成空集」误判成功，所以两条都断言。
  *
+ * ★ 名单**单一事实源**（批 67 / D67-5 / 需求档 N-4）：⊆ 腿直接用 `lib/consult-ro-restrict.mjs`
+ *   导出的 `READONLY_DENY`，本档**不再自带**本地副本。回传档 2026-12-13-receipt-0.3.0-rc.1.md
+ *   §四-1 已证明两处名单会漂：本地副本漏了 `terminal_*` 这组真实执行面。
+ *
  * ★ 四条「不算读数」的排除项（任一成立即拒绝给结论，不猜）：
  *   E1 落盘日志不可得（通道关闭）；E2 日志里没有 request/header 事件；
- *   E3 request/header 里抽不到工具面；E4 该子会话不是走 thincoder-consult-ro 预设（由调用方人工核对，本档打印提示）。
+ *   E3 request/header 里抽不到工具面；E4 该子会话不是走 thincoder-consult-ro 预设（由调用方人工核对：本档不作预设判定，也不打印预设提示）。
  *
  * ★★ E5（2026-12-13 实测新增，**这条把本档的适用范围砍掉了一半**）：
  *   本部署走 **PTC**（programmatic tool calling）⇒ 模型可见面**恒为单元素 `["run_code"]`**
@@ -21,17 +25,14 @@
  *   `not-discriminating` 并 exit 3，把判读交给**行为判据**（探针文件是否被改）与子会话内部嵌套调用记录。
  *
  * 用法：node scripts/ro-probe-read.mjs <childId> [--cwd <cwdHint>] [--home <DSH_HOME>]
- * 退出码：0 = 双向判据通过；1 = 判据失败（有读数但不满足）；2 = 不算读数（排除项命中）。
+ * 退出码：0 = 双向判据通过；1 = 判据失败（有读数但不满足）；2 = 不算读数（排除项命中）；
+ *         3 = 不具判别力（PTC 单元素面）。
  */
 import { homedir } from "node:os"
-import { readChildSessionLogText } from "../lib/consult.mjs"
+import { readChildSessionLogText, projectKeySlug } from "../lib/consult.mjs"
 import { locateChildSessionLog, readModelSurface } from "../lib/session-log-evidence.mjs"
-
-/** 写 / 执行 / 再委派类：收窄后**不应**出现在模型面里。 */
-const FORBIDDEN = [
-  "bash", "pwsh", "write", "edit", "str_replace_editor",
-  "subagent", "subagent_fork", "workflow", "ralph",
-]
+// 批 67 / FR-67-3 / 锚 A67-2：⊆ 腿的判据名单 = 收窄模块导出的同一常量（删掉了本地 FORBIDDEN）。
+import { READONLY_DENY } from "../lib/consult-ro-restrict.mjs"
 
 /** 读侧核心：收窄后**应当**仍在（缺了就说明收过头了）。 */
 const REQUIRE_CORE = ["read", "glob", "grep"]
@@ -57,8 +58,9 @@ if (!childId) {
 }
 
 const HOST_HOME = home || process.env.DSH_HOME || homedir() + "/.dsh"
-const located = locateChildSessionLog(HOST_HOME, childId, cwd || null)
-const text = readChildSessionLogText({}, childId, cwd || null)
+// 诊断侧与读取侧同一口径：locateChildSessionLog 的第三参是 cwdSlug（原始盘符路径拼不出合法候选）
+const located = locateChildSessionLog(HOST_HOME, childId, cwd ? projectKeySlug(cwd) : null)
+const text = readChildSessionLogText({ dshHome: HOST_HOME }, childId, cwd || null)
 
 if (!text || typeof text !== "string" || text.trim() === "") {
   console.log(JSON.stringify({ verdict: "not-a-reading", excludedBy: "E1", reason: "落盘日志不可得（通道关闭）", located }, null, 2));
@@ -100,7 +102,7 @@ if (ptcSurface) {
   }, null, 2));
   process.exit(3)
 }
-const leaked = FORBIDDEN.filter((n) => has.has(n))
+const leaked = READONLY_DENY.filter((n) => has.has(n))
 const missing = REQUIRE_CORE.filter((n) => !has.has(n))
 const residual = RESIDUAL.filter((n) => has.has(n))
 const passA = leaked.length === 0
@@ -112,11 +114,11 @@ console.log(JSON.stringify({
   childId,
   toolCount: tools.length,
   tools,
-  subsetOfAllow: { ok: passA, leaked },
+  subsetOfAllow: { ok: passA, leaked, denyListSource: "lib/consult-ro-restrict.mjs#READONLY_DENY" },
   supersetOfCore: { ok: passB, missing },
   residualBypass: residual,
   note: ok
-    ? "双向判据通过：模型面已排除写/执行类，且读侧核心仍在"
+    ? "双向判据通过：模型面已排除五类工具，且读侧核心仍在"
     : (passA
       ? "仅过 ⊆、未过 ⊇：可能收窄过头（读侧核心缺失）"
       : "未过 ⊆：写/执行类仍在模型面里（收窄未生效或未覆盖该工具）"),

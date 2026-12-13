@@ -49,7 +49,8 @@ import { sessionState, dropSession } from "../lib/state.mjs"
 // ★ 批 63（FR-2）：路线解析函数也直接受测（四形状夹具 T-28b）
 // ★ 批 64（FR-4）：只读沙箱的注入与回读也直接受测（seedReadOnlySandbox）
 import { dispatchSubagent, subagentDispatchAvailable, resolveSubagentRoute, seedReadOnlySandbox } from "../lib/subagent-dispatch.mjs"
-// 批 64（FR-3）：只读收窄行的受测入口（单次 deny；名单 = 候选 ∩ 运行时已注册名）
+// 批 64（FR-3）立 / 批 67（FR-67-1 / FR-67-2）改：只读收窄行的受测入口（单次 deny）。
+// 名单按**宿主形态**分流：0.3.0（有 getAll）直接下发全名单；0.2.2 基线（只有 definitions）才取交集。
 import { apply as applyConsultReadonlyRestrict, READONLY_DENY } from "../lib/consult-ro-restrict.mjs"
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -1845,103 +1846,195 @@ test("A29-7 (D-52): 会诊只读白名单对位锁——静态成员集 = 只读
       "T-38：broken:false（健康）⇒ 必须放行，不得误判为 broken：" + JSON.stringify(r38d))
   } finally { cleanup(hT38d.sessionId, hT38d.state) }
 
-  // ═════ 批 64（台账 t-22 / 设计档 2026-12-12-dsh030-adapt-design.md §五 FR-3 / FR-4）═════
-  // 只读两层的夹具（a–e）**全部并入本既有块**（台账 §三零改：零新增顶层 test()）：
-  //   a) 取不到名字表 ⇒ false；b) 空名单 ⇒ false（AC-10）；c) restrict 抛错 ⇒ 零注册 + false 且不抛；
-  //   d) 正常路径 ⇒ 恰好一次 restrict（防再次写成逐名循环）；e) seedReadOnlySandbox 回读三态 + 派发接线。
-  // ★ 变异自证：把 apply 改成循环调用 ⇒ d 的「恰好一次」必红；删掉 append ⇒ e 的回读/追加腿必红。
+  // ═════ 批 67（设计档 docs/2026-12-13-readonly-enforce-design.md FR-67-1 / FR-67-2 ·
+  //       AC-67-1 / AC-67-2 / AC-67-7 / AC-67-8；需求档 N-1 / N-3 / N-5）═════
+  // 只读收窄**按宿主形态分流**（D67-2 / D67-3）：
+  //   ① 有 getAll（0.3.0）⇒ 不取名字表、不算交集，直接单次 deny 全名单；
+  //   ② 只有 definitions（0.2.2 基线）⇒ 取交集，未知名不喂给 restrict；
+  //   ③ 服务/方法缺席 · 名单为空 · 取不到名字表 · 零交集 · restrict 抛错 ⇒ 零注册 + false + 恰一条告警。
+  // ★ 夹具全部并入本既有块（台账 §三零改：零新增顶层 test()）。
+  // ★ 变异自证（口径 = 设计档 §八「负向断言（必须能红）」）：
+  //   ① 改回「先 getAll() 求交集」⇒ AC-67-1 的「getAll 零调用」必红；
+  //   ② 把 READONLY_DENY 里的 terminal_* 删掉 ⇒ ① 的 B 类代表名腿红（探针已无本地名单，
+  //      AC-67-3 锁的是「名单同源」⇒ 常量自身删名它看不见——§八 负向断言 #2）；
+  //   ③ READONLY_DENY 置空 ⇒ AC-67-1 与 ① 五类代表名腿红（AC-67-8 的夹具显式传 []，
+  //      与常量无关 ⇒ 置空不会让它红——§八 负向断言 #3）；
+  //   ④ 去掉 apply 的 try/catch ⇒ AC-67-7 的「不抛」腿必红。
 
-  // —— a) 取不到名字表 ⇒ 返回 false（不猜名字；零注册） ——
-  const noReaderCalls = []
-  const pushRestrict = (filter) => noReaderCalls.push(filter)
-  assert.equal(applyConsultReadonlyRestrict({ tools: { restrict: pushRestrict } }), false,
-    "FR-3-a：ctx.tools 没有任何取名方法（getAll / definitions）⇒ 判未收窄返回 false")
-  assert.equal(applyConsultReadonlyRestrict({ tools: { getAll: () => null, restrict: pushRestrict } }), false,
-    "FR-3-a：getAll 返回非数组 ⇒ 名字表取不到 ⇒ false")
-  assert.equal(applyConsultReadonlyRestrict({ tools: { definitions: () => { throw new Error("defs boom") }, restrict: pushRestrict } }), false,
-    "FR-3-a：definitions 抛错 ⇒ 名字表取不到 ⇒ false（且不抛）")
-  assert.equal(noReaderCalls.length, 0, "FR-3-a：判未收窄时零注册（不猜名字）")
+  // —— ① 名单内容：五类逐名枚举的**代表名**在场；run_code 与读侧自有工具**不在** ——
+  for (const [cls, names] of [
+    ["A 写盘", ["write", "edit", "apply_patch", "openpencil_pipeline_finish", "ref_merge_index",
+      "team_link_export", "guizang_voice"]],
+    ["B 执行", ["bash", "pwsh", "terminal_open", "terminal_send", "ralph", "workflow", "cua"]],
+    ["C 再委派", ["subagent", "subagent_fork", "consult_start", "escalate", "advisor", "team_link_send"]],
+    ["D 改宿主状态", ["task_add", "task_done", "create_goal", "schedule_edit", "team_link_roster", "plugin_manager",
+      "enter_worktree", "exit_worktree", "timeline_tree", "timeline_tasks", "timeline_reply"]],
+    ["E 桌面/浏览器", ["ego_click", "ego_script", "ego_wait_for_url"]],
+  ]) {
+    for (const n of names) assert.ok(READONLY_DENY.includes(n), "批 67 名单必须覆盖 " + cls + " 的代表名：" + n)
+  }
+  assert.equal(READONLY_DENY.includes("run_code"), false, "N-3：run_code 不得进名单（平台禁止点名）")
+  for (const ro of ["read", "read_image", "glob", "grep", "skill", "web_search", "web_fetch"]) {
+    assert.equal(READONLY_DENY.includes(ro), false,
+      "FR-67-2 注：读侧工具不进名单（" + ro + " 是 preset 自有 scope-local 工具，restriction 挡不到它）")
+  }
 
-  // —— b) 空名单 ⇒ 显式 false（AC-10），零注册 ——
-  const emptyCalls = []
-  const emptyCtx = { tools: { getAll: () => ["read", "bash"], restrict: (filter) => emptyCalls.push(filter) } }
-  assert.equal(applyConsultReadonlyRestrict(emptyCtx, []), false,
-    "FR-3-b / AC-10：空名单 ⇒ 显式 false（不是静默 no-op）")
-  assert.equal(emptyCalls.length, 0, "FR-3-b：空名单时零注册")
+  // —— ①a 名单无重复（FR-67-2 的逐名枚举口径）：重复条目会让去重后的真实覆盖面缩水，
+  //   而 AC-67-1 的 deny 深等于仍会绿（两边都是同一份带重复的常量）⇒ 必须单独钉一条。
+  //   **变异自证**：把名单里任意一行复制成两份 ⇒ 本条必红。
+  assert.equal(new Set(READONLY_DENY).size, READONLY_DENY.length,
+    "FR-67-2：READONLY_DENY 不得有重复条目（实得 " + READONLY_DENY.length + " 条，去重后 "
+    + new Set(READONLY_DENY).size + " 条）")
 
-  // —— c) restrict 抛错 ⇒ 零注册 + false 且不抛（preset 行绝不能冒泡） ——
-  const warnLines = []
-  const origWarn = console.warn
-  let restrictThrew = false
-  let restrictResult
-  console.warn = (...args) => { warnLines.push(args.map(String).join(" ")) }
+  // —— ①b AC-67-3 / FR-67-3（锚 A67-2）：探针的判据名单与收窄模块**同源** ——
+  //   静态锁：探针不得再带本地名单副本，⊆ 腿必须直接用 READONLY_DENY——两处名单必漂
+  //   （回传档 §四-1 实证：本地副本漏了 terminal_* 这组真实执行面）。
+  //   **变异自证**：把探针改回 `const FORBIDDEN = [...]` 的本地副本 ⇒ 下面「不得再有本地名单」必红。
+  const b67ProbeSrc = readFileSync(new URL("../scripts/ro-probe-read.mjs", import.meta.url), "utf8")
+  const b67OwnListRe = /const\s+[A-Z_]*FORBIDDEN[A-Z_]*\s*=\s*\[/
+  assert.equal(b67OwnListRe.test("  const FORBIDDEN = [\"bash\"]"), true,
+    "谓词自证：本地名单副本必须被判出（不是恒真断言）")
+  assert.equal(b67OwnListRe.test(b67ProbeSrc), false,
+    "A67-2：探针不得再有本地名单常量 FORBIDDEN（两处名单必漂）")
+  assert.match(b67ProbeSrc, /import\s*\{[^}]*\bREADONLY_DENY\b[^}]*\}\s*from\s*"\.\.\/lib\/consult-ro-restrict\.mjs"/,
+    "AC-67-3：探针必须从收窄模块 import READONLY_DENY（单一事实源）")
+  assert.match(b67ProbeSrc, /READONLY_DENY\.filter\(/,
+    "AC-67-3：⊆ 腿必须直接用该常量过滤（不得再中转出第二份名字表）")
+
+  // —— ② AC-67-1：0.3.0 形态（有 getAll）⇒ getAll 零调用、restrict 恰好一次、deny 深等于全名单 ——
+  const b67v030 = { getAll: 0, definitions: 0, restricts: [] }
+  const b67v030Ctx = {
+    tools: {
+      getAll: () => { b67v030.getAll++; return ["read", "glob", "grep", "run_code"] },
+      definitions: () => { b67v030.definitions++; return ["read"] },
+      restrict: (filter) => b67v030.restricts.push(filter),
+    },
+  }
+  assert.equal(applyConsultReadonlyRestrict(b67v030Ctx), true, "AC-67-1：0.3.0 形态必须注册成功")
+  assert.equal(b67v030.getAll, 0,
+    "AC-67-1：★ 有 getAll 时**一次都不许调用**（无参 getAll = 未作用域视图，交集恒空 ⇒ 一次都没注册）")
+  assert.equal(b67v030.definitions, 0, "AC-67-1 / D67-2：0.3.0 形态不取任何名字表")
+  assert.equal(b67v030.restricts.length, 1, "N-1：restrict 必须恰好一次（多条 restriction 取交集）")
+  assert.deepEqual(b67v030.restricts[0].deny, [...READONLY_DENY],
+    "AC-67-1：deny 深等于 READONLY_DENY（不因部署名表缩水）")
+
+  // —— ③ AC-67-8：注入空名单 ⇒ false + 恰一条告警，且零注册 ——
+  const b67EmptyWarns = []
+  const b67OrigWarn = console.warn
+  let b67EmptyResult
   try {
-    restrictResult = applyConsultReadonlyRestrict({
-      tools: { getAll: () => ["read", "write"], restrict: () => { throw new Error("deny boom") } },
-    })
-  } catch {
-    restrictThrew = true
-  } finally {
-    console.warn = origWarn
-  }
-  assert.equal(restrictThrew, false, "FR-3-c：restrict 抛错不得冒泡（preset 行抛错会让子 agent 创建失败）")
-  assert.equal(restrictResult, false, "FR-3-c：restrict 抛错 ⇒ 返回 false（判未收窄）")
-  assert.equal(warnLines.length, 1, "FR-3-c：必须恰有一条可读告警：" + JSON.stringify(warnLines))
-  assert.match(warnLines[0], /只读收窄未生效/, "FR-3-c：告警必须点明「只读收窄未生效」：" + warnLines[0])
-  assert.match(warnLines[0], /deny boom/, "FR-3-c：告警必须带出平台原文：" + warnLines[0])
+    console.warn = (...a) => { b67EmptyWarns.push(a.map(String).join(" ")) }
+    b67EmptyResult = applyConsultReadonlyRestrict(b67v030Ctx, [])
+  } finally { console.warn = b67OrigWarn }
+  assert.equal(b67EmptyResult, false, "AC-67-8：空名单 ⇒ 显式 false（不是静默 no-op）")
+  assert.equal(b67v030.restricts.length, 1, "AC-67-8：空名单时零注册（不得再调 restrict）")
+  assert.equal(b67EmptyWarns.length, 1, "AC-67-8：空名单必须恰一条告警：" + JSON.stringify(b67EmptyWarns))
+  assert.match(b67EmptyWarns[0], /只读收窄未生效/, "AC-67-8：告警必须点名「只读收窄未生效」：" + b67EmptyWarns[0])
 
-  // —— d) 正常路径：名单 = 候选 ∩ 运行时名，**恰好一次** restrict ——
-  const normalCalls = []
-  const normalCtx = {
-    tools: {
-      getAll: () => ["read", "glob", "grep", "bash", "pwsh", "write", "edit", "str_replace_editor",
-        "subagent", "subagent_fork", "workflow", "ralph", "run_code", "terminal"],
-      restrict: (filter) => normalCalls.push(filter),
-    },
-  }
-  assert.equal(applyConsultReadonlyRestrict(normalCtx), true, "FR-3-d：正常路径必须注册成功")
-  assert.equal(normalCalls.length, 1,
-    "FR-3-d：★ 必须**恰好一次** restrict（多条 restriction 取交集；逐名循环会把工具面收成空集）")
-  assert.deepEqual([...normalCalls[0].deny].sort(), [...READONLY_DENY].sort(),
-    "FR-3-d：deny = 候选 ∩ 运行时名（本夹具候选全命中）")
-  assert.equal(normalCalls[0].deny.includes("run_code"), false, "FR-3-d：run_code 不得进名单（平台会整次拒绝）")
-  for (const ro of ["read", "glob", "grep"]) {
-    assert.equal(normalCalls[0].deny.includes(ro), false,
-      "FR-3-d：" + ro + " 是本预设 scope-local 读工具，基线版会整次拒绝它")
+  // —— ④ 第二参形态守卫：只有**数组**被采用（cordis 无 config 时第二参是 `{}`）——
+  //   非数组不得被当成空名单（否则静默 no-op）。夹具让 getAll 一被调用就抛 ⇒ 误走取名路径必红。
+  for (const second of [{}, "x", null, 0]) {
+    const b67Fallback = []
+    const b67FallbackCtx = {
+      tools: {
+        getAll: () => { throw new Error("非数组第二参不得触发取名") },
+        restrict: (filter) => b67Fallback.push(filter),
+      },
+    }
+    assert.equal(applyConsultReadonlyRestrict(b67FallbackCtx, second), true,
+      "第二参 " + JSON.stringify(second) + " 非数组 ⇒ 必须回落默认名单（不得退化成空名单）")
+    assert.equal(b67Fallback.length, 1, "第二参形态守卫：恰好一次 restrict")
+    assert.deepEqual(b67Fallback[0].deny, [...READONLY_DENY], "第二参形态守卫：deny = 默认名单")
   }
 
-  // —— d2) 第二参**非数组** ⇒ 回落默认候选集（设计档 §十三 交付面 ②：cordis 把行 config 当第二参，
-  //        无 config 时是 `{}`；若误当空名单会静默 no-op——这条腿钉住回退分支）——
-  for (const second of [{}, "x"]) {
-    const fallbackCalls = []
-    const fallbackCtx = { tools: { getAll: () => ["bash", "write", "read"], restrict: (filter) => fallbackCalls.push(filter) } }
-    assert.equal(applyConsultReadonlyRestrict(fallbackCtx, second), true,
-      "FR-3-d2：非数组第二参 " + JSON.stringify(second) + " 必须回落默认候选集（不得被当成空名单）")
-    assert.equal(fallbackCalls.length, 1, "FR-3-d2：恰好一次 restrict")
-    assert.deepEqual([...fallbackCalls[0].deny].sort(), ["bash", "write"],
-      "FR-3-d2：默认候选集 ∩ 运行时名 = bash / write（read 不入名单）")
-  }
-  // 两版两个取名方法：只有 definitions 时同样可用（对象 / 字符串两种声明形状）
-  let usedReader = null
-  const definitionsCalls = []
-  const definitionsCtx = {
+  // —— ⑤ AC-67-2：0.2.2 基线（只有 definitions）⇒ 取交集，未知名不喂给 restrict ——
+  const b67Base = { restricts: [], warns: [] }
+  const b67BaseCtx = {
     tools: {
-      definitions: () => { usedReader = "definitions"; return [{ name: "bash" }, "write", "read"] },
-      restrict: (filter) => definitionsCalls.push(filter),
+      definitions: () => ["read", "glob", "grep", "bash", "write", "terminal_send", "some_tool_not_in_list"],
+      restrict: (filter) => b67Base.restricts.push(filter),
     },
   }
-  assert.equal(applyConsultReadonlyRestrict(definitionsCtx), true, "FR-3-d：基线版 definitions() 形态必须可用")
-  assert.deepEqual([...definitionsCalls[0].deny].sort(), ["bash", "write"],
-    "FR-3-d：definitions 的字符串 / 对象两种声明形状都要读出；未注册的候选不猜")
-  const bothCtx = {
+  const b67OrigBaseWarn = console.warn
+  let b67BaseOk
+  try {
+    console.warn = (...a) => { b67Base.warns.push(a.map(String).join(" ")) }
+    b67BaseOk = applyConsultReadonlyRestrict(b67BaseCtx)
+  } finally { console.warn = b67OrigBaseWarn }
+  assert.equal(b67BaseOk, true, "AC-67-2：基线形态交集非空 ⇒ 注册成功")
+  assert.equal(b67Base.restricts.length, 1, "AC-67-2：恰好一次 restrict")
+  assert.deepEqual([...b67Base.restricts[0].deny].sort(), ["bash", "terminal_send", "write"],
+    "AC-67-2：deny = 候选 ∩ 已注册名（未知名不喂给 restrict）")
+  assert.deepEqual(b67Base.warns, [], "AC-67-2：成功路径零告警")
+  const b67Shape = []
+  assert.equal(applyConsultReadonlyRestrict({
     tools: {
-      getAll: () => { usedReader = "getAll"; return ["bash"] },
-      definitions: () => { usedReader = "definitions-again"; return ["bash"] },
-      restrict: () => {},
+      definitions: () => [{ name: "bash" }, "write", "read", "some_tool_not_in_list"],
+      restrict: (filter) => b67Shape.push(filter),
     },
+  }), true, "AC-67-2：definitions 的字符串 / 对象两种声明形状都能读")
+  assert.deepEqual([...b67Shape[0].deny].sort(), ["bash", "write"],
+    "AC-67-2：字符串与对象声明同权；读侧工具与未知名都不入名单")
+
+  // —— ⑥ 取名字表失败（基线形态）⇒ false + 恰一条告警 + 零注册（不猜名字）——
+  const b67NoNameRegistrations = []
+  for (const [label, reader] of [
+    ["definitions 缺席", {}],
+    ["definitions 抛错", { definitions: () => { throw new Error("defs boom") } }],
+    ["definitions 非数组", { definitions: () => null }],
+  ]) {
+    const b67Warns = []
+    const b67Orig = console.warn
+    let b67Res
+    try {
+      console.warn = (...a) => { b67Warns.push(a.map(String).join(" ")) }
+      b67Res = applyConsultReadonlyRestrict({
+        tools: { ...reader, restrict: (filter) => b67NoNameRegistrations.push(filter) },
+      })
+    } finally { console.warn = b67Orig }
+    assert.equal(b67Res, false, "取不到名字表（" + label + "）⇒ false")
+    assert.equal(b67Warns.length, 1, "取不到名字表（" + label + "）⇒ 恰一条告警：" + JSON.stringify(b67Warns))
+    assert.match(b67Warns[0], /只读收窄未生效/, "取不到名字表（" + label + "）⇒ 告警点名未收窄：" + b67Warns[0])
   }
-  applyConsultReadonlyRestrict(bothCtx)
-  assert.equal(usedReader, "getAll", "FR-3-d：两个取名方法都在时按形状优先 getAll（零版本嗅探）")
+  assert.equal(b67NoNameRegistrations.length, 0, "取不到名字表 ⇒ 零注册（不猜名字）")
+
+  // —— ⑦ AC-67-7：restrict 抛错 ⇒ 零注册 + false + 恰一条告警，且**不抛** ——
+  const b67ThrowWarns = []
+  const b67OrigThrowWarn = console.warn
+  let b67Threw = false
+  let b67ThrowResult
+  try {
+    console.warn = (...a) => { b67ThrowWarns.push(a.map(String).join(" ")) }
+    try {
+      b67ThrowResult = applyConsultReadonlyRestrict({
+        tools: { getAll: () => ["read"], restrict: () => { throw new Error("deny boom") } },
+      })
+    } catch { b67Threw = true }
+  } finally { console.warn = b67OrigThrowWarn }
+  assert.equal(b67Threw, false, "AC-67-7：restrict 抛错不得冒泡（preset 行抛错会让子 agent 创建失败）")
+  assert.equal(b67ThrowResult, false, "AC-67-7：restrict 抛错 ⇒ 返回 false（判未收窄）")
+  assert.equal(b67ThrowWarns.length, 1, "AC-67-7：必须恰有一条可读告警：" + JSON.stringify(b67ThrowWarns))
+  assert.match(b67ThrowWarns[0], /只读收窄未生效/, "AC-67-7：告警必须点名「只读收窄未生效」：" + b67ThrowWarns[0])
+  assert.match(b67ThrowWarns[0], /deny boom/, "AC-67-7：告警必须带出平台原文：" + b67ThrowWarns[0])
+
+  // —— ⑦b AC-67-7（7b）：ctx.tools 缺失 / restrict 不是函数 ⇒ 同款「告警 + false」（不许静默）——
+  for (const [label, ctx] of [
+    ["ctx 为 null", null],
+    ["ctx.tools 缺失", {}],
+    ["ctx.tools 不是对象", { tools: "nope" }],
+    ["restrict 不是函数", { tools: { getAll: () => ["read"], restrict: "nope" } }],
+  ]) {
+    const b67W = []
+    const b67O = console.warn
+    let b67R
+    try {
+      console.warn = (...a) => { b67W.push(a.map(String).join(" ")) }
+      b67R = applyConsultReadonlyRestrict(ctx)
+    } finally { console.warn = b67O }
+    assert.equal(b67R, false, "AC-67-7b：" + label + " ⇒ false")
+    assert.equal(b67W.length, 1, "AC-67-7b：" + label + " ⇒ 恰一条告警，实得 " + JSON.stringify(b67W))
+    assert.match(b67W[0], /只读收窄未生效/, "AC-67-7b：" + label + " ⇒ 告警必须点名未收窄：" + b67W[0])
+  }
 
   // —— e) seedReadOnlySandbox：回读三态 + 派发接线 ——
   const seedAppends = []
@@ -1982,8 +2075,10 @@ test("A29-7 (D-52): 会诊只读白名单对位锁——静态成员集 = 只读
   assert.match(String(noPolicy.reason), /服务不可用/, "自审 S2：文案必须点明是**服务缺席**（不是被覆盖）")
   assert.doesNotMatch(String(noPolicy.reason), /覆盖/, "自审 S2：不得把「服务缺席」归因成「已被覆盖」")
 
-  // ★ 父侧自审 S1（2026-12-13）：候选与已注册名零交集 = **未收窄**，必须响亮（设计档 §九）。
-  //   **变异自证**：删掉该分支的 `console.warn` ⇒ 下面第二条断言（恰一条告警）必红。
+  // ★ 批 64 自审 S1（2026-12-13）· 批 67 归位：基线形态下候选与已注册名零交集 = **未收窄**，
+  //   必须响亮（设计档 §九）。批 67 后这条路径只存在于 definitions 形态——0.3.0 形态不算交集
+  //   （见 AC-67-1 的「getAll 零调用」腿），所以夹具必须只给 definitions。
+  //   **变异自证**：删掉该分支的 `warn` ⇒ 下面「恰一条告警」必红。
   const emptyWarns = []
   const origEmptyWarn = console.warn
   let emptyIntersect
@@ -1992,7 +2087,7 @@ test("A29-7 (D-52): 会诊只读白名单对位锁——静态成员集 = 只读
     emptyIntersect = applyConsultReadonlyRestrict({
       tools: {
         restrict() { throw new Error("零交集时不得调用 restrict") },
-        getAll: () => ["read", "glob", "grep"],
+        definitions: () => ["read", "glob", "grep"],
       },
     })
   } finally {

@@ -46,6 +46,8 @@ count-marks: 项|处|条|档
 | **D62-7** | 收窄形态用**单次 `deny`**，不用 `allow` | 见 §二-5 的三条硬事实：`allow` 收不了 preset 自有名字，逐名调用会收成空集 | ① 单次 `allow` 继承名：继承面因部署而异，名字猜不出；② 循环 `restrict`：交集语义下必错 |
 | **D62-8** | 名单**运行时现算**（候选集 ∩ 平台实际注册名），探针降级为 **AC-6 的验证闸门** | 候选集写死（哪些是写/执行类是我们判定的），**存在性**在运行时问平台：rc.1 用 `ctx.tools.getAll()`、基线版用 `ctx.tools.definitions()`（同一能力的两个名字，同 D62-2 的「加形状不改语义」）。这样**不怕部署差异**，也不会因一个不认识的名字让整次调用被拒 | ① 纯静态名单：基线版会因不存在的名字整次抛错 ⇒ 静默 no-op；② 名单由人工探针产出后写死：探针必须在真机跑，把 FR-3 卡在人工步骤上 |
 
+> **取代注记（批 67 · 2026-12-13）**：0.3.0 形态的「先 `getAll()` 求交集」已被 [2026-12-13-readonly-enforce-design.md](./2026-12-13-readonly-enforce-design.md) §四 **D67-2** 取代——rc.1 的 `deny` **接受任意名字**，且**无参** `getAll()` 读的是**未作用域视图**、preset 又在注册期就挂载 ⇒ 交集恒空、一次都没注册（回传档 [2026-12-13-receipt-0.3.0-rc.1.md](./2026-12-13-receipt-0.3.0-rc.1.md) §四-1）。现 0.3.0 形态**不取名字表、直接单次 deny 全名单**；「候选 ∩ 已注册名」**只保留给 0.2.2 基线**（只有 `definitions` 的形态，D67-3）。本行的其余判据（候选集写死 + 探针作为 AC-6 闸门）不变。
+
 ## §五 方案（FR-x 交付单元）
 
 ### FR-0 前置探针（先于 FR-3 / FR-4，决定二者是否下发）
@@ -88,6 +90,7 @@ flowchart TD
 - `cordis.patch.yml` 的 `preset-thincoder-consult-ro` 增一行该模块。
 - **形态 = 单次调用 + deny 名单**（D62-7 / D62-8，三条硬事实见 §二-5）。循环调用与 `allow` 两条路都已排除。
 - **名单来源 = 候选集 ∩ 平台实际注册名**（不猜、也不吃部署差异）：先在运行时取已注册工具名——rc.1 走 `ctx.tools.getAll()`、基线版（`0.2.2-rc.5`）走 `ctx.tools.definitions()`（rc.1 已把后者改名为前者；按形状二选一，零版本嗅探）——再与写死候选集取交集，得到本次真正能下的 deny 名单。取不到名字表 ⇒ 判「未收窄」（不猜名字）。
+  - **（批 67 取代）**：0.3.0 形态**不再取名字表**，直接下发**全名单**；交集仅留 `definitions` 形态——见 [2026-12-13-readonly-enforce-design.md](./2026-12-13-readonly-enforce-design.md) §四 D67-2 / D67-3 与 §五 FR-67-1。
 - 失败面：单次调用抛错（老版本上名单含本部署没有的名字）⇒ **不注册 + 响亮告警**，判「未收窄」。**绝不**逐名重试（交集语义下重试只会把面收窄到空）。
 - **代价如实登记**：`deny` 是黑名单，方向 fail-open——平台将来新增的写类工具**不会被挡**（`docs/subsystems/tools.md:240`「A deny-only filter admits later unlisted inherited tools」）。这是被 §二-5 的 ①② 逼出来的；根治归上游 `filePolicy`。
 - `CONSULT_READONLY_MODULES`（`lib/preset-readonly-guard.mjs`）与 `test/consult.test.mjs` 的 T-42 静态锁**同批**增加该模块名，否则内容漂移守卫会把新行当成「多出来的模块」判红。
@@ -202,7 +205,7 @@ export function seedReadOnlySandbox(ctx, childId) {
 | 会话日志事件 `sandbox/mode` | `{ mode: 'read-only' }`（平台既有事件，本批只是多一个写入者） | FR-4 的 `seedReadOnlySandbox` | `sandboxPolicy.resolve()`（每次受限调用）、`overrideOf()`（回读） |
 | 会话日志事件 `agent-preset/selected` | `{ agentPreset: 'thincoder-consult-ro' }`（平台既有） | 平台（`manager.ts` 的 setup） | 只读预设核验、冷恢复 |
 | preset scope 的 restriction 层 | 平台内部 `CompiledToolRestriction`（非我们的持久化状态） | FR-3 的 `apply`（`ctx.tools.restrict`） | 工具注册表每次装配 |
-| `READONLY_DENY` | **候选**名字数组（写死在源码，只回答「哪些算写/执行类」）；**实际下发的名单 = 候选 ∩ 运行时实际注册名**（D62-8） | FR-3 模块（候选集）+ 平台（存在性，`getAll` / `definitions`） | FR-3 的 `apply` |
+| `READONLY_DENY` | **候选**名字数组（写死在源码，只回答「哪些算写/执行类」）；**实际下发的名单按宿主形态**：0.3.0 = 全名单（D67-2）· 0.2.2 基线 = 候选 ∩ 已注册名（D67-3） | FR-3 模块（候选集）+ 平台（存在性，`getAll` / `definitions`） | FR-3 的 `apply` |
 | `CONSULT_READONLY_MODULES` | 模块名数组（新增一个元素） | 本批（`lib/preset-readonly-guard.mjs`） | `verifyReadonlyPresetContent`、T-42 静态锁 |
 | 派发结果的只读账目 | `{ ok, mode, reason }`（**加性**字段，只进 digest，不落盘） | FR-4 | `settleAndDeliver` 的如实声明段 |
 | `PEER_FLOOR` | `">=0.2.1-rc.2 <0.4.0"` | FR-1 | 版本哨兵、`contractWatch`、`test/contract-baseline.test.mjs` |
@@ -220,7 +223,7 @@ export function seedReadOnlySandbox(ctx, childId) {
 | 3 | AC-3 四形状派发 | T1 | 新增夹具：老 `prepareContinuable` / 新 `continuable` / 外部 `start` / 裸 `provider.start` 四形态各得预期 route |
 | 4 | AC-4 断层不消失 | T2 | 四形态皆缺 ⇒ 仍抛「宿主子代理契约断层」（负向断言：证明放宽没放宽到 fail-open） |
 | 5 | AC-5 收窄行在位 | T2 | T-42 静态锁绿，且 `compositionInventory()` 的行里出现该模块名 |
-| 6 | AC-6 收窄**双向** | T3 | 子会话 `request/header` 的模型面 **⊆ 允许面**（不含写/执行类）**且 ⊇ 预期读侧核心**（读到 `read`/`glob`/`grep` 一类）。**只测单向会漏掉「过收窄」**。**2026-12-13 真机读数：未通过**（子会话面 118 工具、`ralph` 泄漏；见 [回传档](./2026-12-13-receipt-0.3.0-rc.1.md) §四-1） |
+| 6 | AC-6 收窄**双向** | T3 | 子会话 `request/header` 的模型面 **⊆ 允许面**（不含写/执行类）**且 ⊇ 预期读侧核心**（读到 `read`/`glob`/`grep` 一类）。**只测单向会漏掉「过收窄」**。**2026-12-13 真机读数：未通过**（子会话面 118 工具、`ralph` 泄漏；见 [回传档](./2026-12-13-receipt-0.3.0-rc.1.md) §四-1）。**批 67 修复**：根因（交集恒空 ⇒ `restrict` 一次都没注册）已由 [2026-12-13-readonly-enforce-design.md](./2026-12-13-readonly-enforce-design.md) §四 D67-2 修掉；**真机复测待重启后由父侧执行 ⇒ 本项仍是「未通过 / 未验」**，不得按「已修」宣称通过（回传档 §四-5） |
 | 7 | AC-7 沙箱回读 | T2 | 回读等于 `read-only`；摘掉 append ⇒ 回读变回父会话值。**2026-12-13 真机读数：未通过**（子会话 `sandbox/mode` = `danger-full-access`，无 read-only 追加；见 [回传档](./2026-12-13-receipt-0.3.0-rc.1.md) §四-2） |
 | 8 | AC-8 文案两态可分 | T2 | 有证据 / 无证据两条路径的文案可区分；无证据时与今天逐字相同 |
 | 9 | AC-9 老平台不回归 | T1 | `0.2.2-rc.5` 上全量 `node --test` 绿 |
