@@ -118,7 +118,7 @@ export function apply(ctx, candidates) {
 | 1 | **AC-67-1** 0.3.0 直接 deny | T2 | 夹具：`tools.getAll` 是 spy、`restrict` 是 spy ⇒ `restrict` **恰好一次**、`deny` 深等于 `READONLY_DENY`，且 **`getAll` 零调用** |
 | 2 | **AC-67-2** 老宿主交集 | T2 | 夹具：只有 `definitions` ⇒ 走交集，未知名**不**喂给 `restrict`；交集空 ⇒ `false` + 恰好一条告警 |
 | 3 | **AC-67-3** 名单同源 | T1 | 探针模块的判据名单与 `READONLY_DENY` 等值（同一常量或 `deepEqual`） |
-| 4 | **AC-67-4** 真机双向 | T3 | 新派一个 consult 子会话 + `ro-probe-read`：⊆ 腿绿（FORBIDDEN 命中 **0**）· ⊇ 腿绿（`read`/`glob`/`grep` 在场） |
+| 4 | **AC-67-4** 真机双向 | T3 | 新派一个 consult 子会话 + `ro-probe-read`：⊆ 腿绿（FORBIDDEN 命中 **0**）· ⊇ 腿绿（`read`/`glob`/`grep` 在场）。**2026-12-13 真机两轮**：consult #4（名单 102）⊆/⊇ **均绿**（118 → 38 · leaked 0）；consult #5（名单 103，含 `cua_run_code`）**⊆ 红：`cua_run_code` 仍泄漏** ⇒ 该工具**不在 preset scope restriction 的可遮蔽面内**（平台语义：该 scope 自身/包含项豁免）⇒ AC **未通过**，残余登记 §十二-4 |
 | 5 | **AC-67-5** 行为腿 | T3 | 探针夹具文件在子会话运行后**逐字节未变**；子会话自报「无写/执行工具」 |
 | 6 | **AC-67-6** 零回归 | T1 | 全量 `node --test` 绿；consult / escalate 的**派发机制**零改动（仅 `lib/consult.mjs` 的免责声明证据句按 FR-67-4 两态纪律重写） |
 | 7 | **AC-67-7** 失败告警 | T2 | `restrict` 抛错 ⇒ 返回 `false` + **恰好一条** `console.warn` + 不抛；**7b**：`ctx.tools` 缺失或 `restrict` 不是函数 ⇒ 同款「告警 + false」（不许静默） |
@@ -178,3 +178,4 @@ export function apply(ctx, candidates) {
 1. **名单完整性**：平台无通配 ⇒「五类全挡」只能是**截至本批的工具名集合**；平台新增工具时需扩表（需求档 §六 已登记）。
 2. **AC-7（沙箱回读 = read-only）不在本批**：那是另一条平台能力（`sandbox/mode` 事件），本批只解决工具面收窄。
 3. **restriction 与 PTC 程序的交互**：restriction 作用于 PTC 程序内部绑定的工具（平台注释），但本仓**未在本批**做程序内调用面的独立读数——以行为腿兜底，后续若出现 PTC 形态的只读子会话再补。
+4. **`cua_run_code` 遮蔽不了（2026-12-13 真机实证）**：它已进 `READONLY_DENY`（103 条），但 consult #5 的工具面仍列出它 ⇒ preset scope 的 restriction **到不了它**（最可能是该 PTC 程序入口由 agent 自身/包含项提供，平台语义下自身与包含项豁免）。⇒ 「真只读」还差这一条，需**平台面 per-agent 工具过滤**（0.3.0 的 `startActivation` 已证不支持 toolFilter）或插件级方案（查 CUA 根挂载点并阻止它进入子会话），列为下一批设计输入。
