@@ -270,6 +270,7 @@ export function seedReadOnlySandbox(ctx, childId) {
 4. **US-1 / US-2 的真机验收**（启动 `active` 行 / 三条派发各成功一次）：属 **0.3.0-rc.1 侧**，升级后补测；本轮只能给判据，登记为**延后探针**。这与 AC-1 的静态判据是两件事，别混为一谈。
 5. **升级后的路线**：0.3.0-rc.1 的 `startActivation` 仍要求活父代理（`packages/subagent/subagent/src/index.ts:283-285` 的 `UNAUTHORIZED`），与本仓批 47 的双形状 spec 兼容，但只有真机能证。
 6. **上游判据 2 的「父侧可读拒绝原因」**：沙箱拒绝会在子会话侧留下 EACCES/EPERM 文本，父侧能否读到取决于它是否落进子会话日志——**未验**，本层不承诺。
+7. **0.3.0 的 WebServer 授权前移**（2026-12-13 真机发现）：`WebRoute.auth` 缺省 `required`，宿主在路由准入判定并把已鉴权 `peer` 交给 handler；`connection.requestRejection` 在 0.3.0 已不存在 ⇒ 旧栅栏恒 503（设置页 + 侧栏看板双失）。修法（handler 接受 `peer` + ps8 锁改序）见回传档 §九。
 
 ## §十一 与需求档的偏离
 

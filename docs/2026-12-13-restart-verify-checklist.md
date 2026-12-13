@@ -68,4 +68,5 @@ count-marks: 项|处|条|档
 | 三条派发全报「宿主子代理契约断层」 | provider 形状判据没匹配上 | 打印 `provider` 的键集合，看是 `start` / `prepareContinuable` / `continuable` 哪一种 |
 | 会诊能跑但没有只读声明段 | 只读预设未注册或已 broken | 查 `agentPresets.list()` 里有没有 `thincoder-consult-ro` |
 | 第 9 项收窄为 0（空集） | 名单取交集过窄 / 逐名调用 | 核对是否**单次** `restrict({deny})`、名单是否走了运行时现算 |
+| 设置页显示 config API 不可用 / 侧栏看板空 | 0.3.0 的 WebServer 授权已前移，旧 `connection.requestRejection` 不存在 ⇒ 插件栅栏恒 503 | 回传档 §九：handler 接受宿主已鉴权的 `peer`；重启后复测设置页与看板 |
 | `release:check` 的 G3 红 | 计数行不在死区也不在首节 | 把【计数行】移到 `# Changelog` 与首个 `## [` 之间 |
