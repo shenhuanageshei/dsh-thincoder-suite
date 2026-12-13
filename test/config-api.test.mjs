@@ -1192,7 +1192,7 @@ test("U8b: registerConfigApi with webServer registers the prefix route and retur
 // 后者才真正证明门在业务逻辑**之前**，而不只是「返回了个错误码」。
 
 /** D-39：发一次假请求（JSON 往返）；返回状态、解析后的载荷、以及**原始 req 引用**。 */
-async function hit(handler, method, path, body) {
+async function hit(handler, method, path, body, peer) {
   let status = 0, payload = ""
   const res = { writeHead: (c) => { status = c }, end: (t) => { payload = String(t) } }
   const text = body === undefined ? "" : JSON.stringify(body)
@@ -1200,7 +1200,7 @@ async function hit(handler, method, path, body) {
     url: "http://localhost" + path, method,
     [Symbol.asyncIterator]: async function* () { if (text) yield text },
   }
-  await handler(req, res)
+  await handler(req, res, peer)
   return { status, payload: payload ? JSON.parse(payload) : null, req }
 }
 
@@ -1296,6 +1296,16 @@ test("D-39f: 放行 ⇒ 原行为零回归；且栅栏收到的是**原始 req �
   assert.equal(r.status, 200, "放行路径零回归：" + JSON.stringify(r.payload))
   assert.equal(r.payload.ok, true)
   assert.equal(seen, r.req, "栅栏必须拿到原始 Node req（Host/Origin/Cookie 头直达栅栏，零转译）")
+
+  // ★ 0.3.0-rc.1（2026-12-13 真机）：宿主在路由准入已放行并把已鉴权 peer 交进来 ⇒ 不再要求旧
+  //   `connection.requestRejection`（该服务在 0.3.0 已无此方法；旧实现因此恒 503，设置页/看板双失）。
+  const peerOnly = makeApiHandler({ get: () => undefined }, { baseConfig: {} })
+  const rp = await hit(peerOnly, "GET", CONFIG_API_PREFIX + "/config", undefined, { id: "peer-1" })
+  assert.equal(rp.status, 200, "peer 在场 ⇒ 放行（宿主栅栏已生效）：" + JSON.stringify(rp.payload))
+  assert.equal(rp.payload.ok, true)
+  // 反证：peer 缺席 + 无 connection ⇒ 仍 503（不是「一律放行」）
+  const neither = await hit(makeApiHandler({ get: () => undefined }, { baseConfig: {} }), "GET", CONFIG_API_PREFIX + "/config")
+  assert.equal(neither.status, 503, "peer 与 connection 皆无 ⇒ 仍 fail-closed")
 })
 
 // ★ 2026-10-17 交付评审 #3 修：标题原写「**全部 8 个端点**」—— 而批 36 新增的
