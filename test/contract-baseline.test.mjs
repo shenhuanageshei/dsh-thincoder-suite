@@ -60,14 +60,14 @@ test("A28-1: 注入与基线一致的版本 ⇒ 哨兵 match、warnings 为空�
     //   钉住，正是 §八 负向断言 #2「把基线改回 0.2.2-rc.5 ⇒ AC-68-4 红」要的那条腿。
     //   **变异自证（实跑口径）**：把 `PLATFORM_VERSION_BASELINE` 改回 `"0.2.2-rc.5"`（或把
     //   `BASELINE_RECORDED_AT` 改回 `"2026-11-19"`）⇒ 下面三条断言必红。
-    assert.equal(PLATFORM_VERSION_BASELINE, "0.3.0-rc.1", "A68-1：验证基线 = 0.3.0-rc.1（批 68 上调）")
-    assert.equal(BASELINE_RECORDED_AT, "2026-12-13", "基线时点与基线同批同步（批 68）")
-    const literalCase = await evaluateVersionSentinel({ pkg: { version: "0.3.0-rc.1" } }, opts)
-    assert.equal(literalCase.status, "match", "基线字面值 0.3.0-rc.1 ⇒ match（实测 " + literalCase.status + "）")
-    assert.deepEqual(literalCase.warnings, [], "基线 = 0.3.0-rc.1 时哨兵静默（零告警）")
+    assert.equal(PLATFORM_VERSION_BASELINE, "0.3.0-rc.2", "A69-1：验证基线 = 0.3.0-rc.2（批 69 上调）")
+    assert.equal(BASELINE_RECORDED_AT, "2026-12-14", "基线时点与基线同批同步（批 69）")
+    const literalCase = await evaluateVersionSentinel({ pkg: { version: "0.3.0-rc.2" } }, opts)
+    assert.equal(literalCase.status, "match", "基线字面值 0.3.0-rc.2 ⇒ match（实测 " + literalCase.status + "）")
+    assert.deepEqual(literalCase.warnings, [], "基线 = 0.3.0-rc.2 时哨兵静默（零告警）")
     const collectedLiteral = []
     resetVersionSentinelWarnForTests()
-    const rLiteral = await runVersionSentinel({ pkg: { version: "0.3.0-rc.1" } }, { ...opts, warn: (...a) => collectedLiteral.push(a.join(" ")) })
+    const rLiteral = await runVersionSentinel({ pkg: { version: "0.3.0-rc.2" } }, { ...opts, warn: (...a) => collectedLiteral.push(a.join(" ")) })
     assert.equal(rLiteral.status, "match")
     assert.equal(collectedLiteral.length, 0, "装配入口对基线字面值同样零打印（实测 " + collectedLiteral.length + " 条）")
   } finally { rmTemp(empty) }

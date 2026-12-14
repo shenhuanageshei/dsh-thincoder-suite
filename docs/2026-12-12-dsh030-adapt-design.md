@@ -7,7 +7,7 @@ count-marks: 项|处|条|档
 - **日期**：2026-12-12 · **批次**：批 62 · **状态**：待复审（设计评审轮 1 `VERDICT: PASS`，本版为其后的一轮修订）
 - **需求档**：[2026-12-12-dsh030-adapt-requirements.md](./2026-12-12-dsh030-adapt-requirements.md)
 - **上游只读需求档**：[2026-12-12-dsh-subagent-readonly-requirement.md](./ops/2026-12-12-dsh-subagent-readonly-requirement.md)（批 61 定稿；本设计只把它当**根治**引用，不重述）
-- **上游目标**：`dsh-v0.3.0-rc.1`（本仓已验证基线 `0.3.0-rc.1`〔**批 68 上调**，单一事实源见 [contract-baseline](../lib/contract-baseline.mjs)〕；**批 62 时点**本机为 `0.2.2-rc.5`——历史读数保留不改写）
+- **上游目标**：`dsh-v0.3.0-rc.1`（本仓已验证基线 `0.3.0-rc.2`〔**批 69 上调**；批 68 曾为 `0.3.0-rc.1`，单一事实源见 [contract-baseline](../lib/contract-baseline.mjs)〕；**批 62 时点**本机为 `0.2.2-rc.5`——历史读数保留不改写）
 
 ## §一 背景
 
