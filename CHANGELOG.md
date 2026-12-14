@@ -4,6 +4,24 @@
 
 **【计数行】**：`node --test` **925/925**（**基线 911 + 本批 14**）——本批为 0.3.0-rc.1 适配收口：全量 `node --test` 连跑两次均 925/925、exit 0（**实测，不再推算**）；Windows 工作树另有既存 CRLF 豁免。
 
+## [0.43.41] — 2026-12-14 · 批 69：验证基线上调到 DSH 0.3.0-rc.2（复核通过）
+
+> **一句话（人话）**：DSH 升到 0.3.0-rc.2 后做完兼容复核——十条锁全绿、全量 925/925、真机会诊探针仍 37 个工具零泄漏；顺手把「已验证基线」从 rc.1 升到 rc.2，启动不再提示「本版尚未复核该平台版本」。不改任何功能行为。
+
+**复核（DSH 0.3.0-rc.2 真机 · 2026-12-14）**
+
+- `contractWatch` 十条锁 **10/10 绿**；插件 / 两预设 / `better-sidebar` / `cua-windows` 行 enabled+active。
+- rc.1→rc.2 源码对照：我们依赖的契约面（tools `restrict` / preset registry / subagent `startActivation` / scope）未变；CUA 包搬家（`experimental` → `computer-use`，`config.ts` 与 `tool-registration.ts` 零内容变化），bundle 行 id 未变 ⇒ profile 补丁继续生效。
+- 真机会诊 consult #7 探针 `verdict: pass`：工具面 **37**、`cua`/`cua_run_code` 均不在场、名单零泄漏、`read`/`glob`/`grep` 在、夹具未变 ⇒ **只读收窄与 CUA 配置绕过无回退**。
+
+**改动**
+
+- `PLATFORM_VERSION_BASELINE` `0.3.0-rc.1 → 0.3.0-rc.2`；`BASELINE_RECORDED_AT` `2026-12-13 → 2026-12-14`；证据串更新（历史保留不改写）。
+- 测试字面腿同步（`test/contract-baseline.test.mjs`：常量 + 记录日 + 哨兵静默字面值 rc.2）。
+- README 验证声明、适配设计档「当前基线」声明、兼容复核档 §五 同批同步。
+
+**测试与文档**：全量 **925/925**；三文档闸 41/41；契约基线 11/11。复核档 [`docs/2026-12-14-rc2-compat-note.md`](docs/2026-12-14-rc2-compat-note.md) · 会诊 #7 纪要。
+
 ## [0.43.40] — 2026-12-13 · 批 67/68：只读会诊真收窄（子会话工具面 118 → 37）
 
 > **一句话（人话）**：会诊子会话的工具面从 **118 个收到 37 个**——写文件 / 执行命令 / 开终端 / 派子代理 / 改计划树 / 桌面控制（含 CUA）**全部看不到**，读文件与联网照常；沙箱仍是 `danger-full-access`（平台缺口，如实登记，不冒充强保证）。
