@@ -4,6 +4,23 @@
 
 **【计数行】**：`node --test` **925/925**（**基线 911 + 本批 14**）——本批为 0.3.0-rc.1 适配收口：全量 `node --test` 连跑两次均 925/925、exit 0（**实测，不再推算**）；Windows 工作树另有既存 CRLF 豁免。
 
+## [0.43.42] — 2026-12-15 · 热修：注入/推回消息单点收口（补齐 `id` + 形状校验 + 行为回归）
+
+> **一句话（人话）**：防漂移的三条注入/推回路径给消息漏了平台必填的 `id`，把消息写进了会话收件箱，却让会话打开时报「历史加载失败」；现在三条路径统一经**单点工厂**构造消息（一次产齐 id/role/content/source，发出前校验形状），并补了真实监听器行为回归与负控。
+
+**根因（带证据）**
+
+- 平台 `Agent.inject/steer(message: UserMessage)` 要求「identified prompt content」，`UserMessage.id` 必填（`dsh-agent/src/runtime-types.ts`）；inbox 投影 `stateSchema` 也检查 `typeof value.id === 'string'`（`dsh-agent-loop/src/inbox.ts`）。
+- 三条路径（停滞 `inject` / 推回 `steer` / 开工接管 `inject`）只传了 `role` / `content` / `source`，漏了 `id`。事件能通过写盘与 seed 校验，但冷打开投影 `inbox` 时 zod 在 `path: ["next-step", 0]` 报 `Invalid input`，界面显示 `failed to project session ...（gateway/internal）`。
+- 真机受影响会话：`session-02fe8bb0-7091-4b45-a538-476bf35a40ef`（mal-analyze-cli），事件 seq 2449 `agent/inbox/spliced` 的 `inserted[0]` 缺 `id`；原文已备份并按事件补 `id` 修复。2026-12-15 全库扫描（2603 个会话日志：v4 2366 · v3 28 · 旧格式 209）另见 66 个 v4 会话共 302 条缺 `id` inserted 消息（全部源自本插件旧版；旧格式 0 条；1 个文件有 1 帧解码失败）；历史日志批量修复另行处理，不靠一次性运维代替代码修复。
+
+**修复**
+
+- `lib/anti-drift.mjs` 新增 `producerMessageId()`（`randomUUID()`）、`assertProducerUserMessage()`（按平台 UserMessage 必填契约校验 id/role/content/source，缺字段在发出前抛错）与单点工厂 `producerUserMessage(text)`（一次产齐全部必填字段）。
+- `lib/index.mjs` 三条调用点全部改走 `producerUserMessage(...)`；监听器 catch 打日志并拒绝发送；全 lib 的 `agent.inject/steer/followup` 调用均由结构锁要求经该工厂。
+- `test/anti-drift.test.mjs` A-8：行为腿（id 非空且每次不同、工厂产齐字段、缺字段负控拒绝）＋真实 `apply()` 监听器行为测试（开工接管 inject / 推回 steer / 停滞提醒 inject 三条路径捕获实参，逐条校验平台形状与 id 唯一性）＋结构锁（禁止手写 inject/steer/followup 消息对象）。
+- 验证：定向 `node --test test/anti-drift.test.mjs` **40/40**、全量 `node --test` **925/925**、三文档闸 **41/41**（均实测）。
+
 ## [0.43.41] — 2026-12-14 · 批 69：验证基线上调到 DSH 0.3.0-rc.2（复核通过）
 
 > **一句话（人话）**：DSH 升到 0.3.0-rc.2 后做完兼容复核——十条锁全绿、全量 925/925、真机会诊探针仍 37 个工具零泄漏；顺手把「已验证基线」从 rc.1 升到 rc.2，启动不再提示「本版尚未复核该平台版本」。不改任何功能行为。

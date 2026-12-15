@@ -36,7 +36,8 @@ import {
   domainState, advanceTurn, stampVerified, noteWrite, noteShell, productFilesOf,
   gateDecision, renderAntiDriftLine, outstandingDebts,
   pickPushback, onTurnStopping, onAgentCreated, probeAntiDriftSurfaces,
-  noteToolCall, markStallNoticed, stallNotice, producerSource, producerContent, PRODUCER_SOURCE_KIND,
+  noteToolCall, markStallNoticed, stallNotice, producerSource, producerContent, producerMessageId,
+  producerUserMessage, assertProducerUserMessage, PRODUCER_SOURCE_KIND,
   turnIndexOf, dropTurnShapeWarn,
   antiDriftStateView, restoreAntiDriftState, VERIFY_FIELD_MAX_CHARS,
   resolveCriteriaStorePath, readCriteriaStore, STALL_REPEAT_MAX,
@@ -269,7 +270,7 @@ test("A-6 注入行：同输入同输出（宿主去重前提）· 无时间戳/
 
 // ═════════════════════ A-8 开工接管（FR-6） ═════════════════════
 
-test("A-8 agent/created：startup/resume 各一次注入；compact/clear 零注入；无欠账零注入", () => {
+test("A-8 agent/created：startup/resume 各一次注入；compact/clear 零注入；无欠账零注入", async () => {
   const cfg = on()
   const S = sid()
   // 造欠账：活跃目标缺判据
@@ -315,7 +316,7 @@ test("A-8 agent/created：startup/resume 各一次注入；compact/clear 零注�
       "lib/" + f + " 不得再把裸 `plugin` 当 source kind 写（v4 写盘层会打红整个回合）")
     callSites += (src.match(/source:\s*producerSource\(\)/g) || []).length
   }
-  assert.equal(callSites, 3, "三条注入/推回路径必须**全部**改用 producerSource()，实测 " + callSites)
+  assert.equal(callSites, 1, "producerSource() 只在单点工厂 producerUserMessage() 内使用 1 处（三条路径统一消费工厂），实测 " + callSites)
 
   // ★ 2026-10-16 热修（session format v4 **content 槽** · 🔴）回归锁：
   //   `source` 修好之后，同一个三处调用点仍把 `content` 传成**裸字符串**。写盘层不查 content ⇒
@@ -343,7 +344,161 @@ test("A-8 agent/created：startup/resume 各一次注入；compact/clear 零注�
     }
     contentSites += (src.match(/content:\s*producerContent\(/g) || []).length
   }
-  assert.equal(contentSites, 3, "三条注入/推回路径必须**全部**改用 producerContent()，实测 " + contentSites)
+  assert.equal(contentSites, 1, "producerContent() 只在单点工厂 producerUserMessage() 内使用 1 处（三条路径统一消费工厂），实测 " + contentSites)
+
+  // ★ 2026-12-15 热修（`UserMessage.id` 必填 · 🔴，真机「历史加载失败」事故）回归锁：
+  //   平台 `agent.inject/steer(message: UserMessage)` 的形参要求 identified message，`id` 必填；
+  //   inbox 投影的 zod stateSchema 检查 `typeof value.id === 'string'`。三条路径漏 id ⇒ 事件能写盘、
+  //   seed 也能过，但投影失败 `path ["next-step",0] Invalid input`，整个会话打开报
+  //   `failed to project session`（界面「历史加载失败」）。
+  //   ⑤ 行为腿：producerMessageId() 必须给非空字符串且每次调用都不同；
+  //   ⑥ 行为腿：单点工厂 producerUserMessage() 必须一次产齐 id/role/content/source；
+  //   ⑦ 负控：缺任一必填字段的非法消息必须被 assertProducerUserMessage() 当场拒绝；
+  //   ⑧ 结构腿：全部 agent.inject/steer/followup 调用必须走 producerUserMessage()，禁止手写对象字面量。
+  const mid1 = producerMessageId()
+  assert.equal(typeof mid1, "string", "消息 id 必须是字符串（zod：typeof value.id === 'string'）")
+  assert.ok(mid1.length > 0, "消息 id 不得为空串")
+  assert.notEqual(producerMessageId(), mid1, "每条消息必须获得新的 id（避免 inbox 重复身份）")
+
+  const um1 = producerUserMessage("hello")
+  const um2 = producerUserMessage("hello")
+  assert.equal(assertProducerUserMessage(um1), um1, "合法消息必须被校验器原样放行")
+  assert.equal(typeof um1.id, "string", "工厂必须产出 string id")
+  assert.ok(um1.id.length > 0, "工厂必须产出非空 id")
+  assert.notEqual(um1.id, mid1, "工厂每次必须生成新 id")
+  assert.notEqual(um1.id, um2.id, "连续两条消息 id 必须不同")
+  assert.notEqual(um1, um2, "工厂每次必须返回新对象")
+  assert.equal(um1.role, "user", "工厂必须产出 role=user")
+  assert.ok(Array.isArray(um1.content) && um1.content.length > 0, "工厂必须产出非空 content 数组")
+  assert.deepEqual(um1.content, producerContent("hello"), "content 槽必须走 producerContent 的统一形状")
+  assert.equal(um1.source.kind, PRODUCER_SOURCE_KIND, "source.kind 必须是本插件 producer kind")
+
+  const badMessages = [
+    ["缺 id", () => { const { id, ...rest } = um1; return rest }],
+    ["空 id", () => ({ ...um1, id: "" })],
+    ["错 role", () => ({ ...um1, role: "assistant" })],
+    ["content 非数组", () => ({ ...um1, content: "plain string" })],
+    ["content 空数组", () => ({ ...um1, content: [] })],
+    ["content 块缺 type", () => ({ ...um1, content: [{ text: "x" }] })],
+    ["缺 source", () => { const { source, ...rest } = um1; return rest }],
+    ["裸 plugin source", () => ({ ...um1, source: { kind: "plugin" } })],
+  ]
+  for (const [label, make] of badMessages) {
+    assert.throws(() => assertProducerUserMessage(make()), /非法的注入\/推回 UserMessage/, label + " 必须被写入前校验拒绝")
+  }
+
+  let idSites = 0
+  let factoryCalls = 0
+  let allInjectionCalls = 0
+  for (const f of libFiles) {
+    const src = stripComments(readFileSync(join(libDir, f), "utf8"))
+    const rawCallRe = /\bagent\.(?:inject|steer|followup)\??\.?\(/g
+    const viaFactoryRe = /\bagent\.(?:inject|steer|followup)\??\.?\(\s*producerUserMessage\(/g
+    assert.ok(!/\bagent\.(?:inject|steer|followup)\??\.?\(\s*\{/.test(src),
+      "lib/" + f + " 不得再手写 agent.inject/steer/followup 消息对象（投影 inbox 会拒绝整个会话）")
+    const rawCount = (src.match(rawCallRe) || []).length
+    const viaFactoryCount = (src.match(viaFactoryRe) || []).length
+    allInjectionCalls += rawCount
+    factoryCalls += viaFactoryCount
+    assert.equal(rawCount, viaFactoryCount,
+      "lib/" + f + " 所有 agent.inject/steer/followup 调用必须走 producerUserMessage()（raw=" + rawCount + " factory=" + viaFactoryCount + "）")
+    idSites += (src.match(/id:\s*producerMessageId\(\)/g) || []).length
+  }
+  assert.equal(idSites, 1, "id 槽只在单点工厂内生成 1 处，实测 " + idSites)
+  assert.equal(allInjectionCalls, 3, "全 lib 的注入/推回调用必须恰为 3 条，实测 " + allInjectionCalls)
+  assert.equal(factoryCalls, 3, "三条路径必须全部经 producerUserMessage()，实测 " + factoryCalls)
+  assert.ok(!/role:\s*["']user["']/.test(stripComments(readFileSync(join(libDir, "index.mjs"), "utf8"))),
+    "index.mjs 不得手写 role: user 消息字面量（必须走单点工厂）")
+
+  // ⑨ 行为腿：走真实 apply() 注册的三条监听器（agent/created 开工接管、agent/turn-stopping 推回、
+  //    tools/post-execute 停滞提醒），用 fake agent 捕获 inject/steer 实参，逐条校验平台必填形状。
+  const ws = mkdtempSync(join(tmpdir(), "anti-drift-id-"))
+  const prevHome = process.env.DSH_HOME
+  try {
+    mkdirSync(join(ws, ".thincoder"), { recursive: true })
+    process.env.DSH_HOME = ws
+    __resetAntiDriftState()
+    const calls = []
+    const sidCreated = "sess-behavior-created"
+    const sidSteer = "sess-behavior-steer"
+    const sidStall = "sess-behavior-stall"
+    const mkAgent = (id) => ({
+      session: { id, header: { cwd: ws } },
+      inject(msg) { calls.push({ id, via: "inject", msg }) },
+      steer(msg) { calls.push({ id, via: "steer", msg }) },
+    })
+    const handlers = new Map()
+    const contexts = []
+    const fakeCtx = {
+      on: (event, fn) => {
+        const arr = handlers.get(event) ?? []
+        arr.push(fn)
+        handlers.set(event, arr)
+        return () => {}
+      },
+      effect: (fn) => { const d = fn(); return () => d?.() },
+      systemPrompt: {
+        section: () => () => {},
+        context: (opts) => { contexts.push(opts); return () => {} },
+      },
+      tools: { register: () => () => {} },
+      get: (name) => (name === "goals"
+        ? { get: () => ({ id: "g-behavior", objective: "行为测试目标" }) }
+        : null),
+    }
+    apply(fakeCtx, { antiDrift: { pushback: true, stallRepeat: 3 } })
+    try {
+      // ① agent/created 开工接管（noteWrite 造欠账）
+      const aCreated = mkAgent(sidCreated)
+      noteWrite(sidCreated, "lib/behavior.mjs", "edit")
+      for (const fn of handlers.get("agent/created") ?? []) {
+        try { await fn({ agent: aCreated, source: "startup" }) } catch { /* 其它监听器与断言无关 */ }
+      }
+      // ② agent/turn-stopping 推回（有活跃目标 + 缺判据）
+      const aSteer = mkAgent(sidSteer)
+      for (const fn of handlers.get("agent/turn-stopping") ?? []) {
+        try { await fn({ agent: aSteer, signal: { aborted: false }, turn: { index: 1 } }) } catch { /* noop */ }
+      }
+      // ③ tools/post-execute 停滞提醒（同参数第 3 次触发）
+      const aStall = mkAgent(sidStall)
+      for (const fn of handlers.get("tools/post-execute") ?? []) {
+        for (let i = 0; i < 3; i++) {
+          try {
+            await fn(
+              { agent: aStall, name: "read", arguments: { file_path: "same.txt" } },
+              { isError: false },
+              async () => ({ kind: "accept" }),
+            )
+          } catch { /* noop */ }
+        }
+      }
+    } finally {
+      for (const s of [sidCreated, sidSteer, sidStall]) { try { dropSession(s) } catch { /* noop */ } }
+    }
+    const paths = [
+      { id: sidCreated, via: "inject", label: "开工接管 inject" },
+      { id: sidSteer, via: "steer", label: "推回 steer" },
+      { id: sidStall, via: "inject", label: "停滞提醒 inject" },
+    ]
+    const seenIds = new Set()
+    for (const p of paths) {
+      const matched = calls.filter((c) => c.id === p.id && c.via === p.via)
+      assert.equal(matched.length, 1, p.label + " 必须恰好发出 1 条消息，实测 " + matched.length + "（全部捕获=" + JSON.stringify(calls.map((c) => c.id + ":" + c.via)) + "）")
+      const msg = matched[0].msg
+      assert.doesNotThrow(() => assertProducerUserMessage(msg), p.label + " 的消息必须满足平台 UserMessage 形状")
+      assert.equal(typeof msg.id, "string", p.label + " 的 id 必须是字符串")
+      assert.ok(msg.id.length > 0, p.label + " 的 id 不得为空串")
+      assert.ok(!seenIds.has(msg.id), p.label + " 的 id 不得与其它消息重复")
+      seenIds.add(msg.id)
+      assert.equal(msg.role, "user", p.label + " 的 role 必须是 user")
+      assert.ok(Array.isArray(msg.content) && msg.content.length > 0, p.label + " 的 content 必须是非空数组")
+      assert.equal(msg.source.kind, PRODUCER_SOURCE_KIND, p.label + " 的 source.kind 必须是本插件 producer kind")
+    }
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+    try { rmSync(ws, { recursive: true, force: true }) } catch { /* noop */ }
+  }
 })
 
 // ═════════════════════ A-9 纯文档改动不触发 ═════════════════════
