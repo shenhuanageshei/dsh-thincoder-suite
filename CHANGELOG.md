@@ -4,6 +4,24 @@
 
 **【计数行】**：`node --test` **925/925**（**基线 911 + 本批 14**）——本批为 0.3.0-rc.1 适配收口：全量 `node --test` 连跑两次均 925/925、exit 0（**实测，不再推算**）；Windows 工作树另有既存 CRLF 豁免。
 
+## [0.43.43] — 2026-12-17 · 任务台账增强 + dsh-lore 可选联动 v2.1（A0/A3/A1/A2/B1/B2）+ .lore 生成物入库
+
+> **一句话（人话）**：任务台账看板改为「紧凑总览 → 筛选/折叠 → 单行任务 → 点开详情」；唯一注入 context 改为回调 `context.agent` 并显式分段预算；新增常驻台账动作指令 + 跨 turn 24 步提醒（成功写才清零、Timeline 可见性分工/暂停）；工程模式主代理新增 dsh-lore 可选只读线索提示；`.lore` 生成物按用户裁定纳入版本控制。
+
+**实现**
+
+- A0：唯一 `systemPrompt.context` 改回调 `context.agent`（旧无参调用才回退 `agentAtRegister`），设置 `required:true` / `interpolate:false`；主代理专属，无有效绝对 cwd / 子代理整条空串；新增零本地依赖叶子 `lib/runtime-injection.mjs` 为旧/新预算常量唯一源与 `composeRuntimeInjection`/`buildTaskDirective`；旧 `assembleInjection`/`composeInjectionForMode` 语义保留，index re-export 旧上限。
+- A3：新增 `lib/task-reminder.mjs`；`agent/pre-step`（`{global:true}`，`await next()` 在 try 外并原样返回同一 decision）跨 turn 计步、同 `(turn,step)` 去重、阈值 24；仅四个写工具 `r.ok === true` 触发 `onCommitted` 清零（拒写/`task_list` 不清零）；常驻指令按公开工具可见性分两版（Timeline 可见分工句；不可见标准动作指令）；WeakMap 按实际 Agent 键控，插件销毁/agent disposed 清理。
+- A1/A2：`buildScopeView` 派生 `statusCounts`（五态 + unknown）与 `progress`；`lib/client.js` 看板默认紧凑单行 + 紧凑接手兄弟按钮 + 独立 `expandedRowIds/detailId/collapsedGroups/activeFilter`，八档筛选、按 host `sections[].key` 分组折叠（仅 done 默认折叠）、全部展开/收起语义、scope 切换重置/轮询保留、防漂移折叠摘要、移除大环图与 `.tc-tasks-donut` 旧 CSS，旧载荷缺字段隐藏进度条。
+- B1/B2：新增 `lib/lore-hint.mjs`（仅 `tools.get(name, agent)` 逐项探测 `lore_map/lore_context/lore_impact/lore_tour/lore_ask`；固定 `<cwd>/.lore/map.json` 与 `<cwd>/.lore/wiki/.manifest.json` 的 `statSync().isFile()`+`accessSync(R_OK)`，不解析内容、零写）；仅工程模式主代理、与 `ledger.mode=off` 独立、PTC root 静默；提示含不确定性限定且 ≤ `LORE_HINT_MAX_CHARS`。
+- t-37：用户裁定 `.lore` 生成物纳入版本控制；生成并提交 `.lore/config.yml`、`map.json`（47 modules / 121 edges）、`journal`（47 档 / 536 原子）与 `wiki/.manifest.json`+HOME/INDEX 等，配套 `.gitignore`（仅忽略 `.state/cache/site/human`）与 `.gitattributes`；`.lore/config.yml` 设 `resident:false`，未改 AGENTS.md/.mcp.json。
+
+**测试与真机验收**
+
+- 定向 `node --test test/tasks.test.mjs test/anti-drift.test.mjs test/contract-baseline.test.mjs` **72/72**；全量 `node --test` **925/925**；文档三闸 `doc-hygiene + test-lifecycle + release-check` **41/41**（均实测）；旧锁按设计有意更新，`contract-baseline` ps10 登记 `agent/pre-step`/`agent/disposed`/`required:true`/`interpolate:false`。
+- 工程模式：advisor 设计评审 PASS；`eng_coder` 首轮 + 偏离审计修复轮；advisor 代码评审 PASS（3 条 🔵 已修，1 条 🟡 agent 对象同一性纳入 t-39 清单）。
+- 2026-12-17 DSH 重启后真机验收：上下文实时注入可见 `[thincoder 目标]`/审计句、任务摘要 `[thincoder 任务台账] rev=…`、`[规划]`、`[thincoder 任务台账指令]`；真实 task_add 标题含字面 `{{not-a-var}}` 的 t-51 在注入原样保留且无插值异常；连续 23 个只读工具步后第 24 步出现固定 `[thincoder 任务台账提醒]`，被拒 task_done 未清零、成功 task_done 后新快照（rev=215）提醒消失；本会话为 PTC root（直接可见仅 `run_code`）⇒ Timeline 走标准指令分支、lore 提示静默符合设计；`lore_map`/`lore_context` 真机成功读取 `.lore/map.json`。
+- 未验/边界：native 主代理的 lore 提示正路径与 Timeline 可见分工句仅夹具覆盖（本会话 PTC root 无法实测）；真实侧栏视觉截图未自动取证（CUA 截图超时），由真实 `node:vm` 客户端渲染测试覆盖；runtime-context 相同快照去重/消息增长未单独计量。
 ## [0.43.42] — 2026-12-15 · 热修：注入/推回消息单点收口（补齐 `id` + 形状校验 + 行为回归）
 
 > **一句话（人话）**：防漂移的三条注入/推回路径给消息漏了平台必填的 `id`，把消息写进了会话收件箱，却让会话打开时报「历史加载失败」；现在三条路径统一经**单点工厂**构造消息（一次产齐 id/role/content/source，发出前校验形状），并补了真实监听器行为回归与负控。
