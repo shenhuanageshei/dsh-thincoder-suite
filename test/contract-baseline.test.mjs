@@ -331,6 +331,12 @@ test("A28-4: contractWatch 返回 {platformVersion, versionSource, versionEviden
     assert.equal(typeof l.evidence, "string")
     assert.ok(l.evidence.length > 0, "evidence 非空（读自哪个文件/为何转红）：" + l.id)
   }
+  // 2026-12-16 设计 v2.1 + 审计修复：ps10 证据文案同步登记新 pre-step / agent/disposed 监听与唯一 context 的注册选项。
+  const ps10Lock = out.locks.find((l) => l.id === "ps10-antidrift-host-surfaces")
+  assert.ok(ps10Lock && ps10Lock.evidence.includes("agent/pre-step"), "ps10 证据必须点名新增 agent/pre-step 监听：" + ps10Lock?.evidence)
+  assert.ok(ps10Lock.evidence.includes("agent/disposed"), "ps10 证据必须点名新增 agent/disposed 清理监听：" + ps10Lock?.evidence)
+  assert.ok(ps10Lock.evidence.includes("required:true") && ps10Lock.evidence.includes("interpolate:false"),
+    "ps10 证据必须点名唯一 context 的 required / interpolate 选项：" + ps10Lock.evidence)
   assert.deepEqual(Object.keys(out.jobsDir).sort(), ["bytes", "files", "oldestDays"], "jobsDir = { files, bytes, oldestDays }")
   for (const k of ["files", "bytes", "oldestDays"]) assert.equal(typeof out.jobsDir[k], "number", "jobsDir." + k + " 为数值")
   // ★ 批 31 反向腿：versionEvidence 必须**真的**是逐源诊断，不是常量串——空 ctx（无 pkg、无服务）

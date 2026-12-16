@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "materialHash": "7cdf2d04a969f6a90fa3c74d47292d45cf2f4d7d2930124e789b8e1bc6f448e1",
+  "components": {
+    "readme": "dc754ea8d1bd35d273c619c3196cb21ddf6fe23ae673023964ce37302fcdf00f",
+    "description": "thincoder 四功能移植：advisor 评审收敛 / 工程模式 eng / 飞刀 escalate / 会诊 consult（纯 JS 免构建；host + 设置页 client）",
+    "version": "0.43.42",
+    "layers": [
+      "入口层",
+      "基础层",
+      "编排层"
+    ],
+    "moduleCount": 47,
+    "decisions": []
+  },
+  "segments": {
+    "oneLiner": "thincoder 四功能移植：advisor 评审收敛 / 工程模式 eng / 飞刀 escalate / 会诊 c",
+    "painPoint": "thincoder 四功能移植：advisor 评审收敛 / 工程模式 eng / 飞刀 escalate / 会诊 consult（纯 JS 免构建；host + 设置页 client）",
+    "users": [
+      "第一次读这个仓库的人",
+      "维护这个仓库的开发者"
+    ],
+    "userFlow": [
+      {
+        "title": "打开首页",
+        "desc": "先看一句话定位与它解决的痛点。"
+      },
+      {
+        "title": "读前 3 步",
+        "desc": "顺着阅读路线建立全局印象。"
+      },
+      {
+        "title": "点模块",
+        "desc": "在分层地图里看它用谁、谁用它。"
+      },
+      {
+        "title": "查决策",
+        "desc": "需要「为什么」时看决策史与锚点。"
+      }
+    ],
+    "dataFlow": [
+      {
+        "title": "提交代码",
+        "desc": "一次 commit 触发决策捕获。"
+      },
+      {
+        "title": "记账本",
+        "desc": "决策原子追加进 journal。"
+      },
+      {
+        "title": "画地图",
+        "desc": "扫描源码算出模块、依赖与路线。"
+      },
+      {
+        "title": "AI 写四段",
+        "desc": "每个模块只写四小段人话。"
+      },
+      {
+        "title": "引擎拼页",
+        "desc": "程序把四段拼进 8 个编号节。"
+      },
+      {
+        "title": "浏览器读",
+        "desc": "壳按五屏讲故事渲染首页。"
+      }
+    ]
+  },
+  "selectedDecisions": {
+    "items": [],
+    "total": 0,
+    "note": "合格决策只有 0 条（需要 why + 锚点）"
+  },
+  "writer": null,
+  "fallback": true,
+  "stale": true,
+  "staleReason": [
+    "missing"
+  ],
+  "generatedAt": null,
+  "checkedAt": "2026-12-16T16:23:12.418Z"
+}

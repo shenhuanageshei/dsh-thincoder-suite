@@ -1,0 +1,160 @@
+{
+  "generated": "2026-12-16T16:23:12.418Z",
+  "current_code_sha": "705588a",
+  "axes": [
+    {
+      "id": "HOME",
+      "label": "HOME",
+      "pages": [
+        {
+          "id": "HOME",
+          "axis": "",
+          "title": "Home",
+          "summary": "五屏讲清这个项目：是什么 / 业务图 / 整体架构 / 为什么这么设计 / 怎么达成",
+          "last_updated": "2026-12-16",
+          "path": "HOME.md",
+          "stale": 0,
+          "code_sha": "705588a",
+          "synthesized_from": {
+            "atoms": 536,
+            "commits": 536
+          },
+          "group": "",
+          "paired_plan": "",
+          "sections": [
+            {
+              "heading": "1 这是什么",
+              "number": null,
+              "title": "1 这是什么",
+              "line": 5,
+              "kind": "md"
+            },
+            {
+              "heading": "2 业务图",
+              "number": null,
+              "title": "2 业务图",
+              "line": 15,
+              "kind": "md"
+            },
+            {
+              "heading": "用户视角（谁 → 什么场景 → 得到什么）",
+              "number": null,
+              "title": "用户视角（谁 → 什么场景 → 得到什么）",
+              "line": 17,
+              "kind": "md"
+            },
+            {
+              "heading": "数据视角（一条提交怎么变成一页）",
+              "number": null,
+              "title": "数据视角（一条提交怎么变成一页）",
+              "line": 24,
+              "kind": "md"
+            },
+            {
+              "heading": "3 整体架构",
+              "number": null,
+              "title": "3 整体架构",
+              "line": 33,
+              "kind": "md"
+            },
+            {
+              "heading": "入口层（共 5 个模块 · 通常是发起命令、对外接口）",
+              "number": null,
+              "title": "入口层（共 5 个模块 · 通常是发起命令、对外接口）",
+              "line": 35,
+              "kind": "md"
+            },
+            {
+              "heading": "编排层（共 25 个模块 · 通常是承载业务流程）",
+              "number": null,
+              "title": "编排层（共 25 个模块 · 通常是承载业务流程）",
+              "line": 41,
+              "kind": "md"
+            },
+            {
+              "heading": "基础层（共 17 个模块 · 通常是可复用的底座）",
+              "number": null,
+              "title": "基础层（共 17 个模块 · 通常是可复用的底座）",
+              "line": 47,
+              "kind": "md"
+            },
+            {
+              "heading": "路线（从哪读起：前 3 步足够建立全局印象）",
+              "number": null,
+              "title": "路线（从哪读起：前 3 步足够建立全局印象）",
+              "line": 55,
+              "kind": "md"
+            },
+            {
+              "heading": "4 为什么这么设计",
+              "number": null,
+              "title": "4 为什么这么设计",
+              "line": 73,
+              "kind": "md"
+            },
+            {
+              "heading": "5 怎么达成的",
+              "number": null,
+              "title": "5 怎么达成的",
+              "line": 77,
+              "kind": "md"
+            },
+            {
+              "heading": "统计数字",
+              "number": null,
+              "title": "统计数字",
+              "line": 83,
+              "kind": "md"
+            },
+            {
+              "heading": "状态",
+              "number": null,
+              "title": "状态",
+              "line": 91,
+              "kind": "md"
+            }
+          ],
+          "layer": null,
+          "tour_step": null,
+          "gates": null,
+          "writer": null
+        }
+      ]
+    },
+    {
+      "id": "INDEX",
+      "label": "INDEX",
+      "pages": [
+        {
+          "id": "INDEX",
+          "axis": "",
+          "title": "Index",
+          "summary": "table of contents",
+          "last_updated": "2026-12-16",
+          "path": "INDEX.md",
+          "stale": 0,
+          "code_sha": "705588a",
+          "synthesized_from": {
+            "atoms": 536,
+            "commits": 536
+          },
+          "group": "",
+          "paired_plan": "",
+          "sections": [
+            {
+              "heading": "Component",
+              "number": null,
+              "title": "Component",
+              "line": 2,
+              "kind": "md"
+            }
+          ],
+          "layer": null,
+          "tour_step": null,
+          "gates": null,
+          "writer": null
+        }
+      ]
+    }
+  ]
+}

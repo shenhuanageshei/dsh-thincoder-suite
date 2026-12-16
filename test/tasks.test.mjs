@@ -81,7 +81,8 @@
 //    的**真实渲染分支**，不是复制的第二份实现。）
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
 import { tmpdir } from "node:os"
 import { dirname, extname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -92,7 +93,16 @@ import {
   detectSecretShape, isClaimableBy, isOwnedBy, isValidDocPathList, ownerOf, parseChecklistDoc, readTasksView,
   renderTaskDigest, resolveLedgerConfig, resolveTasksPath, serializeLedger, tasksFileSha256, workspaceRootOf,
 } from "../lib/tasks.mjs"
-import { INJECT_TOTAL_MAX_CHARS, assembleInjection } from "../lib/index.mjs"
+import { INJECT_TOTAL_MAX_CHARS, assembleInjection, apply as applyPlugin, resolveCurrentGoal } from "../lib/index.mjs"
+import { sessionState, dropSession } from "../lib/state.mjs"
+// 2026-12-16 设计 v2.1：预算常量唯一源 / 提醒状态机 / lore 可选提示（纯函数+注入行为测试）。
+import {
+  INJECT_TOTAL_MAX_CHARS_ENGINEERING, INJECT_TOTAL_MAX_CHARS_V2_STANDARD, INJECT_TOTAL_MAX_CHARS_V2_ENGINEERING,
+  TASK_DIRECTIVE_MAX_CHARS, TASK_REMINDER_MAX_CHARS, LORE_HINT_MAX_CHARS,
+  composeRuntimeInjection, buildTaskDirective,
+} from "../lib/runtime-injection.mjs"
+import { createTracker, noteStep, noteCommitted, shouldRemind, reminderText } from "../lib/task-reminder.mjs"
+import { probeLoreAvailability, buildLoreHint, loreHintFor } from "../lib/lore-hint.mjs"
 // 批 52（设计 §13#14）：规划便签的**会话作用域**折入本档 T-17（台账作用域腿——「A 的在做不成为
 // B 的当前」只能在同一份台账的多会话读数上验；本档已有两会话夹具，故不新开顶层用例）。
 import { buildPlanningCard } from "../lib/planning-card.mjs"
@@ -772,7 +782,11 @@ test("T-15（N-6 · FR-10）: 零新增依赖、零宿主 import、零 todo_writ
   assert.deepEqual(Object.keys(pkg.scripts).sort(), ["release", "release:check", "test"], "scripts 面不得漂移")
 
   // ② 宿主半边：批 36 触碰的档里，导入说明符只允许 `node:` 内建与仓内相对路径
-  const hostFiles = ["lib/tasks.mjs", "lib/tool-tasks.mjs", "lib/index.mjs"]
+  const hostFiles = [
+    "lib/tasks.mjs", "lib/tool-tasks.mjs", "lib/index.mjs",
+    // 2026-12-16 v2.1 新叶子：同受「仅 node: 内建与相对路径导入」静态面约束。
+    "lib/runtime-injection.mjs", "lib/task-reminder.mjs", "lib/lore-hint.mjs",
+  ]
   const bare = []
   for (const rel of hostFiles) {
     const src = readFileSync(join(PLUGIN_DIR, rel), "utf8")
@@ -782,6 +796,24 @@ test("T-15（N-6 · FR-10）: 零新增依赖、零宿主 import、零 todo_writ
     }
   }
   assert.deepEqual(bare, [], "宿主半边不得新增宿主/第三方 import 说明符（只许 node: 与相对路径）：" + JSON.stringify(bare))
+  // 新叶子依赖方向与注册面静态约束（D-A8 / B1）：零环、零注册符号、零 getAll 回退。
+  const leafSrc = (rel) => readFileSync(join(PLUGIN_DIR, rel), "utf8")
+  const riSrc = leafSrc("lib/runtime-injection.mjs")
+  const trSrc = leafSrc("lib/task-reminder.mjs")
+  const lhSrc = leafSrc("lib/lore-hint.mjs")
+  assert.ok(!/^\s*import\s/m.test(riSrc) && !/^\s*import\s/m.test(trSrc), "runtime-injection / task-reminder 必须零本地依赖（甚至零 import）")
+  const lhImports = [...lhSrc.matchAll(/^\s*import\s[^"']*?["']([^"']+)["']/gm)].map((m) => m[1]).sort()
+  assert.deepEqual(lhImports, ["./runtime-injection.mjs", "node:fs", "node:path"].sort(), "lore-hint 只允许 node:fs / node:path / runtime-injection 常量")
+  for (const [label, src] of [["runtime-injection", riSrc], ["task-reminder", trSrc], ["lore-hint", lhSrc]]) {
+    for (const banned of ["tools.register(", "systemPrompt.section(", "systemPrompt.context(", "getAll(", "ctx.on("]) {
+      assert.ok(!src.includes(banned), label + " 不得出现注册/探测回退符号：" + banned)
+    }
+    assert.ok(!/from\s+["']\.\/(?:index|task-reminder|lore-hint)\.mjs["']/.test(src), label + " 不得反向导入入口/兄弟叶子形成环")
+  }
+  assert.ok(!riSrc.includes("from \"../lib/index.mjs\"") && !lhSrc.includes("index.mjs"), "叶子不得导入入口")
+  const idxSrcForLeaves = leafSrc("lib/index.mjs")
+  assert.ok(!/export\s+const\s+INJECT_TOTAL_MAX_CHARS\s*=/.test(idxSrcForLeaves), "index 不得保留旧预算上限第二份字面量")
+  assert.ok(idxSrcForLeaves.includes("export { INJECT_TOTAL_MAX_CHARS, INJECT_TOTAL_MAX_CHARS_ENGINEERING }"), "index 必须 re-export 旧上限常量")
   // 谓词自证（防「正则写错 ⇒ 恒空」的假绿）
   assert.deepEqual([...'import x from "@deepseek-ai/dsh-tools"'.matchAll(/^\s*import\s+(?:[^"']*?\s+from\s+)?["']([^"']+)["']/gm)].map((m) => m[1]),
     ["@deepseek-ai/dsh-tools"], "自证：裸说明符必须能被同一正则抓到")
@@ -968,7 +1000,9 @@ test("T-4a（US-5 ① · N-1）: 看板 ≡ 工具读（同一 ws 逐条相等�
       "边框同样走 color-mix 派生：" + glassVars)
     assert.ok(glassVars.includes("--tc-glass-blur:blur(14px) saturate(1.08)"),
       "模糊强度必须逐字 = §18.3 ②：" + glassVars)
-    for (const sel of [".tc-card", ".tc-tasks-sec", ".tc-tasks-drift", ".tc-tasks-donut"]) {
+    // 2026-12-16 v2.1 有意取代旧 UI 决定：大环图（旧 .tc-tasks-donut）移除，概览卡片走同一毛玻璃层级。
+    assert.ok(!clientSrc.includes("tc-tasks-donut"), "旧大环图选择器/CSS/组件必须移除（不保留假环图）")
+    for (const sel of [".tc-card", ".tc-tasks-sec", ".tc-tasks-drift", ".tc-tasks-overview"]) {
       const body = styleBodyOf(clientSrc, sel)
       assert.ok(body, "必须能定位 " + sel + " 的规则（定位不到 ⇒ 断言恒真空）")
       assert.ok(body.includes("background:var(--tc-glass-bg)"), sel + " 的底色必须走毛玻璃变量：" + body)
@@ -1416,46 +1450,69 @@ test("T-12（US-6）: tab 注册不抛（有/无服务两态）+ 点击载荷含
       assert.equal(collectByClass(rowOfPri("t-5"), "tc-tasks-prio").length, 0, "priority=-3 的行**不得有**徽标元素（负数与 0 同待遇）")
     } finally { rmSync(wsPri, { recursive: true, force: true }) }
 
-    // ④-c T-33 · 全部展开 / 全部收起（§21.2 FR-3）：顶栏两个控件；**默认展开**；
-    //   收起态每行只留「状态色条 · 编号 · 标题 · 优先级徽标 · 状态 pill」——meta 与动作按钮**不渲染**。
-    //   变异自证：把 rowsCollapsed 初值改成 `useState(true)` ⇒ 「默认展开」断言红；
-    //   收起态不判 `collapsed`（照渲染 meta / actions）⇒ 收起态两条「不得出现」断言红。
+    // ④-c 2026-12-16 v2.1（有意取代旧「默认整行展开」决定）：默认紧凑单行 + 行头 button 渐进展开；
+    //   「全部展开」打开所有组/行但不主动开详情；「全部收起」清空 expandedRowIds 与 detailId 并折叠所有组。
+    //   变异自证：若默认渲染 check/归属/动作 ⇒ 下面「不得出现」红；行头不切 expandedRowIds ⇒ 点后无 check 红；
+    //   「全部收起」不清 detailId ⇒ 人话说明残留红；全部展开误开 detailId ⇒ 人话说明出现红。
     const wsFold = freshWs()
     try {
       seedLedger(wsFold, [
         task("t-1", { status: "在做", priority: 10, owner: "s-1", createdBy: "s-1", title: "可折叠的一条", check: "跑 X 看到 Y" }),
+        task("t-2", { status: "完成", evidence: "跑了 Y 全绿", owner: "s-1", createdBy: "s-1", title: "已完成的一条", check: "已完成核验" }),
       ], 1)
       const pFold = buildTasksBoardPayload({ ws: wsFold, sessionId: "s-1", config: {}, drift: null })
       const rFold = await renderClientBoard(pFold)
       assert.ok(findButton(rFold.tree, "全部展开"), "顶栏必须有「全部展开」控件")
       assert.ok(findButton(rFold.tree, "全部收起"), "顶栏必须有「全部收起」控件")
-      // 默认展开：不点任何按钮，meta 与动作按钮就在（§18.3 ⑤ 的默认展开继续生效）
-      assert.ok(rFold.defaultText.includes("怎么算完成："),
-        "★ 默认必须是**展开**（不用点就看得见 meta）：\n" + rFold.defaultText)
-      assert.ok(rFold.defaultText.includes("看详情"), "默认展开时动作按钮必须在")
-      // 点「全部收起」⇒ 只留色条 / 编号 / 标题 / 优先级徽标 / 状态 pill
-      const rCollapsed = await renderClientBoard(pFold, { clicks: ["全部收起"] })
-      assert.ok(rCollapsed.text.includes("可折叠的一条"), "收起态**标题**必须留着：" + rCollapsed.text)
-      assert.ok(rCollapsed.text.includes("t-1"), "收起态**编号**必须留着")
-      assert.ok(rCollapsed.text.includes("在做"), "收起态**状态 pill**必须留着")
-      assert.equal(collectByClass(rCollapsed.tree, "tc-tasks-prio").length, 1, "收起态**优先级徽标**必须留着")
-      assert.equal(collectByClass(rCollapsed.tree, "tc-tasks-stripe").length, 1, "收起态**状态色条**必须留着")
-      assert.ok(!rCollapsed.text.includes("怎么算完成："),
-        "★ 收起态**不渲染** meta（怎么算完成）：\n" + rCollapsed.text)
-      assert.ok(!rCollapsed.text.includes("归属："), "★ 收起态**不渲染**归属行")
+      // 默认紧凑单行：标题/编号/状态/优先级在；check、归属、动作不渲染；done 组默认折叠但计数常显。
+      assert.ok(rFold.defaultText.includes("可折叠的一条") && rFold.defaultText.includes("t-1"), "默认紧凑行显示编号与标题")
+      assert.ok(rFold.defaultText.includes("在做"), "默认紧凑行显示状态")
+      assert.equal(collectByClass(rFold.tree, "tc-tasks-prio").length, 1, "默认紧凑行显示优先级徽标")
+      assert.ok(rFold.defaultText.includes("已完成（1）"), "完成组默认折叠但计数常显")
+      assert.ok(!rFold.defaultText.includes("已完成的一条"), "完成组默认折叠 ⇒ 不渲染其任务行")
+      assert.ok(!rFold.defaultText.includes("怎么算完成："), "默认紧凑行不渲染 check：\n" + rFold.defaultText)
+      assert.ok(!rFold.defaultText.includes("归属："), "默认紧凑行不渲染归属")
       for (const act of ["看详情", "问这一项", "在侧边聊"]) {
-        assert.equal(findButton(rCollapsed.tree, act), null, "★ 收起态**不渲染**动作按钮「" + act + "」")
+        assert.equal(findButton(rFold.tree, act), null, "默认紧凑行不渲染动作按钮「" + act + "」")
       }
-      // 点「全部展开」⇒ 回来（按钮可切换，不是单向）
-      const rExpanded = await renderClientBoard(pFold, { clicks: ["全部收起", "全部展开"] })
-      assert.ok(rExpanded.text.includes("怎么算完成：") && rExpanded.text.includes("看详情"),
-        "「全部展开」必须把 meta 与动作按钮带回来")
+      const head1 = collectByClass(rowById(rFold.tree, "t-1"), "tc-tasks-rowhead")[0]
+      assert.ok(head1 && head1.type === "button", "行头必须是独立 button")
+      assert.equal(head1.props["aria-expanded"], "false", "默认行头 aria-expanded=false")
+      // 点行头仅该行展开（check/归属/动作出现），不打开详情。
+      clickRowHead(rFold.tree, "t-1")
+      const treeOne = rFold.rerender()
+      const textOne = treeText(treeOne).join("\n")
+      assert.ok(textOne.includes("怎么算完成：跑 X 看到 Y"), "点行头后该行展示 check")
+      assert.ok(textOne.includes("归属：s-1"), "点行头后该行展示归属")
+      assert.ok(findButton(treeOne, "看详情") && findButton(treeOne, "问这一项"), "展开行后动作可见")
+      assert.ok(!textOne.includes("人话说明"), "点行头只切 expandedRowIds，不打开详情")
+      const head1b = collectByClass(rowById(treeOne, "t-1"), "tc-tasks-rowhead")[0]
+      assert.equal(head1b.props["aria-expanded"], "true", "展开后行头 aria-expanded=true")
+      assert.ok(!treeText(treeOne).join("\n").includes("已完成的一条"), "只展开该行：完成组仍保持折叠")
+      // 「全部展开」打开所有组与行，但不主动打开 detailId。
+      const rExpanded = await renderClientBoard(pFold, { clicks: ["全部展开"] })
+      assert.ok(rExpanded.text.includes("怎么算完成：跑 X 看到 Y"), "全部展开后未完成行内容可见")
+      assert.ok(rExpanded.text.includes("已完成的一条"), "全部展开打开完成组")
+      assert.ok(rExpanded.text.includes("看详情"), "全部展开打开各行动作")
+      assert.ok(!rExpanded.text.includes("人话说明"), "全部展开不主动打开 detailId")
+      // 「全部展开 → 看详情 → 全部收起」：详情关闭、所有组折叠（行与组标题内不渲染任务行）。
+      const rSeq = await renderClientBoard(pFold, { clicks: ["全部展开", "看详情"] })
+      assert.ok(rSeq.text.includes("人话说明"), "前置：点开行后看详情确实展示详情")
+      const rClosed = await renderClientBoard(pFold, { clicks: ["全部展开", "看详情", "全部收起"] })
+      assert.ok(!rClosed.text.includes("人话说明"), "全部收起必须同时关闭已打开详情")
+      assert.ok(!rClosed.text.includes("怎么算完成："), "全部收起清空 expandedRowIds 并折叠所有组")
+      assert.ok(!rClosed.text.includes("已完成的一条"), "全部收起折叠完成组")
+      assert.ok(rClosed.text.includes("任务（1）") && rClosed.text.includes("已完成（1）"), "折叠后组标题与计数仍在")
+      // 可逆：全部收起后再全部展开 ⇒ 行/组回来，但不自动打开新详情。
+      const rReopen = await renderClientBoard(pFold, { clicks: ["全部展开", "看详情", "全部收起", "全部展开"] })
+      assert.ok(rReopen.text.includes("怎么算完成：跑 X 看到 Y") && rReopen.text.includes("已完成的一条"), "全部展开把组与行带回来（可逆）")
+      assert.ok(!rReopen.text.includes("人话说明"), "全部收起关闭的详情不会被全部展开重新打开")
     } finally { rmSync(wsFold, { recursive: true, force: true }) }
 
-    // ④-b 环图腿 · 五态环图（设计档 §19.9「环图腿」）：五段 / 中心总数 / 图例（名 · 计数 · 百分比）/ 五条配色。
-    //   ★★ 计数必须**从 `payload.ledger` 的行自己数**：本夹具刻意让 `counts.doing`（在做+已接手合并）
-    //      ≠ 任一单态 —— 若实现改读 `payload.counts`，「已接手 1」会变成 0 ⇒ 下面图例断言当场红。
-    //   变异自证：把计数循环改成「已接手并入在做」（`if (st==="已接手") st="在做"`）⇒ 图例与弧数红。
+    // ④-b 2026-12-16 v2.1（有意取代旧「五态环图」决定）：分段进度船 + 五态计数来自 host 派生字段；
+    //   不读合并口径 counts.doing、不前端重算、不保留假环图。
+    //   变异自证：写成从 payload.ledger 自己数/错把已接手并入在做 ⇒ 计数与已接手=1 断言红；
+    //   把进度条画进 claimable 或旧载荷缺失时当 0 补齐 ⇒ 对应隐藏断言红。
     const wsRing = freshWs()
     try {
       seedLedger(wsRing, [
@@ -1465,36 +1522,121 @@ test("T-12（US-6）: tab 注册不抛（有/无服务两态）+ 点击载荷含
         task("t-4", { status: "在做", owner: "s-1", createdBy: "s-1" }),
         task("t-5", { status: "卡住", blockedBy: "self", blockedReason: "等自己动手", owner: "s-1", createdBy: "s-1" }),
         task("t-6", { status: "完成", evidence: "跑了 node --test：12/12 绿", owner: "s-1", createdBy: "s-1" }),
+        task("t-7", { status: "未知态", owner: "s-1", createdBy: "s-1", title: "未知状态的一条" }),
       ], 2)
       const pRing = buildTasksBoardPayload({ ws: wsRing, sessionId: "s-1", config: {}, drift: null })
+      const mineRing = pRing.views.mine
+      // 2026-12-16 审计修复（T-12 未知状态夹具）：readTasksView 的 normalizeTask 丢弃非五态条目并标
+      // malformed:true（lib/tasks.mjs 存储/读面不改）。t-7 的 status:"未知态" 不进入 scoped ⇒ 真实读面
+      // 只有 6 行、host unknown=0、progress total=6 percent=17；被丢弃行不得计入 host unknown。
+      assert.equal(pRing.malformed, true, "自证：t-7 非五态被读面丢弃 ⇒ malformed:true（不改 lib/tasks.mjs）")
+      assert.equal(mineRing.count, 6, "t-7 被读面丢弃 ⇒ 本会话 scope 只有 6 行")
       assert.equal(pRing.counts.doing, 2,
-        "自证：counts.doing = 「已接手 + 在做」的**合并**数（lib/tasks.mjs:387-388）——用它数五态会默默少一段")
+        "自证：counts.doing = 「已接手 + 在做」合并数 2，已接手 1 不得被并进在做")
+      assert.deepEqual(mineRing.statusCounts, { "待办": 2, "已接手": 1, "在做": 1, "卡住": 1, "完成": 1, unknown: 0 },
+        "statusCounts = 五态 + unknown，决策项也按自身状态计入；已接手不并入在做；被丢弃行不计入 unknown")
+      assert.deepEqual(mineRing.progress, { done: 1, total: 6, percent: 17 },
+        "progress = done/total/percent（round(1/6*100)=17）；total 只计读面保留的 6 行")
+      const sumCounts = Object.values(mineRing.statusCounts).reduce((a, b) => a + b, 0)
+      assert.equal(sumCounts, mineRing.count, "sum(statusCounts) === view.count")
       const rRing = await renderClientBoard(pRing)
-      const donut = collectByClass(rRing.tree, "tc-tasks-donut")
-      assert.equal(donut.length, 1, "有任务时必须渲染五态环图")
-      const legendRows = collectByClass(rRing.tree, "tc-tasks-legend-row")
-      assert.equal(legendRows.length, 5, "图例必须列**五态**（含计数为 0 的态也照列）：实测 " + legendRows.length)
-      const legendText = legendRows.map((x) => treeText(x).join(""))
-      assert.deepEqual(legendText,
-        ["待办 · 2 · 33%", "已接手 · 1 · 17%", "在做 · 1 · 17%", "卡住 · 1 · 17%", "完成 · 1 · 17%"],
-        "图例 = 名 · 计数 · 百分比（五态逐条；百分比为四舍五入）：" + JSON.stringify(legendText))
-      const totalEls = collectByClass(rRing.tree, "tc-tasks-donut-total")
-      assert.equal(totalEls.length, 1, "环图中心必须显示总数")
-      assert.equal(treeText(totalEls[0]).join(""), "6", "中心总数 = 五态之和")
-      const circles = collectByTag(donut[0], "circle")
-      assert.deepEqual(circles.map((c) => c.props.stroke), ["#94A3B8", "#6366F1", "#0EA5E9", "#EF4444", "#22C55E"],
-        "五段配色必须逐条 = 本腿钉住的色板（待办 #94A3B8 · 已接手 #6366F1 · 在做 #0EA5E9 · 卡住 #EF4444 · 完成 #22C55E）")
-      assert.ok(circles.every((c) => c.props.strokeWidth === 14), "每段必须显式给出线宽（不靠渲染器默认）")
-      const dashSum = circles.reduce((a, c) => a + Number(String(c.props.strokeDasharray).split(" ")[0]), 0)
-      assert.ok(Math.abs(dashSum - 2 * Math.PI * 46) < 0.5,
-        "五段弧长之和必须等于整圈（按占比切段，半径 46）：实测 " + dashSum.toFixed(2))
-      // 空集边界（§19.9「环图腿」）：总数 0 ⇒ **不渲染**环图
+      assert.equal(collectByClass(rRing.tree, "tc-tasks-donut").length, 0, "旧大环图不得再渲染")
+      assert.ok(!rRing.text.includes("总数"), "旧环图中心文案不得残留")
+      assert.equal(collectByClass(rRing.tree, "tc-tasks-overview").length, 1, "顶部必须渲染紧凑概览")
+      const countTexts = collectByClass(rRing.tree, "tc-tasks-count-item").map((x) => treeText(x).join(""))
+      assert.deepEqual(countTexts,
+        ["待办 2", "已接手 1", "在做 1", "卡住 1", "完成 1"],
+        "五态计数来自 host statusCounts（unknown=0 时不渲染「未知」项，不靠颜色/不自算）：" + JSON.stringify(countTexts))
+      const segs = collectByClass(rRing.tree, "tc-tasks-progress-seg")
+      assert.equal(segs.length, 5, "分段进度条 = 五态五段（host unknown=0 不再有 unknown 段）")
+      assert.deepEqual(segs.map((s) => s.props.style.background),
+        ["#94A3B8", "#6366F1", "#0EA5E9", "#EF4444", "#22C55E"], "五态分段配色 = 既有色板")
+      const widths = segs.map((s) => parseFloat(String(s.props.style.width)))
+      assert.ok(Math.abs(widths.reduce((a, b) => a + b, 0) - 100) < 0.01, "分段宽度按 host 计数占比合计 100%：" + JSON.stringify(widths))
+      assert.ok(Math.abs(widths[0] - (2 / 6) * 100) < 0.01, "待办段宽 = 2/6")
+      assert.equal(collectByClass(rRing.tree, "tc-tasks-progress-cap").map((x) => treeText(x).join(""))[0],
+        "完成 1/6 · 17%", "进度文字按 host progress 读数")
+      const track = collectByClass(rRing.tree, "tc-tasks-progress-track")[0]
+      assert.ok(track && track.props.role === "progressbar" && track.props["aria-valuenow"] === "17", "进度条有无障碍语义与 host percent")
+      // 合成 payload（不经 readTasksView，直接给 buildTasksBoardPayload 结果补 statusCounts.unknown=1 / total 相应值）：
+      // 覆盖显式六键齐全的合法形状下「未知 N」计数与第 6 段中性色 #A8A29E。
+      // 变异自证：删掉 unknown 计数项或 unknown 段/改中性色 ⇒ 下面断言红；把 unknown 并入待办 ⇒ 计数不再相等红。
+      const pSynth = JSON.parse(JSON.stringify(pRing))
+      pSynth.views.mine.statusCounts = { "待办": 2, "已接手": 1, "在做": 1, "卡住": 1, "完成": 1, unknown: 1 }
+      pSynth.views.mine.progress = { done: 1, total: 7, percent: 14 }
+      pSynth.sections = pSynth.views.mine.sections
+      const rSynth = await renderClientBoard(pSynth)
+      const synthCounts = collectByClass(rSynth.tree, "tc-tasks-count-item").map((x) => treeText(x).join(""))
+      assert.deepEqual(synthCounts, ["待办 2", "已接手 1", "在做 1", "卡住 1", "完成 1", "未知 1"],
+        "显式六键合法 statusCounts ⇒ 未知 N 计数来自 host：" + JSON.stringify(synthCounts))
+      const synthSegs = collectByClass(rSynth.tree, "tc-tasks-progress-seg")
+      assert.equal(synthSegs.length, 6, "unknown>0 时分段进度条 = 五态 + unknown 六段")
+      assert.equal(synthSegs[5].props.style.background, "#A8A29E", "unknown 第 6 段用中性色而非任一五态色")
+      assert.equal(synthSegs[5].props["data-status"], "unknown", "第 6 段标记 unknown 状态")
+      const synthWidths = synthSegs.map((s) => parseFloat(String(s.props.style.width)))
+      assert.ok(Math.abs(synthWidths.reduce((a, b) => a + b, 0) - 100) < 0.01, "合成六段宽度按 total=7 合计 100%：" + JSON.stringify(synthWidths))
+      assert.ok(Math.abs(synthWidths[5] - (1 / 7) * 100) < 0.01, "unknown 段宽 = 1/7")
+      assert.equal(collectByClass(rSynth.tree, "tc-tasks-progress-cap").map((x) => treeText(x).join(""))[0],
+        "完成 1/7 · 14%", "合成 payload 的进度文字仍按 host progress 读数")
+      // 旧载荷降级（互斥拆分，各自可单独变红）：
+      // (1) statusCounts 合法但 progress 缺失 ⇒ 隐藏进度条、保留计数分布（不把缺失当 0）。
+      const legacyNoProgress = JSON.parse(JSON.stringify(pRing))
+      delete legacyNoProgress.views.mine.progress
+      legacyNoProgress.sections = legacyNoProgress.views.mine.sections
+      const rLegacyNoProgress = await renderClientBoard(legacyNoProgress)
+      assert.equal(collectByClass(rLegacyNoProgress.tree, "tc-tasks-progress").length, 0, "statusCounts 合法但 progress 缺失 ⇒ 隐藏进度条")
+      assert.equal(collectByClass(rLegacyNoProgress.tree, "tc-tasks-counts").length, 1, "progress 缺失不得连带隐藏合法计数分布")
+      assert.deepEqual(collectByClass(rLegacyNoProgress.tree, "tc-tasks-count-item").map((x) => treeText(x).join("")),
+        ["待办 2", "已接手 1", "在做 1", "卡住 1", "完成 1"], "旧载荷仍按合法 statusCounts 渲染分布")
+      assert.ok(rLegacyNoProgress.text.includes("任务台账：待你决策") && rLegacyNoProgress.text.includes("t-1"), "旧载荷仍保留文本计数与任务列表")
+      // (2) statusCounts 合法但 progress 形状非法（done 为字符串）⇒ 同样只隐藏进度条、保留计数分布。
+      const legacyBadProgress = JSON.parse(JSON.stringify(pRing))
+      legacyBadProgress.views.mine.progress = { done: "1", total: 6, percent: 17 }
+      legacyBadProgress.sections = legacyBadProgress.views.mine.sections
+      const rLegacyBadProgress = await renderClientBoard(legacyBadProgress)
+      assert.equal(collectByClass(rLegacyBadProgress.tree, "tc-tasks-progress").length, 0, "statusCounts 合法但 progress 形状非法 ⇒ 隐藏进度条")
+      assert.equal(collectByClass(rLegacyBadProgress.tree, "tc-tasks-counts").length, 1, "progress 非法不得连带隐藏合法计数分布")
+      assert.deepEqual(collectByClass(rLegacyBadProgress.tree, "tc-tasks-count-item").map((x) => treeText(x).join("")),
+        ["待办 2", "已接手 1", "在做 1", "卡住 1", "完成 1"], "progress 非法时计数分布保持来自合法 statusCounts")
+      // (3) progress 合法但 statusCounts 形状非法（负数；六键齐全）⇒ 两者都不渲染。
+      const badCounts = JSON.parse(JSON.stringify(pRing))
+      badCounts.views.mine.statusCounts = { "待办": -1, "已接手": 1, "在做": 1, "卡住": 1, "完成": 1, unknown: 0 }
+      badCounts.views.mine.progress = { done: 1, total: 6, percent: 17 }
+      badCounts.sections = badCounts.views.mine.sections
+      const rBadCounts = await renderClientBoard(badCounts)
+      assert.equal(collectByClass(rBadCounts.tree, "tc-tasks-counts").length, 0, "statusCounts 形状非法 ⇒ 不渲染计数分布")
+      assert.equal(collectByClass(rBadCounts.tree, "tc-tasks-progress").length, 0, "progress 合法但 statusCounts 非法 ⇒ 同样不渲染进度条")
+      assert.ok(rBadCounts.text.includes("t-1"), "statusCounts/progress 不可用时仍保留任务列表")
+      // claimable scope：只显示分布/计数，绝不显示完成进度条，也不误用合并 counts.doing。
+      const wsClaimRv = freshWs()
+      try {
+        seedLedger(wsClaimRv, [task("t-1", { status: "待办", owner: "s-other", createdBy: "s-other", title: "待接手的活" })], 1)
+        const pClaim = buildTasksBoardPayload({ ws: wsClaimRv, sessionId: "s-1", config: {}, drift: null })
+        assert.deepEqual(pClaim.views.claimable.statusCounts, { "待办": 1, "已接手": 0, "在做": 0, "卡住": 0, "完成": 0, unknown: 0 })
+        const rClaim = await renderClientBoard(pClaim, { clicks: ["待接手（1）"] })
+        assert.equal(collectByClass(rClaim.tree, "tc-tasks-progress").length, 0, "claimable 只含未完成项 ⇒ 隐藏完成进度条")
+        assert.equal(collectByClass(rClaim.tree, "tc-tasks-overview").length, 1, "claimable 仍保留概览计数")
+        const cc = collectByClass(rClaim.tree, "tc-tasks-count-item").map((x) => treeText(x).join(""))
+        assert.deepEqual(cc, ["待办 1", "已接手 0", "在做 0", "卡住 0", "完成 0"], "claimable 显示 host 分布计数（不是假进度）")
+        assert.ok(findButton(rClaim.tree, "接手"), "claimable 紧凑行直接显示紧凑「接手」按钮")
+        const claimRow = rowById(rClaim.tree, "t-1")
+        assert.ok(claimRow, "claimable 行已渲染")
+        const claimHead = collectByClass(claimRow, "tc-tasks-rowhead")[0]
+        assert.ok(claimHead && claimHead.props["aria-expanded"] === "false", "claimable 行默认紧凑折叠")
+        const claimBtn = collectByClass(claimRow, "tc-tasks-claim-compact")[0]
+        assert.ok(claimBtn, "紧凑接手按钮在行内")
+        assert.equal(claimBtn.type, "button", "紧凑接手本身是 button")
+        assert.equal(collectByClass(claimHead, "tc-tasks-claim-compact").length, 0, "行头 button 内不得嵌套接手按钮")
+        assert.ok(collectByTag(claimRow, "button").length >= 2, "行头与接手是兄弟 button")
+      } finally { rmSync(wsClaimRv, { recursive: true, force: true }) }
+      // 空集边界：host 有效全零计数可显示 0/0；旧环图类不存在。
       const wsEmptyRing = freshWs()
       try {
         const pEmpty = buildTasksBoardPayload({ ws: wsEmptyRing, sessionId: "s-1", config: {}, drift: null })
         const rEmpty = await renderClientBoard(pEmpty)
-        assert.equal(collectByClass(rEmpty.tree, "tc-tasks-donut").length, 0, "总数 0 ⇒ **不渲染**环图")
+        assert.equal(collectByClass(rEmpty.tree, "tc-tasks-donut").length, 0, "空账本不渲染假环图")
         assert.ok(!rEmpty.text.includes("总数"), "空账本不得出现环图的中心文案")
+        assert.ok(rEmpty.text.includes(pEmpty.emptyState), "空账本走 host emptyState")
       } finally { rmSync(wsEmptyRing, { recursive: true, force: true }) }
     } finally { rmSync(wsRing, { recursive: true, force: true }) }
 
@@ -1513,7 +1655,8 @@ test("T-12（US-6）: tab 注册不抛（有/无服务两态）+ 点击载荷含
         task("t-6", { status: "完成", evidence: "跑了 12/12 绿", owner: "s-1", createdBy: "s-1" }),
       ], 2)
       const pVis = buildTasksBoardPayload({ ws: wsVis, sessionId: "s-1", config: {}, drift: null })
-      const rVis = await renderClientBoard(pVis)
+      // 2026-12-16 v2.1：done 组默认折叠；此处先「全部展开」以便逐行检验五态视觉（默认折叠在 ④-c 已验）。
+      const rVis = await renderClientBoard(pVis, { clicks: ["全部展开"] })
       const VIS_COLORS = { "待办": "#94A3B8", "已接手": "#6366F1", "在做": "#0EA5E9", "卡住": "#EF4444", "完成": "#22C55E" }
       const VIS_CLASSES = { "待办": "tc-st-todo", "已接手": "tc-st-claim", "在做": "tc-st-doing", "卡住": "tc-st-block", "完成": "tc-st-done" }
       const STATUS_BY_ID = { "t-1": "待办", "t-2": "待办", "t-3": "已接手", "t-4": "在做", "t-5": "卡住", "t-6": "完成" }
@@ -1562,10 +1705,152 @@ test("T-12（US-6）: tab 注册不抛（有/无服务两态）+ 点击载荷含
     || /h\(StatusLegend, \{\}\)/.test(cSrcVis), "★ 五态图例必须在固定层（tc-tasks-legendwrap）渲染")
       const legendItems = collectByClass(legendEls[0], "tc-tasks-legend5-item")
       assert.deepEqual(legendItems.map((x) => treeText(x).join("")), ["待办", "已接手", "在做", "卡住", "完成"],
-        "图例必须逐条列出五态（顺序 = 环图/色板顺序）")
+        "图例必须逐条列出五态（顺序 = 五态色板顺序）")
       assert.deepEqual(legendItems.map((x) => collectByClass(x, "tc-tasks-legend5-dot")[0].props.style.background),
         ["#94A3B8", "#6366F1", "#0EA5E9", "#EF4444", "#22C55E"], "图例色点 = 五态色板")
     } finally { rmSync(wsVis, { recursive: true, force: true }) }
+
+    // ④-e 2026-12-16 v2.1 UI 交互矩阵：防漂移摘要 / 长阻断原因截断 / 行头单行展开 / 详情独立 / 八档筛选 /
+    //   总览不受筛选影响 / 空筛选 vs host 空态 / scope 切换重置 / 刷新轮询保留（无 storage）。
+    {
+      // 防漂移默认折叠为一行摘要，可展开/收起（沿用 T-12 主 payload）。
+      assert.ok(r.defaultText.includes("防漂移状态区") && r.defaultText.includes("展开摘要"), "防漂移默认折叠为一行摘要")
+      assert.ok(!r.defaultText.includes("本回合被推回次数"), "默认折叠不铺开防漂移明细")
+      const rDriftOpen = await renderClientBoard(payload, { clicks: ["展开摘要"] })
+      assert.ok(rDriftOpen.text.includes("本回合被推回次数") && rDriftOpen.text.includes("当前目标"), "展开摘要显示完整防漂移读数")
+      assert.ok(findButton(rDriftOpen.tree, "收起摘要"), "展开后可收起摘要")
+      const wsMatrix = freshWs()
+      const wsOnlyTodo = freshWs()
+      const wsEmptyUi = freshWs()
+      try {
+        const longReason = "等自己动手：这是一个很长很长的阻断原因，超过三十六个字符就要截断显示，并在悬停 title 里保留全文"
+        seedLedger(wsMatrix, [
+          task("t-1", { kind: "decision", status: "待办", title: "决策待办项", check: "t-1 的检查", owner: "s-1", createdBy: "s-1" }),
+          task("t-2", { status: "待办", title: "普通待办项", check: "t-2 的检查", owner: "s-1", createdBy: "s-1" }),
+          task("t-3", { status: "已接手", title: "已接手项", check: "t-3 的检查", owner: "s-1", createdBy: "s-1" }),
+          task("t-4", { status: "在做", title: "在做项", check: "t-4 的检查", owner: "s-1", createdBy: "s-1" }),
+          task("t-5", { status: "卡住", blockedBy: "self", blockedReason: longReason, title: "卡住的普通项", check: "t-5 的检查", owner: "s-1", createdBy: "s-1" }),
+          task("t-6", { status: "完成", evidence: "跑了", title: "完成项", check: "t-6 的检查", owner: "s-1", createdBy: "s-1" }),
+          task("t-7", { kind: "decision", status: "卡住", blockedBy: "external", blockedReason: "等用户拍板", title: "卡住的决策项", check: "t-7 的检查", owner: "s-1", createdBy: "s-1" }),
+          task("t-8", { status: "待办", title: "别人的活", check: "t-8 的检查", owner: "s-other", createdBy: "s-other" }),
+        ], 3)
+        const driftM = { goal: { id: "g-1", objective: "验证摘要" }, criteria: { check: "node --test" }, debts: [], pushback: 2 }
+        const pM = buildTasksBoardPayload({ ws: wsMatrix, sessionId: "s-1", config: {}, drift: driftM })
+        assert.equal(pM.views.mine.count, 7, "本会话 7 条（别人的不计入）")
+        const rM0 = await renderClientBoard(pM)
+        assert.ok(rM0.defaultText.includes("决策待办项") && !rM0.defaultText.includes("t-1 的检查"), "默认只显示紧凑单行")
+        // 长阻断原因：紧凑行短显示（截断），悬停 title 保留全文。
+        const r5row = rowById(rM0.tree, "t-5")
+        const reasonEl = collectByClass(r5row, "tc-tasks-blockreason")[0]
+        assert.ok(reasonEl, "卡住行紧凑行显示短阻断原因")
+        assert.ok(treeText(reasonEl).join("").length < longReason.length, "过长阻断原因在紧凑行截断显示")
+        assert.ok(String(reasonEl.props.title).includes(longReason), "阻断原因悬停 title 保留全文")
+        // 点行头仅该行展开（t-1 展开后 t-2 仍紧凑），且不打开详情。
+        clickRowHead(rM0.tree, "t-1")
+        const treeM1 = rM0.rerender()
+        const textM1 = treeText(treeM1).join("\n")
+        assert.ok(textM1.includes("t-1 的检查"), "点行头后该行展示 check")
+        assert.ok(!textM1.includes("t-2 的检查"), "其他行仍保持紧凑（仅该行展开）")
+        assert.equal(collectByClass(rowById(treeM1, "t-2"), "tc-tasks-rowhead")[0].props["aria-expanded"], "false", "未点的行 aria-expanded=false")
+        assert.equal(collectByClass(rowById(treeM1, "t-1"), "tc-tasks-rowhead")[0].props["aria-expanded"], "true", "被点的行 aria-expanded=true")
+        // 详情由独立 detailId 控制：看详情不改变 expandedRowIds；行头收起不关闭详情；全部收起关闭详情。
+        clickButton(treeM1, "看详情")
+        const treeM2 = rM0.rerender()
+        const textM2 = treeText(treeM2).join("\n")
+        assert.ok(textM2.includes("人话说明"), "看详情打开独立 detailId")
+        assert.equal(collectByClass(rowById(treeM2, "t-1"), "tc-tasks-rowhead")[0].props["aria-expanded"], "true", "看详情不改变 expandedRowIds")
+        clickRowHead(treeM2, "t-1")
+        const treeM3 = rM0.rerender()
+        assert.equal(collectByClass(rowById(treeM3, "t-1"), "tc-tasks-rowhead")[0].props["aria-expanded"], "false", "行头可单独收起该行")
+        assert.ok(treeText(treeM3).join("\n").includes("人话说明"), "行头收起不改 detailId：详情仍由 detailId 控制")
+        clickButton(treeM3, "全部收起")
+        const treeM4 = rM0.rerender()
+        assert.ok(!treeText(treeM4).join("\n").includes("人话说明"), "全部收起同时关闭详情")
+        // 八档筛选矩阵（待决策与五态可重叠；未完成=非完成；命中分组自动展开，尤其 done）。
+        const idsVisible = (tree) => collectByClass(tree, "tc-tasks-id").map((e) => treeText(e).join("")).sort()
+        const matrix = [
+          ["未完成", ["t-1", "t-2", "t-3", "t-4", "t-5", "t-7"]],
+          ["待决策", ["t-1", "t-7"]],
+          ["待办", ["t-1", "t-2"]],
+          ["已接手", ["t-3"]],
+          ["在做", ["t-4"]],
+          ["卡住", ["t-5", "t-7"]],
+          ["完成", ["t-6"]],
+        ]
+        for (const [label, expected] of matrix) {
+          const rf = await renderClientBoard(pM, { clicks: [label] })
+          assert.deepEqual(idsVisible(rf.tree), expected.slice().sort(), "筛选「" + label + "」命中集合正确")
+        }
+        const rAll = await renderClientBoard(pM, { clicks: ["全部", "全部展开"] })
+        assert.deepEqual(idsVisible(rAll.tree), ["t-1", "t-2", "t-3", "t-4", "t-5", "t-6", "t-7"], "全部筛选 + 全部展开显示当前 scope 全部行")
+        // 完成筛选自动展开 done 组（未点全部展开也看得到完成项）。
+        const rDoneF = await renderClientBoard(pM, { clicks: ["完成"] })
+        assert.ok(rDoneF.text.includes("完成项") && rDoneF.text.includes("t-6 的检查") === false, "完成筛选自动展开 done 组（行仍紧凑）")
+        assert.equal(collectByClass(rowById(rDoneF.tree, "t-6"), "tc-tasks-rowhead")[0].props["aria-expanded"], "false", "筛选只自动展开分组，不自动展开行")
+        // 筛选只过滤列表，总览（host 派生计数/进度）保持当前 scope 全量。
+        const rTodoF = await renderClientBoard(pM, { clicks: ["待办"] })
+        const countTextsFiltered = collectByClass(rTodoF.tree, "tc-tasks-count-item").map((x) => treeText(x).join(""))
+        assert.deepEqual(countTextsFiltered, ["待办 2", "已接手 1", "在做 1", "卡住 2", "完成 1"], "筛选不改总览五态计数")
+        assert.equal(collectByClass(rTodoF.tree, "tc-tasks-progress-cap").map((x) => treeText(x).join(""))[0], "完成 1/7 · 14%", "筛选不改总览进度")
+        assert.deepEqual(idsVisible(rTodoF.tree), ["t-1", "t-2"], "待办筛选只显示待办任务")
+        // 空筛选态区别于 host emptyState。
+        seedLedger(wsOnlyTodo, [task("t-1", { status: "待办", owner: "s-1", createdBy: "s-1", title: "只有待办" })], 1)
+        const pOnly = buildTasksBoardPayload({ ws: wsOnlyTodo, sessionId: "s-1", config: {}, drift: null })
+        const rNoMatch = await renderClientBoard(pOnly, { clicks: ["完成"] })
+        assert.ok(rNoMatch.text.includes("当前筛选无匹配"), "筛选无命中显示独立空态文案")
+        const pEmptyUi = buildTasksBoardPayload({ ws: wsEmptyUi, sessionId: "s-1", config: {}, drift: null })
+        const rHostEmpty = await renderClientBoard(pEmptyUi)
+        assert.ok(rHostEmpty.text.includes(pEmptyUi.emptyState), "账本无任务走 host emptyState")
+        assert.ok(!rHostEmpty.text.includes("当前筛选无匹配"), "host emptyState 不是筛选无匹配")
+        // 刷新/轮询保留内存态（activeFilter / expandedRowIds / detailId）；scope 切换全部重置。
+        const harnessUi = makeHookHarness()
+        const { exports: modUi } = loadClientBundle({
+          React: harnessUi.React,
+          fetchImpl: () => Promise.resolve({ json: () => Promise.resolve(pM) }),
+        })
+        let tabUi = null
+        modUi.apply(fakeClientCtx({ registerTab: (d) => { tabUi = d; return () => {} } }).ctx)
+        const propsUi = { ctx: {}, scope: { sessionId: "s-1" }, tab: { id: "thincoder:tasks" }, visible: true }
+        const renderUi = () => harnessUi.render(tabUi.component, propsUi)
+        renderUi()
+        for (let k = 0; k < 8; k++) await Promise.resolve()
+        let treeUi = renderUi()
+        clickButton(treeUi, "待办")
+        treeUi = renderUi()
+        clickRowHead(treeUi, "t-1")
+        treeUi = renderUi()
+        clickButton(treeUi, "看详情")
+        treeUi = renderUi()
+        assert.ok(treeText(treeUi).join("\n").includes("人话说明"), "前置：筛选+展开+详情已打开")
+        // 刷新（与 15s 轮询同一 load 路径）：内存态保留。
+        clickButton(treeUi, "刷新")
+        for (let k = 0; k < 8; k++) await Promise.resolve()
+        treeUi = renderUi()
+        const textUi = treeText(treeUi).join("\n")
+        assert.ok(textUi.includes("人话说明"), "刷新保留 detailId")
+        assert.equal(collectByClass(rowById(treeUi, "t-1"), "tc-tasks-rowhead")[0].props["aria-expanded"], "true", "刷新保留 expandedRowIds")
+        const todoBtnUi = collectByClass(treeUi, "tc-tasks-filter").find((b) => treeText(b).join("") === "待办")
+        assert.equal(todoBtnUi.props["aria-pressed"], "true", "刷新保留 activeFilter")
+        // 切到待接手：重置 filter/expandedRows/detailId/collapsedGroups；再切回本会话验证 done 组恢复默认折叠。
+        clickButton(treeUi, "待接手（1）")
+        treeUi = renderUi()
+        const textClaimUi = treeText(treeUi).join("\n")
+        assert.ok(textClaimUi.includes("别人的活"), "待接手 scope 显示他人未完成项")
+        assert.ok(!textClaimUi.includes("人话说明"), "切 scope 清空 detailId")
+        assert.equal(collectByClass(rowById(treeUi, "t-8"), "tc-tasks-rowhead")[0].props["aria-expanded"], "false", "切 scope 清空 expandedRowIds")
+        const allBtnUi = collectByClass(treeUi, "tc-tasks-filter").find((b) => treeText(b).join("") === "全部")
+        assert.equal(allBtnUi.props["aria-pressed"], "true", "切 scope 重置 activeFilter=全部")
+        clickButton(treeUi, "本会话（7）")
+        treeUi = renderUi()
+        const textBackUi = treeText(treeUi).join("\n")
+        assert.ok(textBackUi.includes("已完成（1）"), "切 scope 重置 collapsedGroups：done 标题与计数在")
+        assert.ok(!textBackUi.includes("完成项"), "切 scope 后 done 组恢复默认折叠")
+        assert.ok(!textBackUi.includes("t-1 的检查"), "切 scope 后行恢复默认紧凑")
+        assert.ok(!textBackUi.includes("人话说明"), "切 scope 后详情保持关闭")
+      } finally {
+        for (const d of [wsMatrix, wsOnlyTodo, wsEmptyUi]) rmSync(d, { recursive: true, force: true })
+      }
+    }
   } finally {
     rmSync(ws, { recursive: true, force: true })
   }
@@ -1618,6 +1903,11 @@ async function renderClientBoard(payload, { detail = false, clickLabel = null, c
   }
   assert.ok(!treeText(tree).join("\n").includes("看板数据不可得"), "展开后不得是「数据不可得」态：" + treeText(tree).join("\n").slice(0, 200))
   if (detail) {
+    // 2026-12-16 v2.1：默认紧凑行不显示动作按钮；detail 选项先「全部展开」再点「看详情」。
+    if (!findButton(tree, "看详情")) {
+      clickButton(tree, "全部展开")
+      tree = harness.render(tabDesc.component, props)
+    }
     clickButton(tree, "看详情")
     tree = harness.render(tabDesc.component, props)
   }
@@ -1630,7 +1920,11 @@ async function renderClientBoard(payload, { detail = false, clickLabel = null, c
     for (let i = 0; i < 8; i++) await Promise.resolve() // 放行 POST → 载荷 → setState
     tree = harness.render(tabDesc.component, props)
   }
-  return { text: treeText(tree).join("\n"), defaultText, collapsedText, tree, tab: tabDesc }
+  return {
+    text: treeText(tree).join("\n"), defaultText, collapsedText, tree, tab: tabDesc,
+    // 供新 UI 腿做连续、定向交互（每次点击后调用 rerender() 取最新树，内存 state 在同一 harness 内保留）。
+    rerender: () => harness.render(tabDesc.component, props),
+  }
 }
 
 /** 在元素树里按**可见文本**找按钮（找不到 ⇒ `null`；函数组件就地求值）。 */
@@ -1653,6 +1947,21 @@ function clickButton(tree, label) {
   assert.equal(typeof btn.props.onClick, "function", "按钮「" + label + "」必须带 onClick")
   btn.props.onClick()
   return btn
+}
+
+/** 找某 id 的任务行外层元素（真实渲染树）。 */
+function rowById(tree, id) {
+  const rows = collectByClass(tree, "tc-tasks-row")
+  return rows.find((r) => collectByClass(r, "tc-tasks-id").some((e) => treeText(e).join("") === id)) || null
+}
+/** 点某行的行头 button（独立 button；aria-expanded 只切 expandedRowIds）。 */
+function clickRowHead(tree, id) {
+  const row = rowById(tree, id)
+  assert.ok(row, "必须能定位任务行 " + id)
+  const head = collectByClass(row, "tc-tasks-rowhead")[0]
+  assert.ok(head && typeof head.props.onClick === "function", "任务行 " + id + " 必须有可点的行头 button")
+  head.props.onClick()
+  return head
 }
 
 // ═══════════════ T-13：复制话术（默认模板句 + 可配置，US-7） ═══════════════
@@ -1679,11 +1988,12 @@ test("T-13（US-7）: 复制话术含默认模板句且**模板可配置**；两
     assert.ok(!custom.ledger.decisions[0].copyPrompt.includes(DEFAULT_COPY_TEMPLATE), "配置生效后不得再出现默认句")
 
     // 两个复制按钮都在**真实渲染面**上（node 内渲染 `lib/client.js` 的组件）
-    const r = await renderClientBoard(dflt)
+    // 2026-12-16 v2.1：默认紧凑行不显示动作；先「全部展开」再验证两个复制按钮在真实渲染面。
+    const r = await renderClientBoard(dflt, { clicks: ["全部展开"] })
     assert.ok(r.text.includes("问这一项"), "必须有「问这一项」按钮：" + r.text.slice(0, 300))
     assert.ok(r.text.includes("复制全部待你决策的项"), "必须有「复制全部待你决策的项」按钮")
     // 剪贴板失败 ⇒ 退化为可选中区块（行为面：把 navigator.clipboard 去掉后点「问这一项」，出现可选中文本块）
-    const noClip = await renderClientBoard(dflt, { clickLabel: "问这一项", clipboard: null })
+    const noClip = await renderClientBoard(dflt, { clicks: ["全部展开", "问这一项"], clipboard: null })
     assert.ok(noClip.text.includes("剪贴板不可用"), "剪贴板不可用时必须退化为可选中文本块：" + noClip.text.slice(-300))
     assert.ok(noClip.text.includes(DEFAULT_COPY_TEMPLATE), "退化区块里必须是可复制的**话术全文**")
   } finally {
@@ -2592,6 +2902,674 @@ test("T-20（§16.3 · 铁律 4）: /task_done 无凭据 ⇒ 写门拒且零写�
     assert.equal(listed.kind, "success")
     assert.ok(listed.text.includes("本会话") && listed.text.includes("待接手"), "看板回执必须带三区：" + listed.text.slice(0, 200))
     assert.equal(tasksFileSha256(ws), sha2, "只读命令**零写入**")
+
+    // ═══ 2026-12-16 设计 v2.1 新增覆盖（并入本既有顶层 test 块，保持顶层 test 计数 21）═══
+    // A3 纯状态机 / 固定提醒文案 / 两版常驻指令
+    {
+      const tr = createTracker()
+      assert.deepEqual(tr, { lastTurn: null, lastStep: null, stale: 0 })
+      noteStep(tr, { turn: 1, step: 1 }); assert.equal(tr.stale, 1)
+      noteStep(tr, { turn: 1, step: 1 }); assert.equal(tr.stale, 1, "同 (turn,step) 重试只计一次")
+      noteStep(tr, { turn: 1, step: 2 }); assert.equal(tr.stale, 2)
+      noteStep(tr, { turn: 2, step: 1 }); assert.equal(tr.stale, 3, "跨 turn 不清零")
+      noteStep(tr, { turn: 2, step: 1 }); assert.equal(tr.stale, 3, "新 turn 的同对子仍去重")
+      noteCommitted(tr); assert.equal(tr.stale, 0, "确认提交清零 stale"); assert.equal(tr.lastTurn, 2, "保留 lastTurn 去重键")
+      noteStep(tr, { turn: 2, step: 1 }); assert.equal(tr.stale, 0, "同一 (turn,step) 提交后重评估仍去重，不重复计步")
+      const baseRemind = { hasOpenTasks: true, ledgerOff: false, isMain: true, timelineVisible: false }
+      assert.equal(shouldRemind({ ...baseRemind, state: { stale: 23 } }), false, "23 步不提醒")
+      assert.equal(shouldRemind({ ...baseRemind, state: { stale: 24 } }), true, "24 步提醒")
+      for (const [k, v] of [["hasOpenTasks", false], ["ledgerOff", true], ["isMain", false], ["timelineVisible", true]]) {
+        assert.equal(shouldRemind({ ...baseRemind, state: { stale: 24 }, [k]: v }), false, "24 步但 " + k + "=" + v + " ⇒ 不提醒")
+      }
+      assert.equal(shouldRemind({ ...baseRemind, state: null }), false, "无 tracker ⇒ 不提醒")
+      assert.equal(noteStep(null, { turn: 1, step: 1 }), null, "畸形 state 不抛")
+      assert.equal(noteCommitted(null), null, "畸形 state 不抛")
+      const rt = reminderText()
+      assert.ok(rt.length <= TASK_REMINDER_MAX_CHARS, "提醒固定文案 ≤ 硬顶：" + rt.length)
+      assert.equal(reminderText(), rt, "固定文案确定性")
+      assert.ok(!/24/.test(rt), "固定文案不含阈值/计数数字")
+      assert.ok(!rt.includes("一定存在未落账进展"), "提醒不作未落账进展断言")
+      assert.ok(rt.includes("无需空写") || rt.includes("不需要空写"), "提醒明确无变化无需空写")
+      const dStd = buildTaskDirective({ timelineVisible: false })
+      const dTl = buildTaskDirective({ timelineVisible: true })
+      assert.ok(dStd.length <= TASK_DIRECTIVE_MAX_CHARS && dTl.length <= TASK_DIRECTIVE_MAX_CHARS,
+        "两版指令均 ≤ 硬顶：" + dStd.length + "/" + dTl.length)
+      for (const tok of ["task_list", "task_add", "check", "kind=decision", "task_update", "task_done", "tasks.json", "跨会话"]) {
+        assert.ok(dStd.includes(tok), "动作指令缺 " + tok)
+      }
+      for (const tok of ["Timeline", "tasks.json", "不要为每个 Timeline 叶子重复建 task", "交付收口", "无需空写"]) {
+        assert.ok(dTl.includes(tok), "分工指令缺 " + tok)
+      }
+      assert.ok(!dStd.includes("Timeline") && !dTl.includes("开工先 task_list"), "两版指令按 Timeline 可见性切换")
+      assert.ok(!dStd.includes("一定存在未落账进展") && !dTl.includes("一定存在未落账进展"), "两版均不作未落账断言")
+      assert.notEqual(buildTaskDirective(), buildTaskDirective({ timelineVisible: true }), "默认与 Timeline 可见分支不同")
+    }
+
+    // A1 payload：决策按自身五态计入、unknown、空 scope percent=0、mode=off 路径不变
+    {
+      const wsA1 = freshWs()
+      try {
+        seedLedger(wsA1, [
+          task("t-1", { kind: "decision", status: "待办", owner: "s-1", createdBy: "s-1", title: "等拍板" }),
+          task("t-2", { kind: "work", status: "完成", evidence: "跑了", owner: "s-1", createdBy: "s-1", title: "做完了" }),
+        ], 1)
+        const pA1 = buildTasksBoardPayload({ ws: wsA1, sessionId: "s-1", config: {}, drift: null })
+        const vA1 = pA1.views.mine
+        assert.deepEqual(vA1.statusCounts, { "待办": 1, "已接手": 0, "在做": 0, "卡住": 0, "完成": 1, unknown: 0 },
+          "decision 按自身五态计入，不另建集合")
+        assert.deepEqual(vA1.progress, { done: 1, total: 2, percent: 50 })
+        assert.equal(Object.values(vA1.statusCounts).reduce((a, b) => a + b, 0), vA1.count, "statusCounts 之和 = 行数")
+        assert.equal(pA1.counts.decisions, 1, "旧 counts 字段不改")
+        assert.deepEqual(pA1.views.claimable.progress, { done: 0, total: 0, percent: 0 }, "空 scope ⇒ total=0, percent=0")
+        const pOff = buildTasksBoardPayload({ ws: wsA1, sessionId: "s-1", config: { ledger: { mode: "off" } }, drift: null })
+        assert.equal(pOff.mode, "off"); assert.equal(pOff.ledger, null); assert.equal(pOff.sections.length, 0)
+        assert.equal(Object.keys(pOff.views).length, 0, "mode=off 提前返回路径不变")
+      } finally { rmSync(wsA1, { recursive: true, force: true }) }
+    }
+
+    // A3 makeTaskTools.onCommitted：四写工具仅 r.ok===true 调用；拒写/无 cwd/task_list 不调用；抛错不影响写结果
+    {
+      const wsA3 = freshWs()
+      try {
+        const calls = []
+        const hookAgent = { session: { id: "s-A3", header: { cwd: wsA3 } } }
+        const hookOther = { session: { id: "s-other2", header: { cwd: wsA3 } } }
+        const toolset = makeTaskTools({
+          wsOf: (a) => a?.session?.header?.cwd || null, configOf: () => ({}), driftOf: () => null,
+          onCommitted: (agent, toolName, rev) => calls.push({ agent, toolName, rev }),
+        })
+        const rAdd = await toolset.task_add.execute({ title: "带 check 的", check: "跑 A 看 B" }, { agent: hookAgent })
+        assert.ok(rAdd.includes("已建"), rAdd)
+        assert.equal(calls.length, 1); assert.equal(calls[0].toolName, "task_add"); assert.equal(calls[0].agent, hookAgent); assert.equal(typeof calls[0].rev, "number")
+        const beforeList = calls.length
+        await toolset.task_list.execute({}, { agent: hookAgent })
+        assert.equal(calls.length, beforeList, "task_list 成功不调用 onCommitted")
+        const rBadAdd = await toolset.task_add.execute({ title: "缺 check" }, { agent: hookAgent })
+        assert.ok(rBadAdd.includes("拒写"), "前置自证：缺 check 被写门拒写：" + rBadAdd)
+        assert.equal(calls.length, beforeList, "拒写不调用 onCommitted")
+        const rBadUpd = await toolset.task_update.execute({ id: "t-1", status: "完成" }, { agent: hookAgent })
+        assert.ok(rBadUpd.includes("拒写"))
+        assert.equal(calls.length, beforeList, "task_update 越界键拒写不调用")
+        const rUpd = await toolset.task_update.execute({ id: "t-1", title: "改名了" }, { agent: hookAgent })
+        assert.ok(rUpd.includes("已改"), rUpd)
+        assert.equal(calls.length, beforeList + 1); assert.equal(calls[calls.length - 1].toolName, "task_update")
+        await toolset.task_done.execute({ id: "t-1", to: "完成" }, { agent: hookAgent })
+        assert.equal(calls.length, beforeList + 1, "缺凭据完成被拒 ⇒ 不调用")
+        const rHand = await toolset.task_done.execute({ id: "t-1", to: "已接手" }, { agent: hookAgent })
+        assert.ok(rHand.includes("已接手") || rHand.includes("→"), rHand)
+        assert.equal(calls.length, beforeList + 2); assert.equal(calls[calls.length - 1].toolName, "task_done")
+        await toolset.task_done.execute({ id: "t-1", to: "在做" }, { agent: hookAgent })
+        assert.equal(calls.length, beforeList + 3); assert.equal(calls[calls.length - 1].toolName, "task_done")
+        await toolset.task_done.execute({ id: "t-1", to: "完成" }, { agent: hookAgent })
+        assert.equal(calls.length, beforeList + 3, "无 evidence 完成被拒 ⇒ 不调用")
+        const rDone = await toolset.task_done.execute({ id: "t-1", to: "完成", evidence: "跑了 node --test 全绿" }, { agent: hookAgent })
+        assert.ok(rDone.includes("完成"), rDone)
+        assert.equal(calls.length, beforeList + 4); assert.equal(calls[calls.length - 1].toolName, "task_done")
+        await toolset.task_add.execute({ title: "待接手", check: "接手后跑通" }, { agent: hookAgent })
+        assert.equal(calls.length, beforeList + 5); assert.equal(calls[calls.length - 1].toolName, "task_add")
+        await toolset.task_claim.execute({ id: "t-2" }, { agent: hookOther })
+        assert.equal(calls.length, beforeList + 6); assert.equal(calls[calls.length - 1].toolName, "task_claim"); assert.equal(calls[calls.length - 1].agent, hookOther, "claim 由接手方 agent 触发回调")
+        const rReclaim = await toolset.task_claim.execute({ id: "t-2" }, { agent: hookOther })
+        assert.ok(rReclaim.includes("task_claim: t-2 已接手"), "再次接手（已归自己）按既有 applyTaskClaim 语义仍成功：" + rReclaim)
+        assert.equal(calls.length, beforeList + 7, "第二次自接手成功（r.ok===true，rev+1）⇒ 触发 onCommitted")
+        assert.equal(calls[calls.length - 1].toolName, "task_claim")
+        assert.equal(calls[calls.length - 1].rev, calls[calls.length - 2].rev + 1, "自接手同样 rev+1")
+        await toolset.task_add.execute({ title: "无 cwd", check: "x" }, { agent: { session: { id: "s-nocwd", header: {} } } })
+        assert.equal(calls.length, beforeList + 7, "无 cwd 不调用")
+        // 真正被拒的 claim：id 不存在（id-missing）与无 session id（owner-required）都不得触发 onCommitted。
+        const rClaimMissing = await toolset.task_claim.execute({ id: "t-999" }, { agent: hookOther })
+        assert.ok(rClaimMissing.includes("拒写") && rClaimMissing.includes("id-missing"), "不存在的 id 被写门拒：" + rClaimMissing)
+        assert.equal(calls.length, beforeList + 7, "被拒的 claim（id-missing）不调用 onCommitted")
+        const rClaimNoSid = await toolset.task_claim.execute({ id: "t-2" }, { agent: { session: { header: { cwd: wsA3 } } } })
+        assert.ok(rClaimNoSid.includes("拒写") && rClaimNoSid.includes("owner-required"), "无 session id 的 claim 被写门拒：" + rClaimNoSid)
+        assert.equal(calls.length, beforeList + 7, "被拒的 claim（owner-required）不调用 onCommitted")
+        const throwing = makeTaskTools({ wsOf: () => wsA3, configOf: () => ({}), driftOf: () => null, onCommitted: () => { throw new Error("observer boom") } })
+        const rThrow = await throwing.task_add.execute({ title: "回调抛错仍成功", check: "跑通" }, { agent: hookAgent })
+        assert.ok(rThrow.includes("已建"), "onCommitted 抛错不影响写结果：" + rThrow)
+        assert.equal(readTasksView(wsA3).tasks.some((t) => t.title === "回调抛错仍成功"), true, "写已落盘")
+      } finally { rmSync(wsA3, { recursive: true, force: true }) }
+    }
+
+    // A3/A0 真实 apply 接线：pre-step 计步、24 步提醒、Timeline 可见性切换/暂停、拒写不清零、成功写清零
+    {
+      const wsInt = freshWs()
+      const prevHomeInt = process.env.DSH_HOME
+      const sidInt = "sess-v21-int"
+      try {
+        mkdirSync(join(wsInt, ".thincoder"), { recursive: true })
+        writeFileSync(join(wsInt, ".thincoder", "tasks.json"), JSON.stringify({
+          version: 1, rev: 1,
+          tasks: [{
+            id: "t-1", kind: "work", title: "跨 turn 的未完成项", status: "在做",
+            check: "跑通", priority: 0, createdAt: "2026-12-16T00:00:00.000Z",
+            owner: sidInt, createdBy: sidInt,
+          }],
+        }, null, 2) + "\n", "utf8")
+        process.env.DSH_HOME = wsInt
+        const visible = new Set()
+        const toolCalls = []
+        const registered = new Map()
+        const events = {}
+        const capturedInt = []
+        let disposeEffect = null
+        const agentMain = { session: { id: sidInt, header: { cwd: wsInt } } }
+        const toolsSvc = {
+          register(t) { registered.set(t.name, t); return () => {} },
+          get(name, agent) {
+            toolCalls.push({ name, agent, argc: arguments.length })
+            return visible.has(name) ? { name } : undefined
+          },
+          getAll() { throw new Error("getAll must not be called") },
+        }
+        const fakeCtxInt = {
+          on(ev, fn, opts) { (events[ev] ??= []).push({ fn, opts }); return () => {} },
+          effect(fn) { const d = fn(); if (typeof d === "function") disposeEffect = d; return () => {} },
+          systemPrompt: { section: () => () => {}, context(opts) { capturedInt.push(opts); return () => {} } },
+          tools: toolsSvc,
+          // n==="agent" 仅作旧无参回退夹具（真实主路径以回调 context.agent 为准）。
+          get(n) { return n === "tools" ? toolsSvc : n === "agent" ? agentMain : null },
+        }
+        applyPlugin(fakeCtxInt, {})
+        assert.equal(capturedInt.length, 1, "唯一 context 贡献")
+        assert.equal(capturedInt[0].required, true)
+        assert.equal(capturedInt[0].interpolate, false)
+        const pre = events["agent/pre-step"] || []
+        assert.equal(pre.length, 1, "agent/pre-step 监听唯一")
+        assert.equal(pre[0].opts?.global, true, "pre-step 必须 {global:true} 传播到实际 agent")
+        const stepHandler = pre[0].fn
+        const rendered = () => capturedInt[0].text({ agent: agentMain })
+        const d0 = rendered()
+        assert.ok(d0.includes("[thincoder 任务台账指令]"), "主代理标准模式默认含动作指令")
+        assert.ok(d0.includes("开工先 task_list"), "Timeline 不可见 ⇒ 动作指令")
+        assert.ok(!d0.includes("[thincoder 任务台账提醒]"), "未计步不提醒")
+        // Timeline 可见性只走公开工具表：可见时切分工句；不可见回到动作句。
+        visible.add("timeline_tasks")
+        const dTl = rendered()
+        assert.ok(dTl.includes("不要为每个 Timeline 叶子重复建 task"), "Timeline 可见 ⇒ 切换分工句")
+        assert.ok(!dTl.includes("开工先 task_list"), "Timeline 可见不再用无 Timeline 动作句")
+        visible.delete("timeline_tasks")
+        // pre-step：返回同一 decision、next 只调一次；同 (turn,step) 去重重试。
+        const decisionObj = { kind: "enter", marker: {} }
+        let nextCalls = 0
+        const ret = await stepHandler({ agent: agentMain, turn: 1, step: 1, signal: { aborted: false } }, async () => { nextCalls++; return decisionObj })
+        assert.equal(ret, decisionObj, "原样返回同一 decision 对象")
+        assert.equal(nextCalls, 1, "next 只调用一次")
+        await stepHandler({ agent: agentMain, turn: 1, step: 1, signal: { aborted: false } }, async () => decisionObj)
+        // 非 enter / aborted / 子代理不计步。
+        await stepHandler({ agent: agentMain, turn: 1, step: 99, signal: { aborted: true } }, async () => decisionObj)
+        await stepHandler({ agent: agentMain, turn: 1, step: 98, signal: { aborted: false } }, async () => ({ kind: "skip" }))
+        await stepHandler({ agent: { session: { id: "sess-worker-int", header: { cwd: wsInt, origin: "subagent" } } }, turn: 1, step: 97, signal: { aborted: false } }, async () => decisionObj)
+        // next() 抛错必须原样传播（await next() 在 try 外）。
+        const boom = new Error("downstream boom")
+        await assert.rejects(
+          () => stepHandler({ agent: agentMain, turn: 1, step: 2, signal: { aborted: false } }, async () => { throw boom }),
+          (e) => e === boom, "next 异常必须原样传播")
+        // 到此只计了 1 步：再计 22 步 = 23 步不提醒；第 24 步提醒。
+        for (let s = 2; s <= 23; s++) await stepHandler({ agent: agentMain, turn: 1, step: s, signal: { aborted: false } }, async () => decisionObj)
+        assert.ok(!rendered().includes(reminderText()), "23 步不提醒")
+        assert.equal(rendered(), rendered(), "text 多次求值不改变提醒状态（确定性）")
+        await stepHandler({ agent: agentMain, turn: 1, step: 24, signal: { aborted: false } }, async () => decisionObj)
+        const d24 = rendered()
+        assert.ok(d24.includes("\n" + reminderText()), "24 步追加固定提醒段")
+        assert.equal(d24.split(reminderText()).length - 1, 1, "提醒只出现一次")
+        assert.ok(d24.length <= INJECT_TOTAL_MAX_CHARS_V2_STANDARD, "标准模式提醒后总长 ≤ 派生新上限：" + d24.length)
+        // 跨 turn 不清零：下一 turn 继续计数，提醒保持。
+        await stepHandler({ agent: agentMain, turn: 2, step: 1, signal: { aborted: false } }, async () => decisionObj)
+        assert.ok(rendered().includes(reminderText()), "跨 turn 后提醒仍在（跨 turn 不清零）")
+        // Timeline 可见时本插件提醒暂停（保留分工指令）；移除后恢复。
+        visible.add("timeline_tasks")
+        const dPaused = rendered()
+        assert.ok(!dPaused.includes(reminderText()), "Timeline 可见 ⇒ 本插件提醒暂停")
+        assert.ok(dPaused.includes("不要为每个 Timeline 叶子重复建 task"), "暂停提醒时仍保留分工指令")
+        visible.delete("timeline_tasks")
+        assert.ok(rendered().includes(reminderText()), "Timeline 不可见后提醒恢复")
+        // Timeline 探测异常按不可见处理 ⇒ 照常提醒，不冒泡。
+        const origGet = toolsSvc.get
+        toolsSvc.get = function (name, agent) { if (name === "timeline_tasks") throw new Error("tool table down"); return origGet.call(this, name, agent) }
+        assert.ok(rendered().includes(reminderText()), "Timeline 探测抛错按不可见 ⇒ 提醒照常")
+        toolsSvc.get = origGet
+        // 拒写 / task_list 不清零；成功写（r.ok===true → onCommitted）清零。
+        const addTool = registered.get("task_add")
+        const listTool = registered.get("task_list")
+        assert.ok(addTool && listTool, "apply 必须注册 task_add/task_list")
+        const rejected = await addTool.execute({ title: "缺 check" }, { agent: agentMain })
+        assert.ok(rejected.includes("拒写"), rejected)
+        assert.ok(rendered().includes(reminderText()), "拒写不清零提醒")
+        await listTool.execute({}, { agent: agentMain })
+        assert.ok(rendered().includes(reminderText()), "task_list 成功不清零提醒")
+        const wrote = await addTool.execute({ title: "新登记的持久事实", check: "跑通新检查" }, { agent: agentMain })
+        assert.ok(wrote.includes("已建"), wrote)
+        assert.ok(!rendered().includes(reminderText()), "成功写清零 ⇒ 提醒消失")
+        // 无参旧调用兼容 / 显式空上下文 / 子代理 / 无 cwd / 相对 cwd。
+        assert.equal(capturedInt[0].text(), rendered(), "无参旧调用兼容")
+        assert.equal(capturedInt[0].text({}), "", "text({}) 空串")
+        assert.equal(capturedInt[0].text({ agent: { session: { id: "w", header: { cwd: wsInt, origin: "subagent" } } } }), "", "子代理空串")
+        assert.equal(capturedInt[0].text({ agent: { session: { id: "nc", header: {} } } }), "", "无 cwd 整条空串")
+        assert.equal(capturedInt[0].text({ agent: { session: { id: "rel", header: { cwd: "rel/path" } } } }), "", "相对 cwd 整条空串")
+        // 公开工具表探测只允许 tools.get(name, agent)：每次调用第二参 = 当前 agent，且无 getAll。
+        assert.ok(toolCalls.length > 0)
+        assert.ok(toolCalls.every((c) => c.argc === 2 && c.agent === agentMain), "可见性探测必须带当前 agent 第二参")
+        assert.ok(toolCalls.some((c) => c.name === "timeline_tasks"), "确实探测了 timeline_tasks")
+        // agent/disposed 清理：重新累积到提醒后触发 disposed ⇒ 提醒消失。
+        for (let s = 1; s <= 24; s++) await stepHandler({ agent: agentMain, turn: 3, step: s, signal: { aborted: false } }, async () => decisionObj)
+        assert.ok(rendered().includes(reminderText()), "重置后重新累积到 24 步提醒")
+        const disposed = events["agent/disposed"] || []
+        assert.ok(disposed.length >= 1, "必须注册 agent/disposed 清理")
+        disposed[0].fn({ agent: agentMain })
+        assert.ok(!rendered().includes(reminderText()), "agent/disposed 清理后提醒消失")
+        // 插件销毁清空 taskTrackers：再累积到提醒后调用 effect disposer ⇒ 提醒消失。
+        for (let s = 1; s <= 24; s++) await stepHandler({ agent: agentMain, turn: 4, step: s, signal: { aborted: false } }, async () => decisionObj)
+        assert.ok(rendered().includes(reminderText()), "前置：销毁前提醒在场")
+        assert.equal(typeof disposeEffect, "function", "前置：effect disposer 可调用")
+        disposeEffect()
+        assert.ok(!rendered().includes(reminderText()), "插件销毁清空 WeakMap ⇒ 提醒消失")
+      } finally {
+        try { dropSession(sidInt) } catch { /* 清理失败不阻塞 */ }
+        if (prevHomeInt === undefined) delete process.env.DSH_HOME
+        else process.env.DSH_HOME = prevHomeInt
+        rmSync(wsInt, { recursive: true, force: true })
+      }
+    }
+
+
+    // A3 提醒接线边界（审计缺口补齐，仍并入本既有顶层 test 块，保持顶层 test 计数不变）：
+    // ① A/B 两个主代理 tracker 隔离（互不串累计/清零）；
+    // ② ledger.mode=off 下真实驱动 24 步仍不出现提醒；
+    // ③ hasOpenTasks 接线层：全完成 ⇒ 不提醒（改盘出现未完成即提醒，自证 stale 已计满）；仅 decision 未完成 ⇒ 仍提醒。
+    {
+      const makeReminderHarness = (ws, config = {}) => {
+        const captured = []
+        const events = {}
+        const registered = new Map()
+        const disposers = []
+        const toolsSvc = {
+          register(t) { registered.set(t.name, t); return () => {} },
+          get() { return undefined },
+          getAll() { throw new Error("getAll must not be called") },
+        }
+        const fakeCtx = {
+          on(ev, fn, opts) { (events[ev] ??= []).push({ fn, opts }); return () => {} },
+          effect(fn) { const d = fn(); if (typeof d === "function") disposers.push(d); return () => {} },
+          systemPrompt: { section: () => () => {}, context(opts) { captured.push(opts); return () => {} } },
+          tools: toolsSvc,
+          get(n) { return n === "tools" ? toolsSvc : null },
+        }
+        applyPlugin(fakeCtx, config)
+        const step = events["agent/pre-step"]?.[0]?.fn
+        assert.equal(captured.length, 1, "边界夹具：唯一 context 贡献")
+        assert.equal(typeof step, "function", "边界夹具：agent/pre-step 监听已注册")
+        return {
+          captured, events, registered, step,
+          render: (agent) => captured[0].text({ agent }),
+          dispose: () => { for (const d of disposers) { try { d() } catch { /* 清理失败不阻塞 */ } } },
+        }
+      }
+      const driveSteps = async (h, agent, turn, from, to) => {
+        const decision = { kind: "enter" }
+        for (let s = from; s <= to; s++) {
+          const ret = await h.step({ agent, turn, step: s, signal: { aborted: false } }, async () => decision)
+          assert.equal(ret, decision, "pre-step 原样返回同一 decision")
+        }
+      }
+      const withReminderHome = async (ws, fn) => {
+        const prev = process.env.DSH_HOME
+        process.env.DSH_HOME = ws
+        try { return await fn() } finally {
+          if (prev === undefined) delete process.env.DSH_HOME
+          else process.env.DSH_HOME = prev
+        }
+      }
+
+      // ① A/B 两个主代理 tracker 隔离：A 的累计/清零不得影响 B，反之亦然。
+      {
+        const wsAB = freshWs()
+        const sidA = "sess-v21-boundary-a"
+        const sidB = "sess-v21-boundary-b"
+        await withReminderHome(wsAB, async () => {
+          let h = null
+          try {
+            seedLedger(wsAB, [task("t-1", { status: "在做", title: "A/B 共享的未完成项", check: "跑共享检查", owner: sidA, createdBy: sidA })], 1)
+            h = makeReminderHarness(wsAB)
+            const agentA = { session: { id: sidA, header: { cwd: wsAB } } }
+            const agentB = { session: { id: sidB, header: { cwd: wsAB } } }
+            await driveSteps(h, agentA, 1, 1, 24)
+            assert.ok(h.render(agentA).includes(reminderText()), "A 计满 24 步 ⇒ A 提醒")
+            assert.ok(!h.render(agentB).includes(reminderText()), "A 的 24 步不得串到 B（B 独立 tracker）")
+            await driveSteps(h, agentB, 1, 1, 23)
+            assert.ok(!h.render(agentB).includes(reminderText()), "B 自身 23 步不提醒（A 已 24 步不计入 B）")
+            await driveSteps(h, agentB, 1, 24, 24)
+            assert.ok(h.render(agentB).includes(reminderText()), "B 自身计满 24 步 ⇒ B 提醒")
+            const addTool = h.registered.get("task_add")
+            assert.ok(addTool, "边界夹具：task_add 已注册")
+            const wroteA = await addTool.execute({ title: "A 的持久事实", check: "检查 A" }, { agent: agentA })
+            assert.ok(wroteA.includes("已建"), wroteA)
+            assert.ok(!h.render(agentA).includes(reminderText()), "A 成功写 ⇒ 只清 A 的 tracker")
+            assert.ok(h.render(agentB).includes(reminderText()), "A 清零不得清掉 B 的提醒")
+            await driveSteps(h, agentA, 2, 1, 24)
+            assert.ok(h.render(agentA).includes(reminderText()), "A 重新计满 24 步 ⇒ A 提醒恢复")
+            const wroteB = await addTool.execute({ title: "B 的持久事实", check: "检查 B" }, { agent: agentB })
+            assert.ok(wroteB.includes("已建"), wroteB)
+            assert.ok(!h.render(agentB).includes(reminderText()), "B 成功写 ⇒ 只清 B 的 tracker")
+            assert.ok(h.render(agentA).includes(reminderText()), "B 清零不得清掉 A 的提醒")
+          } finally {
+            try { h?.dispose() } catch { /* 清理失败不阻塞 */ }
+            try { dropSession(sidA) } catch { /* 清理失败不阻塞 */ }
+            try { dropSession(sidB) } catch { /* 清理失败不阻塞 */ }
+            rmSync(wsAB, { recursive: true, force: true })
+          }
+        })
+      }
+
+      // ② ledger.mode=off：真实驱动 24 步仍不出现提醒（也不出现指令/摘要）。
+      {
+        const wsOff = freshWs()
+        const sidOff = "sess-v21-boundary-off"
+        await withReminderHome(wsOff, async () => {
+          let h = null
+          try {
+            seedLedger(wsOff, [task("t-1", { status: "在做", title: "off 下的未完成项", check: "跑 off 检查", owner: sidOff, createdBy: sidOff })], 1)
+            h = makeReminderHarness(wsOff, { ledger: { mode: "off" } })
+            const agentOff = { session: { id: sidOff, header: { cwd: wsOff } } }
+            await driveSteps(h, agentOff, 1, 1, 24)
+            const dOff = h.render(agentOff)
+            assert.ok(!dOff.includes(reminderText()), "ledger.mode=off 真实驱动 24 步仍不出现提醒")
+            assert.ok(!dOff.includes("[thincoder 任务台账提醒]"), "mode=off 不输出提醒段")
+            assert.ok(!dOff.includes("[thincoder 任务台账指令]"), "mode=off 不输出常驻指令")
+            assert.ok(!dOff.includes("[thincoder 任务台账] rev="), "mode=off 不输出任务摘要")
+          } finally {
+            try { h?.dispose() } catch { /* 清理失败不阻塞 */ }
+            try { dropSession(sidOff) } catch { /* 清理失败不阻塞 */ }
+            rmSync(wsOff, { recursive: true, force: true })
+          }
+        })
+      }
+
+      // ③ hasOpenTasks 接线层：全完成 ⇒ 不提醒；同一 tracker 下出现未完成 ⇒ 提醒立即出现（自证 stale=24）。
+      {
+        const wsDone = freshWs()
+        const sidDone = "sess-v21-boundary-done"
+        await withReminderHome(wsDone, async () => {
+          let h = null
+          try {
+            seedLedger(wsDone, [task("t-1", { status: "完成", evidence: "跑了 A 看到 B 全绿", title: "全完成夹具", check: "跑通", owner: sidDone, createdBy: sidDone })], 1)
+            const viewDone = readTasksView(wsDone)
+            assert.equal(viewDone.tasks.length, 1, "夹具自证：恰一条任务")
+            assert.equal(viewDone.tasks.every((t) => t.status === "完成"), true, "夹具自证：全部完成")
+            h = makeReminderHarness(wsDone)
+            const agentDone = { session: { id: sidDone, header: { cwd: wsDone } } }
+            await driveSteps(h, agentDone, 1, 1, 24)
+            assert.ok(!h.render(agentDone).includes(reminderText()), "hasOpenTasks=false（全部完成）⇒ 计满 24 步也不提醒")
+            // 不经过写工具（写成功会清零），直接改盘为未完成；stale 仍为 24 ⇒ 提醒应立即出现，
+            // 证明上面的「不提醒」确由 hasOpenTasks=false 抑制，而不是 24 步没计上。
+            seedLedger(wsDone, [task("t-1", { status: "在做", title: "全完成夹具改成在做", check: "跑通", owner: sidDone, createdBy: sidDone })], 2)
+            assert.ok(h.render(agentDone).includes(reminderText()), "同一 tracker 下出现未完成项 ⇒ 提醒立即出现（自证 stale 已达 24）")
+          } finally {
+            try { h?.dispose() } catch { /* 清理失败不阻塞 */ }
+            try { dropSession(sidDone) } catch { /* 清理失败不阻塞 */ }
+            rmSync(wsDone, { recursive: true, force: true })
+          }
+        })
+      }
+
+      // ③ 仅 decision 未完成（其余全完成）：hasOpenTasks 含 decision 行 ⇒ 仍提醒。
+      {
+        const wsDec = freshWs()
+        const sidDec = "sess-v21-boundary-dec"
+        await withReminderHome(wsDec, async () => {
+          let h = null
+          try {
+            seedLedger(wsDec, [
+              task("t-1", { kind: "decision", status: "待办", title: "唯一未完成的决策项", check: "确认方案", owner: sidDec, createdBy: sidDec }),
+              task("t-2", { status: "完成", evidence: "跑了决策外的活", title: "已完成的普通项", check: "跑通", owner: sidDec, createdBy: sidDec }),
+            ], 1)
+            const viewDec = readTasksView(wsDec)
+            assert.equal(viewDec.decisions.length, 1, "夹具自证：恰有一条未完成决策项")
+            assert.equal(viewDec.tasks.some((t) => t.status !== "完成" && t.kind === "decision"), true, "夹具自证：未完成项包含 decision")
+            assert.equal(viewDec.tasks.some((t) => t.status !== "完成" && t.kind !== "decision"), false, "夹具自证：没有未完成的普通任务")
+            h = makeReminderHarness(wsDec)
+            const agentDec = { session: { id: sidDec, header: { cwd: wsDec } } }
+            await driveSteps(h, agentDec, 1, 1, 23)
+            assert.ok(!h.render(agentDec).includes(reminderText()), "仅 decision 未完成：23 步仍不提醒")
+            await driveSteps(h, agentDec, 1, 24, 24)
+            assert.ok(h.render(agentDec).includes(reminderText()), "仅 decision 未完成 ⇒ hasOpenTasks=true，计满 24 步仍提醒")
+          } finally {
+            try { h?.dispose() } catch { /* 清理失败不阻塞 */ }
+            try { dropSession(sidDec) } catch { /* 清理失败不阻塞 */ }
+            rmSync(wsDec, { recursive: true, force: true })
+          }
+        })
+      }
+    }
+    // B1/B2 lore 可选只读提示：逐工具可见矩阵、固定路径 stat/access、零写、静默降级、工程模式接线
+    {
+      const wsLore = freshWs()
+      const wsNoLore = freshWs()
+      const wsDirSpoof = freshWs()
+      const wsMapOnly = freshWs()
+      const wsWikiOnly = freshWs()
+      try {
+        mkdirSync(join(wsLore, ".lore", "wiki"), { recursive: true })
+        // map 内容故意损坏：探测只 stat 不解析，仍应提示（由 lore 工具自行 notice）。
+        writeFileSync(join(wsLore, ".lore", "map.json"), "{ this is not valid json", "utf8")
+        writeFileSync(join(wsLore, ".lore", "wiki", ".manifest.json"), "corrupt manifest", "utf8")
+        mkdirSync(join(wsMapOnly, ".lore"), { recursive: true })
+        writeFileSync(join(wsMapOnly, ".lore", "map.json"), "{}", "utf8")
+        mkdirSync(join(wsWikiOnly, ".lore", "wiki"), { recursive: true })
+        writeFileSync(join(wsWikiOnly, ".lore", "wiki", ".manifest.json"), "{}", "utf8")
+        mkdirSync(join(wsDirSpoof, ".lore", "map.json"), { recursive: true })
+        mkdirSync(join(wsDirSpoof, ".lore", "wiki", ".manifest.json"), { recursive: true })
+        const agentL = { session: { id: "sess-lore", header: { cwd: wsLore } } }
+        const ALL5 = ["lore_map", "lore_context", "lore_impact", "lore_tour", "lore_ask"]
+        const recCalls = []
+        const makeTools = (set) => ({
+          get(name, agent) {
+            recCalls.push({ name, agent, argc: arguments.length })
+            return set.includes(name) ? { name } : undefined
+          },
+          getAll() { throw new Error("getAll must not be called") },
+        })
+        // 全员可见 + 两个产物（含损坏 map/manifest）：只做 stat/access，提示齐全。
+        const prAll = probeLoreAvailability({ tools: makeTools(ALL5), agent: agentL, ws: wsLore })
+        assert.deepEqual(prAll.tools, { map: true, context: true, impact: true, tour: true, ask: true })
+        assert.deepEqual(prAll.files, { map: true, wiki: true }, "损坏但仍是可读普通文件 ⇒ stat 判存在")
+        assert.equal(prAll.mapAvailable, true); assert.equal(prAll.wikiAvailable, true)
+        assert.equal(recCalls.length, 5, "逐项探测 5 个工具")
+        assert.deepEqual(recCalls.map((c) => c.name), ["lore_map", "lore_context", "lore_impact", "lore_tour", "lore_ask"])
+        assert.ok(recCalls.every((c) => c.argc === 2 && c.agent === agentL), "tools.get 必须收到 (name, 当前 agent)")
+        const hintFull = loreHintFor({ tools: makeTools(ALL5), agent: agentL, ws: wsLore })
+        assert.ok(hintFull.startsWith("[dsh-lore] 可选只读线索"), "提示开头固定：[dsh-lore] 可选只读线索")
+        assert.ok(hintFull.length <= LORE_HINT_MAX_CHARS, "提示长度 ≤ LORE_HINT_MAX_CHARS：" + hintFull.length)
+        for (const tok of ["静态导入图初筛", "只覆盖配置源码根", "未提交改动", "测试", "文档", "动态导入", "运行时入口", "缺失或过期", "不替代源码/测试/git 检查"]) {
+          assert.ok(hintFull.includes(tok), "限定语义缺 " + tok)
+        }
+        for (const tok of ["lore_context(module)", "lore_impact(module)", "lore_map", "lore_tour", "lore_ask"]) assert.ok(hintFull.includes(tok), "全可见应提 " + tok)
+        for (const tok of ["lore_graph", "lore_page", "lore_glossary"]) assert.ok(!hintFull.includes(tok), "首版有意排除不应出现：" + tok)
+        assert.ok(!hintFull.includes(wsLore), "提示不得写绝对工作区路径")
+        assert.ok(!/[A-Za-z]:[\\/]/.test(hintFull), "提示不得含盘符绝对路径")
+        assert.ok(!hintFull.includes("自动调用"), "提示不得暗示自动调用")
+        // 逐工具可见矩阵：每个名字单独可见（两产物都在）⇒ 只提它；被 deny 的名字一律不出现。
+        for (const name of ALL5) {
+          const r1 = probeLoreAvailability({ tools: makeTools([name]), agent: agentL, ws: wsLore })
+          const h1 = buildLoreHint({ tools: r1.tools, mapAvailable: r1.mapAvailable, wikiAvailable: r1.wikiAvailable })
+          if (name === "lore_ask") {
+            assert.equal(r1.mapAvailable, false); assert.equal(r1.wikiAvailable, true)
+            assert.ok(h1.includes("lore_ask"), "仅 ask 可见 + manifest ⇒ wiki 组出现")
+          } else {
+            assert.equal(r1.mapAvailable, true); assert.equal(r1.wikiAvailable, false)
+            assert.ok(h1.includes(name === "lore_context" ? "lore_context(module)" : name === "lore_impact" ? "lore_impact(module)" : name), "单工具可见 ⇒ 对应文案出现")
+            assert.ok(!h1.includes("lore_ask"), "ask 不可见或 wiki 不可用 ⇒ 不出现 lore_ask")
+          }
+          for (const other of ALL5) if (other !== name) assert.ok(!h1.includes(other), name + " 单可见时不可见工具名不得出现：" + other)
+        }
+        // 只可见 lore_map 但两个文件都在？mapAvailable 由 map 文件决定；wiki 组需要 ask，故只有地图组。
+        // 文件缺失完全静默（有工具无产物）。
+        const pNoFiles = probeLoreAvailability({ tools: makeTools(ALL5), agent: agentL, ws: wsNoLore })
+        assert.deepEqual(pNoFiles.files, { map: false, wiki: false })
+        assert.equal(pNoFiles.mapAvailable, false); assert.equal(pNoFiles.wikiAvailable, false)
+        assert.equal(loreHintFor({ tools: makeTools(ALL5), agent: agentL, ws: wsNoLore }), "", "无 .lore 产物 ⇒ 静默")
+        assert.equal(loreHintFor({ tools: null, agent: agentL, ws: wsLore }), "", "无工具服务 ⇒ 静默")
+        // 仅地图文件 / 仅 wiki manifest：两组独立。
+        const pMapOnly = probeLoreAvailability({ tools: makeTools(ALL5), agent: agentL, ws: wsMapOnly })
+        assert.equal(pMapOnly.files.map, true); assert.equal(pMapOnly.files.wiki, false); assert.equal(pMapOnly.wikiAvailable, false)
+        const hMapOnly = buildLoreHint({ tools: pMapOnly.tools, mapAvailable: pMapOnly.mapAvailable, wikiAvailable: pMapOnly.wikiAvailable })
+        assert.ok(hMapOnly.includes("lore_map") && !hMapOnly.includes("lore_ask"), "只有 map.json ⇒ 只有地图组，不提 ask")
+        const pWikiOnly = probeLoreAvailability({ tools: makeTools(["lore_map", "lore_ask"]), agent: agentL, ws: wsWikiOnly })
+        assert.equal(pWikiOnly.mapAvailable, false); assert.equal(pWikiOnly.wikiAvailable, true)
+        const hWikiOnly = buildLoreHint({ tools: pWikiOnly.tools, mapAvailable: pWikiOnly.mapAvailable, wikiAvailable: pWikiOnly.wikiAvailable })
+        assert.ok(hWikiOnly.includes("lore_ask"), "只有 manifest + ask 可见 ⇒ wiki 组独立出现")
+        assert.ok(!hWikiOnly.includes("lore_map"), "无 map.json ⇒ 即使 lore_map 可见也不提地图工具")
+        // 有工具但全是非 lore（PTC root 只暴露 run_code）⇒ 静默，且不绕过作用域。
+        const ptcTools = { get(name, agent) { return name === "run_code" ? { name } : undefined }, getAll() { throw new Error("no getAll") } }
+        const pPtc = probeLoreAvailability({ tools: ptcTools, agent: agentL, ws: wsLore })
+        assert.equal(pPtc.mapAvailable, false); assert.equal(pPtc.wikiAvailable, false)
+        assert.equal(loreHintFor({ tools: ptcTools, agent: agentL, ws: wsLore }), "", "PTC root 只暴露 run_code ⇒ 静默")
+        // tools.get 抛错：逐项 false、不冒泡；某个工具抛错只影响该工具可见性。
+        const throwingTools = { get() { throw new Error("tool table down") }, getAll() { throw new Error("no getAll") } }
+        const pThrow = probeLoreAvailability({ tools: throwingTools, agent: agentL, ws: wsLore })
+        assert.deepEqual(pThrow.tools, { map: false, context: false, impact: false, tour: false, ask: false })
+        assert.equal(pThrow.mapAvailable, false); assert.equal(pThrow.wikiAvailable, false)
+        assert.doesNotThrow(() => loreHintFor({ tools: throwingTools, agent: agentL, ws: wsLore }))
+        assert.equal(loreHintFor({ tools: throwingTools, agent: agentL, ws: wsLore }), "", "全部探测抛错 ⇒ 静默")
+        const partialThrow = { get(name, agent) { if (name === "lore_map") throw new Error("deny map"); return name === "lore_context" ? { name } : undefined }, getAll() { throw new Error("no getAll") } }
+        const pPartial = probeLoreAvailability({ tools: partialThrow, agent: agentL, ws: wsLore })
+        assert.equal(pPartial.tools.map, false); assert.equal(pPartial.tools.context, true)
+        const hPartial = buildLoreHint({ tools: pPartial.tools, mapAvailable: pPartial.mapAvailable, wikiAvailable: pPartial.wikiAvailable })
+        assert.ok(hPartial.includes("lore_context(module)") && !hPartial.includes("lore_map"), "单工具抛错按不可见，不连坐其他工具")
+        // 无 agent：不调用 tools.get（没有作用域就静默）。
+        const noAgentCalls = []
+        const spyTools = { get() { noAgentCalls.push(arguments.length); return { name: "x" } }, getAll() { throw new Error("no getAll") } }
+        const pNoAgent = probeLoreAvailability({ tools: spyTools, agent: null, ws: wsLore })
+        assert.equal(noAgentCalls.length, 0, "无 agent 不得调用无作用域 get")
+        assert.equal(pNoAgent.mapAvailable, false); assert.equal(pNoAgent.wikiAvailable, false)
+        assert.equal(loreHintFor({ tools: spyTools, agent: null, ws: wsLore }), "")
+        // cwd 缺失 / 相对 / 非字符串：不 stat/access、不回退 process.cwd；即使注入 stat 也不得被调用。
+        let statCalls = 0
+        const countingStat = () => { statCalls++; return { isFile: () => true } }
+        for (const badWs of [undefined, null, "", "relative/path", 42]) {
+          const pBadWs = probeLoreAvailability({ tools: makeTools(ALL5), agent: agentL, ws: badWs, statFile: countingStat, canRead: () => true })
+          assert.equal(pBadWs.mapAvailable, false); assert.equal(pBadWs.wikiAvailable, false, "无效 ws 必须不可用")
+        }
+        assert.equal(statCalls, 0, "无效 cwd 不得触碰文件系统")
+        assert.equal(loreHintFor({ tools: makeTools(ALL5), agent: agentL, ws: "relative/path" }), "", "相对 cwd ⇒ 静默")
+        // 目录冒充文件 / 不可读 / stat 抛错：按不存在处理。
+        const pDir = probeLoreAvailability({ tools: makeTools(ALL5), agent: agentL, ws: wsDirSpoof })
+        assert.deepEqual(pDir.files, { map: false, wiki: false }, "目录冒充 map.json/.manifest.json 不得算文件")
+        assert.equal(loreHintFor({ tools: makeTools(ALL5), agent: agentL, ws: wsDirSpoof }), "")
+        const pUnreadable = probeLoreAvailability({ tools: makeTools(ALL5), agent: agentL, ws: wsLore, canRead: () => false })
+        assert.deepEqual(pUnreadable.files, { map: false, wiki: false }, "不可读 ⇒ 视作不存在")
+        const pCanReadThrow = probeLoreAvailability({ tools: makeTools(ALL5), agent: agentL, ws: wsLore, canRead: () => { throw new Error("EACCES") } })
+        assert.deepEqual(pCanReadThrow.files, { map: false, wiki: false })
+        const pStatThrow = probeLoreAvailability({ tools: makeTools(ALL5), agent: agentL, ws: wsLore, statFile: () => { throw new Error("ENOENT") } })
+        assert.deepEqual(pStatThrow.files, { map: false, wiki: false }, "stat 抛错 ⇒ 静默不可用")
+        // 只查两个固定路径（不向上、不 registry/loreRoot）。
+        const seenPaths = []
+        const pPaths = probeLoreAvailability({ tools: makeTools(ALL5), agent: agentL, ws: wsLore, statFile: (p) => { seenPaths.push(p); return { isFile: () => true, isDirectory: () => false } }, canRead: () => true })
+        assert.deepEqual(seenPaths, [join(wsLore, ".lore", "map.json"), join(wsLore, ".lore", "wiki", ".manifest.json")], "只检查 cwd 根下两个固定路径")
+        assert.equal(pPaths.mapAvailable, true)
+        // buildLoreHint 纯函数：支持 probe 短键形状与完整名形状；组独立；不调 tools/fs。
+        const pureTools = { map: true, context: true, impact: true, tour: true, ask: true }
+        assert.equal(buildLoreHint({ tools: pureTools, mapAvailable: false, wikiAvailable: false }), "", "无可用组 ⇒ 空串")
+        assert.equal(buildLoreHint({ tools: { map: true, context: true, impact: true, tour: true, ask: true }, mapAvailable: true, wikiAvailable: false }).includes("lore_ask"), false, "wikiAvailable=false ⇒ 不提 ask")
+        assert.equal(buildLoreHint({ tools: { ask: true }, mapAvailable: false, wikiAvailable: true }).includes("lore_map"), false, "mapAvailable=false ⇒ 不提地图工具")
+        const fullNameShape = buildLoreHint({ tools: { lore_map: true, lore_context: false, lore_impact: false, lore_tour: false, lore_ask: true }, mapAvailable: true, wikiAvailable: true })
+        assert.ok(fullNameShape.includes("lore_map") && fullNameShape.includes("lore_ask"), "兼容完整工具名形状")
+        assert.ok(!fullNameShape.includes("lore_context") && !fullNameShape.includes("lore_tour") && !fullNameShape.includes("lore_impact"))
+        // 探测零写：.lore 文件 hash 与 mtime 前后不变；目录条目不变。
+        const mapPath = join(wsLore, ".lore", "map.json")
+        const wikiPath = join(wsLore, ".lore", "wiki", ".manifest.json")
+        const hashOf = (p) => createHash("sha256").update(readFileSync(p)).digest("hex")
+        const beforeProbe = { mapSha: hashOf(mapPath), mapMtime: statSync(mapPath).mtimeMs, wikiSha: hashOf(wikiPath), wikiMtime: statSync(wikiPath).mtimeMs, entries: readdirSync(join(wsLore, ".lore")).sort() }
+        for (let i = 0; i < 3; i++) {
+          probeLoreAvailability({ tools: makeTools(ALL5), agent: agentL, ws: wsLore })
+          loreHintFor({ tools: makeTools(ALL5), agent: agentL, ws: wsLore })
+        }
+        const afterProbe = { mapSha: hashOf(mapPath), mapMtime: statSync(mapPath).mtimeMs, wikiSha: hashOf(wikiPath), wikiMtime: statSync(wikiPath).mtimeMs, entries: readdirSync(join(wsLore, ".lore")).sort() }
+        assert.deepEqual(afterProbe, beforeProbe, "探测零写：.lore 文件 hash/mtime 与目录条目前后完全一致")
+      } finally {
+        for (const d of [wsLore, wsNoLore, wsDirSpoof, wsMapOnly, wsWikiOnly]) rmSync(d, { recursive: true, force: true })
+      }
+    }
+
+    // B2 工程模式主代理唯一 context 接线：普通模式/子代理/无 agent 不出现；ledger.mode=off 仍提示；PTC 静默；无产物静默
+    {
+      const wsB2 = freshWs()
+      const prevHomeB2 = process.env.DSH_HOME
+      const sidB2 = "sess-v21-lore"
+      try {
+        mkdirSync(join(wsB2, ".lore", "wiki"), { recursive: true })
+        writeFileSync(join(wsB2, ".lore", "map.json"), "{}", "utf8")
+        writeFileSync(join(wsB2, ".lore", "wiki", ".manifest.json"), "{}", "utf8")
+        process.env.DSH_HOME = wsB2
+        const agentB2 = { session: { id: sidB2, header: { cwd: wsB2 } } }
+        const visible = new Set(["lore_map", "lore_ask"])
+        const callsB2 = []
+        const capturedB2 = []
+        const toolsB2 = {
+          register: () => () => {},
+          get(name, agent) { callsB2.push({ name, agent, argc: arguments.length }); return visible.has(name) ? { name } : undefined },
+          getAll() { throw new Error("getAll must not be called") },
+        }
+        const fakeB2 = {
+          on: () => () => {},
+          effect: (fn) => { fn(); return () => {} },
+          systemPrompt: { section: () => () => {}, context(opts) { capturedB2.push(opts); return () => {} } },
+          tools: toolsB2,
+          get(n) { return n === "tools" ? toolsB2 : null },
+        }
+        applyPlugin(fakeB2, {})
+        const renderB2 = () => capturedB2[0].text({ agent: agentB2 })
+        // 普通模式（engineering=false）：即使工具可见 + 产物存在也不出现 lore 字样。
+        const normal = renderB2()
+        assert.ok(!normal.includes("dsh-lore"), "普通模式不得出现 lore 提示")
+        assert.ok(!normal.includes("可选只读线索"))
+        // 切工程模式：出现 lore 提示（只提实际可见的 lore_map/lore_ask），长度与限定齐全。
+        sessionState(sidB2).engineering = true
+        const eng = renderB2()
+        assert.ok(eng.includes("[dsh-lore] 可选只读线索"), "工程模式主代理 + 可见工具 + 产物 ⇒ 出现 lore 提示：\n" + eng)
+        assert.ok(eng.includes("lore_map") && eng.includes("lore_ask"), "只提实际可见工具")
+        assert.ok(!eng.includes("lore_context") && !eng.includes("lore_impact") && !eng.includes("lore_tour"), "被 deny 的 lore 工具不得出现")
+        assert.ok(eng.includes("[thincoder 任务台账指令]"), "工程模式仍含常驻台账指令")
+        assert.ok(eng.length <= INJECT_TOTAL_MAX_CHARS_V2_ENGINEERING, "工程模式含 lore 总长 ≤ 派生新上限：" + eng.length)
+        assert.ok(eng.includes("静态导入图初筛") && eng.includes("不替代源码/测试/git 检查"), "lore 限定语义随段出现")
+        // 子代理 / 无 agent ⇒ 空串（不含 lore）。
+        assert.equal(capturedB2[0].text({ agent: { session: { id: "sess-worker-lore", header: { cwd: wsB2, origin: "subagent" } } } }), "", "子代理不出现 lore/台账注入")
+        assert.equal(capturedB2[0].text({}), "", "无 agent 不出现")
+        // PTC root：工具表只可见 run_code ⇒ 静默。
+        visible.clear(); visible.add("run_code")
+        const ptc = renderB2()
+        assert.ok(!ptc.includes("dsh-lore"), "PTC root 只暴露 run_code ⇒ 静默")
+        // 恢复工具可见但删除产物 ⇒ 静默（不缓存真假判据）。
+        visible.add("lore_map"); visible.add("lore_ask")
+        rmSync(join(wsB2, ".lore", "map.json"))
+        rmSync(join(wsB2, ".lore", "wiki", ".manifest.json"))
+        assert.ok(!renderB2().includes("dsh-lore"), "产物缺失后下一次求值即静默")
+        // ledger.mode=off 不关闭 lore（与个人台账开关独立），但台账摘要/指令/提醒不出现。
+        writeFileSync(join(wsB2, ".lore", "map.json"), "{}", "utf8")
+        mkdirSync(join(wsB2, ".lore", "wiki"), { recursive: true })
+        writeFileSync(join(wsB2, ".lore", "wiki", ".manifest.json"), "{}", "utf8")
+        const capturedOff = []
+        const fakeOff = {
+          on: () => () => {},
+          effect: (fn) => { fn(); return () => {} },
+          systemPrompt: { section: () => () => {}, context(opts) { capturedOff.push(opts); return () => {} } },
+          tools: toolsB2,
+          get(n) { return n === "tools" ? toolsB2 : null },
+        }
+        applyPlugin(fakeOff, { ledger: { mode: "off" } })
+        const offEng = capturedOff[0].text({ agent: agentB2 })
+        assert.ok(offEng.includes("[dsh-lore] 可选只读线索"), "ledger.mode=off + 工程模式 ⇒ lore 提示仍在：\n" + offEng)
+        assert.ok(!offEng.includes("[thincoder 任务台账指令]"), "mode=off ⇒ 不输出常驻台账指令")
+        assert.ok(!offEng.includes("[thincoder 任务台账] rev="), "mode=off ⇒ 不输出任务摘要")
+        assert.ok(!offEng.includes("[thincoder 任务台账提醒]"), "mode=off ⇒ 不输出提醒")
+        // 工具表查询第二参始终是当前 agent，且未调用 getAll。
+        assert.ok(callsB2.length > 0 && callsB2.every((c) => c.argc === 2 && c.agent === agentB2), "lore/timeline 探测必须带当前 agent")
+      } finally {
+        try { dropSession(sidB2) } catch { /* 清理失败不阻塞 */ }
+        if (prevHomeB2 === undefined) delete process.env.DSH_HOME
+        else process.env.DSH_HOME = prevHomeB2
+        rmSync(wsB2, { recursive: true, force: true })
+      }
+    }
   } finally {
     rmSync(ws, { recursive: true, force: true })
   }

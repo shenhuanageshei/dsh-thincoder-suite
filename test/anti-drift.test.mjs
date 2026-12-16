@@ -48,6 +48,13 @@ import { saveSessionState, loadSessionState } from "../lib/session-store.mjs"
 // `systemPrompt.context` 贡献——断言的是生产闭包的输出关系，不是复制一份等价实现。
 import { apply, resolveCurrentGoal, makeHostHasGoal } from "../lib/index.mjs"
 import { sessionState, dropSession } from "../lib/state.mjs"
+// 2026-12-16 设计 v2.1 · D-A8：注入侧旧锁改为从 runtime-injection 导出常量派生（预算唯一权威）。
+import {
+  INJECT_TOTAL_MAX_CHARS, INJECT_TOTAL_MAX_CHARS_ENGINEERING,
+  INJECT_TOTAL_MAX_CHARS_V2_STANDARD, INJECT_TOTAL_MAX_CHARS_V2_ENGINEERING,
+  TASK_DIRECTIVE_MAX_CHARS, TASK_REMINDER_MAX_CHARS, LORE_HINT_MAX_CHARS,
+  composeRuntimeInjection, buildTaskDirective,
+} from "../lib/runtime-injection.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const DESIGN_DOC = join(HERE, "..", "docs", "2026-10-14-anti-drift-design.md")
@@ -977,9 +984,38 @@ test("负控① 静态段冻结：注入必须挂 context 而非 section（secti
   // 最强的一条：**section 段内绝不得调用 renderAntiDriftLine**（否则静态段被运行期读数污染）
   const polluted = /ctx\.systemPrompt\.section\(\{[\s\S]{0,500}?renderAntiDriftLine/.test(src)
   assert.equal(polluted, false, "section 段内不得出现 renderAntiDriftLine（静态段冻结的实质判据）")
-  // 而 context 段内**必须**有它（否则注入面根本没接上——两侧都钉，才算真锁）
-  const wired = /ctx\.systemPrompt\.context\(\{[\s\S]{0,700}?renderAntiDriftLine/.test(src)
-  assert.equal(wired, true, "context 段内必须调用 renderAntiDriftLine（注入确实接在 context 上）")
+  // 而 context 段内**必须**有它（否则注入面根本没接上——两侧都钉，才算真锁）。
+  // 2026-12-16 v2.1 有意替换旧的 700 字符窗口：改为截取同一条 context 注册块做结构断言，
+  // 保证 renderAntiDriftLine 仍在唯一 context 回调内，且 required / interpolate 选项与回调参数形态在位。
+  const ctxAt = src.indexOf('ctx.systemPrompt.context({')
+  assert.ok(ctxAt > 0, "必须能定位唯一 context 注册块")
+  const ctxMarkerAt = src.indexOf("// —— D-A6：agent/pre-step", ctxAt)
+  const ctxBlock = src.slice(ctxAt, ctxMarkerAt > ctxAt ? ctxMarkerAt : ctxAt + 8000)
+  assert.ok(ctxBlock.includes("renderAntiDriftLine"), "context 段内必须调用 renderAntiDriftLine（注入确实接在 context 上）")
+  assert.ok(ctxBlock.includes("required: true") && ctxBlock.includes("interpolate: false"),
+    "唯一 context 注册必须显式带 required:true 与 interpolate:false")
+  assert.ok(/text:\s*function\s*\(context\)/.test(ctxBlock), "context text 必须改为接收当前 context 的回调")
+
+  // D-A8 纯函数：共享组合器按 base → directive → loreHint → reminder 追加，缺席不占位；
+  // 超各自硬顶 fail-safe 省略整段（不切半截）；全段最大值由导出常量派生。
+  assert.equal(composeRuntimeInjection({ base: "BASE" }), "BASE", "无新段 ⇒ 与旧 base 逐字相同")
+  assert.equal(composeRuntimeInjection({ base: "BASE", directive: "DIR", loreHint: "LORE", reminder: "REM" }),
+    "BASE\nDIR\nLORE\nREM", "新段按固定顺序各以单换行追加")
+  assert.equal(composeRuntimeInjection({ base: "BASE", directive: "DIR", loreHint: "", reminder: "REM" }),
+    "BASE\nDIR\nREM", "缺席段不占分隔符")
+  assert.equal(composeRuntimeInjection({ base: "", directive: "DIR" }), "DIR", "空 base 不产生前导换行")
+  assert.equal(composeRuntimeInjection({ base: "BASE", directive: "d".repeat(TASK_DIRECTIVE_MAX_CHARS + 1) }), "BASE",
+    "超硬顶 directive ⇒ 整段省略（不切半截）")
+  assert.equal(composeRuntimeInjection({ base: "BASE", loreHint: "l".repeat(LORE_HINT_MAX_CHARS + 1) }), "BASE",
+    "超硬顶 loreHint ⇒ 整段省略（不切半截）")
+  assert.equal(composeRuntimeInjection({ base: "BASE", reminder: "r".repeat(TASK_REMINDER_MAX_CHARS + 1) }), "BASE",
+    "超硬顶 reminder ⇒ 整段省略（不切半截）")
+  const maxStd = composeRuntimeInjection({ base: "x".repeat(INJECT_TOTAL_MAX_CHARS), directive: "d".repeat(TASK_DIRECTIVE_MAX_CHARS), reminder: "r".repeat(TASK_REMINDER_MAX_CHARS) })
+  assert.equal(maxStd.length, INJECT_TOTAL_MAX_CHARS_V2_STANDARD, "标准新总限 = 旧上限 + 指令顶 + 提醒顶 + 2 分隔符")
+  const maxEng = composeRuntimeInjection({ base: "x".repeat(INJECT_TOTAL_MAX_CHARS_ENGINEERING), directive: "d".repeat(TASK_DIRECTIVE_MAX_CHARS), loreHint: "l".repeat(LORE_HINT_MAX_CHARS), reminder: "r".repeat(TASK_REMINDER_MAX_CHARS) })
+  assert.equal(maxEng.length, INJECT_TOTAL_MAX_CHARS_V2_ENGINEERING, "工程新总限 = 旧上限 + 指令顶 + lore 顶 + 提醒顶 + 3 分隔符")
+  assert.ok(buildTaskDirective({ timelineVisible: false }).length <= TASK_DIRECTIVE_MAX_CHARS, "无 Timeline 指令 ≤ 硬顶")
+  assert.ok(buildTaskDirective({ timelineVisible: true }).length <= TASK_DIRECTIVE_MAX_CHARS, "Timeline 分工指令 ≤ 硬顶")
 
   // ★ 2026-10-15 热修（评审 #1 · 🔴）回归锁：**调了但没 import** 的一类缺陷。
   //   真机症状（本腿写下的原因）：`targetPathOf(name, exec?.arguments)` 在 index.mjs 的
@@ -1048,21 +1084,103 @@ test("负控① 静态段冻结：注入必须挂 context 而非 section（secti
     }
     apply(fake52, {})
     assert.equal(captured.length, 1, "行为腿：注入面必须恰 1 条 context 贡献，实测 " + captured.length)
-    assert.equal(typeof captured[0].text, "function", "前置：贡献必须是惰性文本闭包")
-    const std52 = captured[0].text()
-    assert.ok(std52.includes("批 52 的在做"), "前置自证：标准模式确实读到了台账摘要（否则下面的断言是空转）：\n" + std52)
+    assert.equal(typeof captured[0].text, "function", "前置：贡献必须是惰性文本回调")
+    assert.equal(captured[0].required, true, "唯一 context 必须设 required:true（关闭 optional runtime context 仍生效）")
+    assert.equal(captured[0].interpolate, false, "唯一 context 必须设 interpolate:false（保留任务文本里的字面 {{...}}）")
+    const textOf = (agent) => captured[0].text({ agent })
+    const dirStd = buildTaskDirective({ timelineVisible: false })
+    const std52 = textOf(agent52)
+    assert.ok(std52.includes("批 52 的在做"), "前置自证：标准模式确实读到了 A 的台账摘要（否则下面的断言是空转）：\n" + std52)
     assert.ok(!std52.split("\n").some((l) => l.startsWith("[规划]")),
       "★ 标准模式输出不得含任何 [规划] 行：\n" + std52)
+    assert.ok(std52.includes("\n" + dirStd), "标准模式尾部必须含常驻任务台账指令（A3）")
+    assert.equal(std52.split(dirStd).length - 1, 1, "常驻指令只出现一次")
+    assert.ok(!std52.includes("一定存在未落账进展"), "指令不得含「一定存在未落账进展」断言")
+    assert.ok(std52.length <= INJECT_TOTAL_MAX_CHARS_V2_STANDARD,
+      "标准模式总长必须 ≤ 派生新上限 " + INJECT_TOTAL_MAX_CHARS_V2_STANDARD + "，实测 " + std52.length)
     sessionState(sid52).engineering = true
-    const eng52 = captured[0].text()
-    assert.ok(eng52.startsWith(std52), "★ 工程模式必须以标准模式输出**开头**（只追加、不改写）")
-    const tail52 = eng52.slice(std52.length)
-    assert.ok(tail52.startsWith("\n[规划] 当前："), "尾部恰为「分隔符 + 便签首行」，实测 " + JSON.stringify(tail52.slice(0, 48)))
+    const eng52 = textOf(agent52)
+    const dirIndexInStd = std52.lastIndexOf("\n" + dirStd)
+    assert.ok(dirIndexInStd > 0, "前置：标准输出应含分隔符 + 完整指令")
+    const baseStd = std52.slice(0, dirIndexInStd)
+    // 新组合顺序：旧 base（含工程规划便签）→ 常驻指令 →（lore 无）→（提醒无）。
+    assert.ok(eng52.startsWith(baseStd + "\n[规划] 当前："),
+      "工程模式先保留旧 base 并在其后追加规划便签（旧段原样），实测前段：" + JSON.stringify(eng52.slice(0, baseStd.length + 24)))
     assert.equal(eng52.split("\n").filter((l) => l.startsWith("[规划]")).length, 1,
       "工程模式恰多一行 [规划]（便签首行）——不重复注入")
-    assert.ok(eng52.length <= 1712, "工程模式总长必须 ≤1712，实测 " + eng52.length)
+    const planAt = eng52.indexOf("\n[规划] 当前：")
+    const dirAtEng = eng52.indexOf("\n" + dirStd)
+    assert.ok(planAt > 0 && dirAtEng > planAt, "工程模式新段顺序：旧 base+规划便签在前，常驻指令在后")
+    assert.ok(eng52.length <= INJECT_TOTAL_MAX_CHARS_V2_ENGINEERING,
+      "工程模式总长必须 ≤ 派生新上限 " + INJECT_TOTAL_MAX_CHARS_V2_ENGINEERING + "，实测 " + eng52.length)
     sessionState(sid52).engineering = false
-    assert.equal(captured[0].text(), std52, "★ 翻回标准模式 ⇒ 输出逐字回到标准模式（模式门每次求值，不是注册期快照）")
+    assert.equal(textOf(agent52), std52, "★ 翻回标准模式 ⇒ 输出逐字回到标准模式（模式门每次求值，不是注册期快照）")
+    // —— A0 回调参数边界：显式空上下文 / 子代理 / 无 cwd / 相对 cwd / 非对象 ⇒ 整条空串 ——
+    assert.equal(captured[0].text({}), "", "text({}) 是显式空上下文 ⇒ 空串（不拿注册期 agent 顶替）")
+    assert.equal(textOf({ session: { id: "sess-worker-b52", header: { cwd: ws52, origin: "subagent" } } }), "",
+      "子代理 ⇒ 整条空串（含 anti-drift/摘要/指令/便签/提醒/lore）")
+    assert.equal(textOf({ session: { id: "sess-nocwd-b52", header: {} } }), "", "无 cwd ⇒ 整条空串")
+    assert.equal(textOf({ session: { id: "sess-rel-b52", header: { cwd: "relative/path" } } }), "", "相对 cwd ⇒ 整条空串（不回退 process.cwd）")
+    assert.equal(textOf(null), "", "显式 null context ⇒ 空串")
+    // 旧无参调用兼容回退：夹具注册期 agentAtRegister = agent52（与显式传参结果一致）。
+    assert.equal(captured[0].text(), std52, "旧无参调用在 agentAtRegister 夹具下仍兼容")
+    assert.equal(captured[0].text(undefined), std52, "显式 undefined 同旧无参调用")
+    // —— A/B 隔离：B 的摘要与工程模式不串到 A，A 的摘要也不串到 B ——
+    const wsB = mkdtempSync(join(tmpdir(), "anti-drift-b52b-"))
+    const sidB = "sess-b52b"
+    try {
+      mkdirSync(join(wsB, ".thincoder"), { recursive: true })
+      writeFileSync(join(wsB, ".thincoder", "tasks.json"), JSON.stringify({
+        version: 1, rev: 1,
+        tasks: [{
+          id: "t-1", kind: "work", title: "B 侧的任务", status: "在做",
+          check: "跑 B 的检查", priority: 0,
+          createdAt: "2026-12-07T00:00:00.000Z", owner: sidB, createdBy: sidB,
+        }],
+      }, null, 2) + "\n", "utf8")
+      const agentB = { session: { id: sidB, header: { cwd: wsB } } }
+      sessionState(sidB).engineering = true
+      const engB = textOf(agentB)
+      assert.ok(engB.includes("B 侧的任务"), "B agent 必须读到 B 的摘要：\n" + engB)
+      assert.ok(!engB.includes("批 52 的在做"), "B 输出不得串入 A 的任务摘要")
+      assert.ok(engB.includes("[规划] 当前："), "B 自己的工程模式生效（不读 A 的会话模式）")
+      assert.ok(!textOf(agent52).includes("B 侧的任务"), "A 输出不得串入 B 的摘要")
+      assert.ok(!textOf(agent52).split("\n").some((l) => l.startsWith("[规划]")), "A 仍为标准模式，不受 B 工程模式影响")
+    } finally {
+      try { dropSession(sidB) } catch { /* 清理失败不阻塞 */ }
+      rmSync(wsB, { recursive: true, force: true })
+    }
+    // —— 2026-12-16 审计补齐：标题/check 含字面 {{not-a-var}} ⇒ 真实回调输出原样保留（行为断言，不仅查选项位）——
+    //   夹具与期望均为普通字符串/JSON，不调用变量插值；interpolate:false 已在上方选项断言钉住。
+    //   变异自证：若摘要/便签渲染对 {{...}} 做模板替换、清空或抛错 ⇒ 下面原样保留断言红。
+    const wsVar = mkdtempSync(join(tmpdir(), "anti-drift-b52var-"))
+    const sidVar = "sess-b52-var"
+    try {
+      mkdirSync(join(wsVar, ".thincoder"), { recursive: true })
+      const litTitle = "标题字面 {{not-a-var}} 必须原样保留"
+      const litCheck = "检查字面 {{not-a-var}} 必须原样保留"
+      writeFileSync(join(wsVar, ".thincoder", "tasks.json"), JSON.stringify({
+        version: 1, rev: 1,
+        tasks: [{
+          id: "t-1", kind: "work", title: litTitle, status: "在做",
+          check: litCheck, priority: 0,
+          createdAt: "2026-12-16T00:00:00.000Z", owner: sidVar, createdBy: sidVar,
+        }],
+      }, null, 2) + "\n", "utf8")
+      const agentVar = { session: { id: sidVar, header: { cwd: wsVar } } }
+      const outStdVar = textOf(agentVar)
+      assert.ok(outStdVar.includes(litTitle),
+        "任务标题中的字面 {{not-a-var}} 必须被注入摘要原样保留（不得被当成模板变量替换/吞掉）：\n" + outStdVar)
+      assert.ok(outStdVar.includes("{{not-a-var}}"), "注入文本必须逐字含字面 {{not-a-var}}")
+      sessionState(sidVar).engineering = true
+      const outEngVar = textOf(agentVar)
+      assert.ok(outEngVar.includes(litCheck),
+        "task check 中的字面 {{not-a-var}} 必须原样保留在工程规划便签：\n" + outEngVar)
+      assert.ok(outEngVar.includes(litTitle), "工程模式摘要仍原样保留标题中的字面 {{not-a-var}}")
+    } finally {
+      try { dropSession(sidVar) } catch { /* 清理失败不阻塞 */ }
+      rmSync(wsVar, { recursive: true, force: true })
+    }
   } finally {
     try { dropSession(sid52) } catch { /* 清理失败不阻塞 */ }
     if (prevHome === undefined) delete process.env.DSH_HOME
@@ -1298,8 +1416,20 @@ test("尾-6 turnIndexOf：只接受稳定原语；畸形形态回落 0 且**跨�
   const indexSrc = readFileSync(join(HERE, "..", "lib", "index.mjs"), "utf8")
   assert.ok(indexSrc.includes("turn: turnIndexOf(payload, sid)"),
     "生产接线必须是 turnIndexOf(payload, sid)（否则畸形载荷下每步复位）")
-  assert.equal(/turn:\s*payload\?\.turn/.test(indexSrc), false,
-    "生产接线**不得**退回内联兜底 `payload?.turn?.index ?? payload?.turn ?? 0`（那会让对象身份参与比较）")
+  // 2026-12-16 审计修复（旧接线负向正则误伤）：原 /turn:\s*payload\?\.turn/ 会命中 agent/pre-step
+  // 里符合设计的 noteStep(tr, { turn: payload?.turn, step: payload?.step })（那是提醒计步，不是回合域）。
+  // 收窄到抗漂移 turn-stopping 处理器源码段，只钉它不得退回内联兜底形态；pre-step 记账原样保留。
+  const tsAt = indexSrc.indexOf('ctx.on("agent/turn-stopping"')
+  assert.ok(tsAt > 0, "必须能定位抗漂移 agent/turn-stopping 监听器")
+  const tsEnd = indexSrc.indexOf("disposes.push(offAntiDriftPush)", tsAt)
+  assert.ok(tsEnd > tsAt, "必须能截取 turn-stopping 处理器源码段（锚点在场）")
+  const turnStoppingSrc = indexSrc.slice(tsAt, tsEnd)
+  assert.ok(turnStoppingSrc.includes("turn: turnIndexOf(payload, sid)"),
+    "turn-stopping 监听器内必须使用 turnIndexOf(payload, sid) 规范化回合标识")
+  assert.equal(/turn:\s*payload\?\.turn/.test(turnStoppingSrc), false,
+    "turn-stopping 接线**不得**退回内联兜底（如 `payload?.turn?.index ?? payload?.turn ?? 0`，会让对象身份参与比较）")
+  assert.equal(/turn:\s*payload\?\.turn\?\.index\s*\?\?/.test(indexSrc), false,
+    "全档不得出现真正的内联兜底形态 `turn: payload?.turn?.index ??`")
 })
 
 // ═══ 截断必须按**码点**（星平面字符不得被劈成孤立代理；那段文本直接进模型上下文） ═══

@@ -1,0 +1,22 @@
+# .lore/config.yml —— lore 引擎配置（唯一存放本 repo 特定信息处）
+# component 由 /lore:init 自动发现。请按需改：重命名 / 分组 / 删 / 增。
+# theme / flow 轴与 language 块已随重设计删除（P4b）；wiki 不再有翻译 sidecar。
+
+axes:
+  component:                 # 内置轴 + 自动发现
+    discover: auto
+    code_roots: [lib, scripts]
+    deep:                      # 源文件级深度页（init 自动扫描的顶层模块，按需删减/分组；条目可写 <name>.<ext> 钉住文件）
+      lib: [abort-provenance, advisor, advisor-msgs, agent-route, anti-drift, antigravity-adapter, child-process, client, codex-adapter, codex-app-server, config-store, consult, consult-ro-restrict, contract-baseline, doc-hash, dsh-home, effort-resolve, eng, escalate, host-check, index, job-outcome, job-owner, ledger-config-text, lore-hint, path-kind, planning-card, preset-readonly-guard, prompts, proxy-probe, readonly-tools, runtime-injection, session-log-evidence, session-store, settle-deadline, silence-watchdog, state, subagent-dispatch, system-proxy, task-commands, task-reminder, tasks, token-store, tool-tasks, workspace-fingerprint]
+      scripts: [release, ro-probe-read]
+  docs:                      # 文档轴 — 自动发现的文档目录 + 元文档（机械、物化视图、零 LLM）
+    sources: [docs, changelog, readme, claude_md_pitfalls]
+    docs_glob: docs/**/*.md
+journal:
+  hook: true                 # post-commit hook 已装（每 commit 写 journal 骨架原子）
+  mine: [commits, changelog, claude_md_pitfalls]
+resident: false              # 不写 AGENTS.md / .mcp.json（用户只要求 .lore 产物入版本控制）
+# resident: true             # AGENTS.md 注入 + .mcp.json 注册开关（false 关；详见 README agent 常驻）
+# 受管资产默认不随 sync 刷新（一次 sync 后 .lore/ 之外零改动，2026-12-05 owner 裁决）；要 lore 自动维护时写成块形态：
+#   resident:
+#     refresh: true

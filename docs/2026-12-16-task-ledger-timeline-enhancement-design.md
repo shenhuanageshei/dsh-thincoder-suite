@@ -4,7 +4,7 @@
 count-marks: 项|处|条|档|值|步|腿
 -->
 
-> **状态**：初稿 2026-12-16 获用户确认；按会诊 #262 四模型意见与设计评审 PASS 的 10 条建议修订为 v2.1，待用户签收，尚未实施。
+> **状态**：初稿 2026-12-16 获用户确认；按会诊 #262 四模型意见与设计评审 PASS 的 10 条建议修订为 v2.1；2026-12-16 用户批准实施，同日在当前工作树完成实现并通过定向/全量测试与文档三闸（真机验收见交接说明 t-39）。
 > **需求**：[task-ledger-timeline-enhancement-requirements.md](2026-12-16-task-ledger-timeline-enhancement-requirements.md) · **纪要**：[consult #262](consult-minutes/2026-12-16-consult-262-minutes.md)。
 > **配套**：dsh-lore 可选联动见 [dsh-lore-optional-integration-design.md](2026-12-16-dsh-lore-optional-integration-design.md)。
 
@@ -93,6 +93,7 @@ flowchart TD
 ### D-A3 · 默认紧凑、完成组折叠、去大环图；接手保留在紧凑行
 
 - 默认 `expandedRowIds = 空`、`detailId = null`、`collapsedGroups = {"done"}`。
+- 分组键直接沿用 host 载荷 `sections[].key`（`decisions` / `blocked` / `active` / `done`），不另造五态分组；默认仅 `done` 折叠，其余分组默认展开，筛选时（见 D-A4）自动展开有命中的分组。
 - 行头是独立 `button`（`aria-expanded`）只切换 `expandedRowIds`；详情按钮单独控制 `detailId`；`claimable` 紧凑行始终直接显示紧凑「接手」按钮，其他动作点开行后显示。
 - 「全部展开」打开所有分组+行但不主动打开 `detailId`；「全部收起」清空 `expandedRowIds` 与 `detailId` 并折叠所有组（同时关闭已打开详情、不打开新详情）；轮询刷新保留内存态；scope 切换重置状态（见 D-A4）。
 - 大环图作为主视觉移除；旧环图腿、`.tc-tasks-donut` 选择器锁、CSS 规则与默认展开腿**有意同批更新**为分段进度条/默认紧凑腿，并在设计/测试注释登记“取代旧产品决定”，不保留假环图以保绿。总览始终提供文字计数，不只靠颜色。
@@ -165,13 +166,13 @@ progress: { done: number, total: number, percent: number }
 
 - `TasksTab` 增加：`expandedRowIds:Set`、`detailId:string|null`、`collapsedGroups:Set`、`activeFilter:string`（均默认值见 D-A3/A4；无 hooks 加在 `TasksBoardBody` 普通函数里）。轮询/重渲染保留，切 scope 重置，不写 storage。
 - 顶部：紧凑 scope 切换 + 五态计数/分段进度（claimable 不显示进度条；未知状态用中性说明）；防漂移折叠一行；移除大环图主视觉并同批替换旧测试锁（`.tc-tasks-donut` 选择器/CSS/五段弧长腿等）。
-- 列表：筛选 chips 八档；分组标题显示计数/状态色；已完成默认折叠；筛选命中自动展开命中组；单行任务行头按钮展开；折叠行保留紧凑「接手」(claimable)；行内动作兄弟按钮；全部展开/收起可逆；空态区分。
+- 列表：筛选 chips 八档；分组键 = host `sections[].key`（`decisions` / `blocked` / `active` / `done`），分组标题显示计数/状态色；仅 `done` 分组默认折叠、其余默认展开；筛选命中自动展开命中组；单行任务行头按钮展开；折叠行保留紧凑「接手」(claimable)；行内动作兄弟按钮；全部展开/收起可逆；空态区分。
 - **UI 字段/层级细节（自需求 US-A1/A2 收编，供 eng_coder 直接引用）**：紧凑行显示 状态、优先级、编号、标题、短阻断原因（过长截断，悬停可看全文）；顶部显示 scope/五态计数/分段进度；防漂移区默认折叠为一行摘要、可展开；账本 rev/路径降为次级信息。其余交互细节以需求档 US-A1/A2 为准。
 - 真实客户端渲染测试沿用既有 `node:vm` 加载真实 bundle 的 harness（不要退回源码正则），另做真实侧栏视觉验收。
 
 ### FR-A3 · 指令、提醒与工具接线（`lib/index.mjs` + 新 `lib/runtime-injection.mjs` / `lib/task-reminder.mjs` + `lib/tool-tasks.mjs`）
 
-- 新叶子 `lib/task-reminder.mjs` 纯函数/小状态：`createTracker()`、`noteStep(state, {turn,step})`（同键去重、stale++、跨 turn 不清）、`noteCommitted(state)`（stale=0）、`shouldRemind({state, hasOpenTasks, ledgerOff, isMain, timelineVisible})`、`reminderText()` 固定串。导入仅 `node:`/相对路径，不出现被禁注册符号（T-15/ps7）。
+- 新叶子 `lib/task-reminder.mjs` 纯函数/小状态：`createTracker()`、`noteStep(state, {turn,step})`（连续相同 `(turn, step)` 只计一次、stale++、跨 turn 不清）、`noteCommitted(state)`（stale=0）、`shouldRemind({state, hasOpenTasks, ledgerOff, isMain, timelineVisible})`、`reminderText()` 固定串。导入仅 `node:`/相对路径，不出现被禁注册符号（T-15/ps7）。
 - `lib/index.mjs`：`WeakMap<Agent, tracker>`；注册 `agent/pre-step`（global true，先 next 后记账，原样返回）；`agent/disposed` 清理；插件销毁清空；文本回调只读取当前 agent 的 tracker。`makeTaskTools({... onCommitted})`；在 4 个写工具成功分支调用；`task_list` 不调用。
 - 常驻指令两版（Timeline 可见/不可见）由 `buildTaskDirective` 生成、上限取 D-A8 的 `TASK_DIRECTIVE_MAX_CHARS`，与 `ledger.mode` 和 agent 主代理状态绑定；提醒文案由 `task-reminder.mjs` 固定生成、上限取 D-A8 的 `TASK_REMINDER_MAX_CHARS`；不出现“一定存在未落账进展”的断言，改为“若…请记录；无变化无需空写”。
 - Timeline 可见性探测：`tools.get("timeline_tasks", agent)` try/catch；不可见/抛错照常；绝不读私有数据。
@@ -203,7 +204,7 @@ text: (context = {}) => {
   const ledgerOff = resolveLedgerConfig(effectiveGlobalConfig(config)).mode === "off";
   const timelineVisible = visibleTool(tools, "timeline_tasks", agent);
   const directive = ledgerOff ? "" : buildTaskDirective({ timelineVisible });
-  const loreHint = engineering ? buildLoreHintFor({ tools, agent, ws }) : "";
+  const loreHint = engineering ? loreHintFor({ tools, agent, ws }) : "";
   const reminder = shouldRemindFor({ trackerOf(agent), view, ledgerOff, timelineVisible }) ? reminderText() : "";
   return composeRuntimeInjection({ base, directive, loreHint, reminder });
 }

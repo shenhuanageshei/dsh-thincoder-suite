@@ -4,7 +4,7 @@
 count-marks: 项|处|条|档|值|步|腿
 -->
 
-> **状态**：初稿 2026-12-16 获用户确认；按会诊 #262 与设计评审 PASS 的 10 条建议修订为 v2.1，待用户签收，尚未实施。
+> **状态**：初稿 2026-12-16 获用户确认；按会诊 #262 与设计评审 PASS 的 10 条建议修订为 v2.1；2026-12-16 用户批准实施，同日在当前工作树完成实现并通过定向/全量测试与文档三闸（真机验收见交接说明 t-39）。
 > **需求**：[dsh-lore-optional-integration-requirements.md](2026-12-16-dsh-lore-optional-integration-requirements.md) · **纪要**：[consult #262](consult-minutes/2026-12-16-consult-262-minutes.md) · **共享前置**：任务设计 [task-ledger-timeline-enhancement-design.md](2026-12-16-task-ledger-timeline-enhancement-design.md) §D-A0/A8。
 
 ---

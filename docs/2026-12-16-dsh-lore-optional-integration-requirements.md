@@ -4,7 +4,7 @@
 count-marks: 项|处|条|档|值|步|腿
 -->
 
-> **状态**：2026-12-16 用户确认；按会诊 #262 与设计评审 PASS 的 10 条建议修订（v2.1），待用户签收，尚未实施。
+> **状态**：2026-12-16 用户确认；按会诊 #262 与设计评审 PASS 的 10 条建议修订（v2.1）；2026-12-16 用户批准实施，同日在当前工作树完成实现并通过定向/全量测试与文档三闸（真机验收见交接说明 t-39）。
 > **关联**：设计见 [dsh-lore-optional-integration-design.md](2026-12-16-dsh-lore-optional-integration-design.md)；会诊纪要见 [consult #262](consult-minutes/2026-12-16-consult-262-minutes.md)。
 > **触发**：用户询问是否值得与最新 dsh-lore（代码图、lore_map/lore_ask 等）联动；前提是**没有 dsh-lore 也不影响正常使用**；并要求先在本仓实跑 lore 再设计。
 

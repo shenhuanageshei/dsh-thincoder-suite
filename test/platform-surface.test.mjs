@@ -82,7 +82,7 @@ test("#9 读取面插件侧取向: 派发文案首选落盘文件、job_output �
 })
 
 // ★ 批 34 C11 追加第 10 条 —— 独立断言腿（A26-4「各自独立转红」要求每条一个 test）。
-test("#10 anti-drift 宿主面: 四个平台触点逐点在位（agent/turn-stopping ×1 · agent/created ×2 · tools/post-execute ×1 · systemPrompt.context ×1）", () => {
+test("#10 host 注入面: 平台触点在位（agent/turn-stopping ×1 · agent/created ×2 · tools/post-execute ×1 · systemPrompt.context ×1（required/interpolate）· agent/pre-step ×1）", () => {
   assertLock("ps10-antidrift-host-surfaces")
 })
 

@@ -4,7 +4,7 @@
 count-marks: 项|处|条|档|值|步|腿
 -->
 
-> **状态**：2026-12-16 用户确认；按会诊 #262 与设计评审 PASS 的 10 条建议修订（v2.1），设计与本档同步；待用户签收，尚未实施。
+> **状态**：2026-12-16 用户确认；按会诊 #262 与设计评审 PASS 的 10 条建议修订（v2.1），设计与本档同步；2026-12-16 用户批准实施，同日在当前工作树完成实现并通过定向/全量测试与文档三闸（真机验收见交接说明 t-39）。
 > **关联**：设计见 [task-ledger-timeline-enhancement-design.md](2026-12-16-task-ledger-timeline-enhancement-design.md)；会诊纪要见 [consult #262](consult-minutes/2026-12-16-consult-262-minutes.md)。
 > **触发**：用户截图显示任务台账侧栏信息层级过平；模型常忘记维护 `task_list`，而时间线的模型提示更强。
 
@@ -23,7 +23,7 @@ count-marks: 项|处|条|档|值|步|腿
 - `lib/index.mjs` 唯一的 `systemPrompt.context` 在注册时用 `ctx.get("agent")` 捕获 agent，取不到 `sid` 就返回空串。DSH 0.3.0-rc.2 的 `AssembleContext` 实际把当前 agent 传给 `text(context)`（官方 Timeline 的 context 也这样用），注册期服务 `agent` 并非可靠事实源。现有测试的假 ctx 让 `ctx.get("agent")` 返回夹具，掩盖了该风险。
 - 现有唯一 context 注册未设 `required: true` 与 `interpolate: false`：前者会让部署关闭可选 runtime context 时“常驻”消失；后者可避免任务标题/check 中的 `{{...}}` 触发提示变量插值异常。
 - `agent/request` 在 0.3.0-rc.2 已 `deprecated`（明确不要新增监听器）；且“新 turn 清零”会让 24 步提醒几乎只在单回合长任务中生效。`tools/result` 的 `isError:false` 不能代表任务写入成功：写门拒写仍返回普通字符串。
-- 现有预算：标准模式注入合计硬顶 1150 字符，工程模式 1712 字符；直接把 600 字指令、500 字 lore 提示与提醒追加进去会挤占摘要/便签或超限。A、B 两批若各自向同一个函数追加，参数顺序和裁剪优先级必冲突。
+- 现有预算（as-of 2026-12-16 现状读数）：标准模式注入合计硬顶 1150 字符，工程模式 1712 字符；直接把 600 字指令、500 字 lore 提示与提醒追加进去会挤占摘要/便签或超限。A、B 两批若各自向同一个函数追加，参数顺序和裁剪优先级必冲突。新预算数字以设计 D-A8 为唯一权威。
 
 ### 1.3 明确保留的约束
 
