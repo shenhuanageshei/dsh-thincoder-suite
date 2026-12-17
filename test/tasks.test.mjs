@@ -115,7 +115,7 @@ import { probeLoreAvailability, buildLoreHint, loreHintFor } from "../lib/lore-h
 // 批 52（设计 §13#14）：规划便签的**会话作用域**折入本档 T-17（台账作用域腿——「A 的在做不成为
 // B 的当前」只能在同一份台账的多会话读数上验；本档已有两会话夹具，故不新开顶层用例）。
 import { buildPlanningCard } from "../lib/planning-card.mjs"
-import { buildTaskClaimResult, buildTasksBoardPayload, makeTaskTools, readChecklistDocs, renderBoardText } from "../lib/tool-tasks.mjs"
+import { buildTaskClaimResult, buildTasksBoardPayload, makeTaskTools, readChecklistDocs, renderBoardText, renderTaskListText } from "../lib/tool-tasks.mjs"
 import { TASK_ACTION_SET, TASK_TOOL_NAMES, buildTaskActionRoute, buildTaskReportRoute, taskToolSchemas } from "../lib/tool-tasks.mjs"
 import { effectiveMsOf, foldWorkSessions, leafRatio, rollupGoalProgress, rollupTaskProgress, wallMsOf } from "../lib/task-progress.mjs"
 import { buildTaskReport, formatDuration, renderReportMarkdown, reportRange } from "../lib/task-report.mjs"
@@ -2708,15 +2708,15 @@ test("T-17（§16.2 · US-12）: 两会话各看各的（本会话 / 待接手 /
     const r1 = await renderClientBoard(a, { fetchImpl, sessionId: "s-A" })
     assert.ok(r1.text.includes("A 会话的活"), "本会话区必须显示自己的活：\n" + r1.text)
     assert.ok(!r1.text.includes("B 会话的活"), "★ 别的会话的活**不得**出现在本会话区：\n" + r1.text)
-    for (const label of ["本会话（1）", "待接手（3）", "全部（5）"]) {
+    for (const label of ["本会话（共 1 条）", "待接手（共 3 条）", "全部（共 5 条）"]) {
       assert.ok(r1.text.includes(label), "三区切换按钮必须渲染「" + label + "」")
     }
-    const r2 = await renderClientBoard(a, { fetchImpl, sessionId: "s-A", clicks: ["待接手（3）"] })
+    const r2 = await renderClientBoard(a, { fetchImpl, sessionId: "s-A", clicks: ["待接手（共 3 条）"] })
     assert.ok(r2.text.includes("B 会话的活"), "切到待接手后必须看到对方未完成的活：\n" + r2.text)
     assert.ok(r2.text.includes("接手"), "待接手区每条必须带「接手」按钮")
     assert.ok(!r2.text.includes("B 会话做完的"), "完成的条目不进待接手区")
     // 点「接手」⇒ 走 host 的 `/tasks/claim`（同一道写门），页面用**回来的新载荷**重渲染
-    const r3 = await renderClientBoard(a, { fetchImpl, sessionId: "s-A", clicks: ["待接手（3）", "接手"] })
+    const r3 = await renderClientBoard(a, { fetchImpl, sessionId: "s-A", clicks: ["待接手（共 3 条）", "接手"] })
     assert.equal(claimCalls.length, 1, "点「接手」必须**真的**发出一次 claim 请求（实测 " + claimCalls.length + " 次）")
     assert.equal(claimCalls[0].url, "/thincoder-suite/api/tasks/claim", "请求必须打到看板写入口：" + claimCalls[0].url)
     assert.equal(claimCalls[0].body.sessionId, "s-A", "接手方 = 当前看板会话")
@@ -2725,7 +2725,7 @@ test("T-17（§16.2 · US-12）: 两会话各看各的（本会话 / 待接手 /
     assert.equal(claimed.owner, "s-A", "★ 接手必须真的落盘（owner 改成当前会话）")
     assert.equal(claimed.claimedFrom, "s-B", "claimedFrom 记下旧 owner")
     assert.equal(claimed.status, "在做", "接手不改状态")
-    assert.ok(r3.text.includes("待接手（2）"),
+    assert.ok(r3.text.includes("待接手（共 2 条）"),
       "接手后必须用**回来的新载荷**重渲染（待接手从 3 掉到 2）：\n" + r3.text)
     assert.ok(!r3.text.includes("B 会话的活"), "已接手的 t-2 不再属于待接手区")
 
@@ -2739,7 +2739,7 @@ test("T-17（§16.2 · US-12）: 两会话各看各的（本会话 / 待接手 /
     }
     const bNull = buildTasksBoardPayload({ ws, sessionId: "s-B", config: {}, drift: null })
     // 剪贴板缺席（`clipboard: null`）⇒ 走「可选中文本块」的降级面 ⇒ 断言才看得见那段话术
-    const r4 = await renderClientBoard(bNull, { fetchImpl: failing, sessionId: "s-B", clipboard: null, clicks: ["待接手（4）", "接手"] })
+    const r4 = await renderClientBoard(bNull, { fetchImpl: failing, sessionId: "s-B", clipboard: null, clicks: ["待接手（共 4 条）", "接手"] })
     assert.ok(r4.text.includes("/task_claim t-1"), "失败时必须给出**等价命令**让用户自己走一遍：\n" + r4.text.slice(-400))
     assert.ok(r4.text.includes("账本已被其他会话改动"), "写门的拒绝原文必须原样送达（不吞、不改写）")
     assert.equal(tasksFileSha256(ws), shaBefore, "失败路径**零写入**")
@@ -4561,4 +4561,57 @@ test("v3-7（FR-2/FR-3）: POST /tasks/action 闭合集逐项委托写门、未�
   } finally { rmSync(ws, { recursive: true, force: true }) }
 })
 
-// ═══════════════ 腿部收口（28 条 = T-1…T-20 整 20 条 + T-4 拆 a/b 多出 1 条 = 21 + v3-1…v3-7 共 7 条 = 28；**T-19 未拆**；批 43 的 T-4c/T-4d/T-4e/T-4f 并入 T-4b/T-5，批 44 的 T-9d/T-9e/T-9h/T-9f/T-9g 并入 T-9，均不新增顶层 `test(`） ═══════════════
+// ═══════════════ T-50（下游反馈 2026-12-17）：在办 ≠ 在做；摘要/列表/看板/侧栏统一口径 ═══════════════
+
+test("T-50: 在办 = 待办+已接手+在做（带明细），在做仅数在做；摘要/列表/看板/侧栏不再混淆", async () => {
+  const ws = freshWs()
+  try {
+    // ① 对齐下游反馈的夹具：待办 3 + 在做 5（含 0 与明细），全部归本会话
+    const seeded = []
+    for (let i = 1; i <= 3; i++) seeded.push(task("t-10" + i, { status: "待办", owner: "s-1", createdBy: "s-1", title: "待办 " + i }))
+    for (let i = 1; i <= 5; i++) seeded.push(task("t-20" + i, { status: "在做", owner: "s-1", createdBy: "s-1", title: "在做 " + i }))
+    seedLedger(ws, seeded, 1)
+    const v = readTasksView(ws)
+    assert.equal(v.active.length, 8, "夹具前置：active 必须是 待办 3 + 在做 5 = 8")
+
+    const digestHead = renderTaskDigest(v).split("\n")[0]
+    assert.ok(digestHead.includes("待你决策 0·在办 8（待办 3·已接手 0·在做 5）·卡住 0·完成 0"),
+      "摘要首行必须统一口径并带明细（实际：" + digestHead + "）")
+    assert.ok(!digestHead.includes("在做 8"), "不得再把在办 8 写成在做 8：" + digestHead)
+
+    const list = renderTaskListText(v, { mode: "on", sessionId: "s-1" })
+    const listHead = list.split("\n")[0]
+    assert.ok(listHead.includes("在办 8（待办 3·已接手 0·在做 5）"), "task_list 首行必须同口径同明细：" + listHead)
+    assert.ok(!listHead.includes("在做 8"), "task_list 不得出现在做 8：" + listHead)
+    assert.ok(list.includes("\n在办（8）\n"), "task_list 分组名应为「在办（8）」\n" + list.slice(0, 320))
+
+    const payload = buildTasksBoardPayload({ ws, sessionId: "s-1", config: {}, drift: null })
+    const board = renderBoardText(payload)
+    assert.ok(board.includes("—— 本会话（共 8 条）——"), "scope 头必须标明总数（不是状态计数）：" + board.slice(0, 600))
+    assert.ok(board.includes("—— 在办 8（待办 3·已接手 0·在做 5） ——"), "看板分区必须写清在办及三分明细：" + board.slice(0, 800))
+    assert.ok(!board.includes("—— 任务（8）——") && !board.includes("—— 本会话（8）——"), "旧的模糊/混用标题不得残留")
+    assert.ok(board.includes("本会话共 8 条 · 待接手 0 条 · 已完成 0 条 · 整本账共 8 条"), "底部汇总口径同步：" + board.slice(-420))
+
+    const client = await renderClientBoard(payload, { sessionId: "s-1" })
+    for (const label of ["本会话（共 8 条）", "全部（共 8 条）", "待办（3）", "在做（5）", "在办 8（待办 3·已接手 0·在做 5）"]) {
+      assert.ok(client.text.includes(label), "侧栏必须显示 " + label + "：\n" + client.text.slice(0, 800))
+    }
+
+    // ② 第二夹具：加入 已接手 2 与一条「待办」决策项 ⇒ 决策只进待你决策；已接手归在办但不进「在做」
+    const seeded2 = []
+    for (let i = 1; i <= 3; i++) seeded2.push(task("t-11" + i, { status: "待办", owner: "s-2", createdBy: "s-2" }))
+    for (let i = 1; i <= 2; i++) seeded2.push(task("t-12" + i, { status: "已接手", owner: "s-2", createdBy: "s-2" }))
+    for (let i = 1; i <= 5; i++) seeded2.push(task("t-13" + i, { status: "在做", owner: "s-2", createdBy: "s-2" }))
+    seeded2.push(task("t-199", { kind: "decision", status: "待办", owner: "s-2", createdBy: "s-2", title: "待拍板的决策" }))
+    seedLedger(ws, seeded2, 2)
+    const v2 = readTasksView(ws)
+    const digest2 = renderTaskDigest(v2).split("\n")[0]
+    assert.ok(digest2.includes("待你决策 1·在办 10（待办 3·已接手 2·在做 5）·卡住 0·完成 0"),
+      "在办 = 3 待办 + 2 已接手 + 5 在做 = 10；决策项不计入在办；在做仍只数 5（实际：" + digest2 + "）")
+    assert.ok(!digest2.includes("在做 10") && !digest2.includes("在做 8"), "不得把 10 或 8 写成在做：" + digest2)
+    const list2 = renderTaskListText(v2, { mode: "on", sessionId: "s-2" }).split("\n")[0]
+    assert.ok(list2.includes("在办 10（待办 3·已接手 2·在做 5）"), "task_list 同明细：" + list2)
+  } finally { rmSync(ws, { recursive: true, force: true }) }
+})
+
+// ═══════════════ 腿部收口（29 条 = T-1…T-20 整 20 条 + T-4 拆 a/b 多出 1 条 = 21 + v3-1…v3-7 共 7 条 = 28 + T-50 口径回归 1 条 = 29；**T-19 未拆**；批 43 的 T-4c/T-4d/T-4e/T-4f 并入 T-4b/T-5，批 44 的 T-9d/T-9e/T-9h/T-9f/T-9g 并入 T-9，均不新增顶层 `test(`） ═══════════════

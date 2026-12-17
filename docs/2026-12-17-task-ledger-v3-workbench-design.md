@@ -4,7 +4,7 @@
 count-marks: 项|处|条|档|值|步|腿
 -->
 
-> **状态**：2026-12-17 需求口径与交互预览已获用户确认；本档已按 advisor 设计评审 #1–#11 修订（v3.1）并通过复评 PASS（#12 状态图已按迁移表订正）。**实施状态**：产品 v3（落盘 schema v2）代码与静态/stub 测试已落地；首轮交付分歧审计 D-01…D-12 修复后本机验收命令全绿（精确计数见修复轮交付报告），真机验收 t-48 于 2026-12-17 在用户重启 DSH 后通过：原生右栏单入口可见、八档筛选计数与点选后行数一致、手动建/改目标/分配/进度/备注/暂停继续往返、复制 Markdown 与导出 .md、重启后旧账本字段/事件/进度保留（详见台账 t-48 凭据）；better-sidebar 同装分支仍由 stub 矩阵覆盖。D7 的 manifest inject 前置核实结论见 §2 D7（未改 package.json inject，纯运行时探测）。2026-12-17 用户反馈补充：筛选 chips 显示计数（见 §6.2/§7）。
+> **状态**：2026-12-17 需求口径与交互预览已获用户确认；本档已按 advisor 设计评审 #1–#11 修订（v3.1）并通过复评 PASS（#12 状态图已按迁移表订正）。**实施状态**：产品 v3（落盘 schema v2）代码与静态/stub 测试已落地；首轮交付分歧审计 D-01…D-12 修复后本机验收命令全绿（精确计数见修复轮交付报告），真机验收 t-48 于 2026-12-17 在用户重启 DSH 后通过：原生右栏单入口可见、八档筛选计数与点选后行数一致、手动建/改目标/分配/进度/备注/暂停继续往返、复制 Markdown 与导出 .md、重启后旧账本字段/事件/进度保留（详见台账 t-48 凭据）；better-sidebar 同装分支仍由 stub 矩阵覆盖。D7 的 manifest inject 前置核实结论见 §2 D7（未改 package.json inject，纯运行时探测）。2026-12-17 用户反馈补充：筛选 chips 显示计数（见 §6.2/§7）。2026-12-17 下游反馈订正（t-50，0.43.45）：统一在办/在做口径并补状态明细（见 §10）。
 > **需求**：[2026-12-17-task-ledger-v3-workbench-requirements.md](2026-12-17-task-ledger-v3-workbench-requirements.md)
 > **基线**：v2.1 / 0.43.43（提交 f1b2d9d）；本档只改工作台账视角及必要的数据/工具/侧栏面，不重做注入接线、提醒与 dsh-lore。
 
@@ -436,4 +436,37 @@ stateDiagram-v2
 2. **工具/路由/报告**：FR-2 + `task-report.mjs` + `onCommitted` 扩展 + HTTP endpoints + 契约登记。
 3. **客户端与双挂载**：**前置实测门（#2）**：先在最低支持版核实 `deepseek-ai/dsh-client-ui-sidebar-right` 包存在性与 manifest 注入语义；若为硬依赖则按 D7 备选不写 manifest、改为纯运行时探测并回写本档；然后 FR-4（原生/better-sidebar 适配器 stub 测试先绿）→ 新面板（任务/时间脉络/报告、人工写操作、导出）→ 旧 UI 锁有意更新与真实渲染测试。
 4. **提示/文档/全量验收**：常驻指令、contract baseline、文档闸、全量测试；真机验收单登记（原生右栏真实出现、双挂载不重复、真实导出、重启后旧数据）。设计评审 PASS 后再派 `eng_coder`；实现阶段仍遵守工单审计与代码评审流程。
+
+## §10 后续订正（2026-12-17，t-50 / 0.43.45）：在办 ≠ 在做与状态明细
+
+### 10.1 背景、根因与证据
+
+- 2026-12-17 下游反馈 + 本仓只读复现：`mal-analyze-cli/.thincoder/tasks.json`（`rev=4366`，835 条；待办 3 / 已接手 0 / 在做 5 / 卡住 0 / 完成 827）上，`renderTaskDigest` 输出 `…待你决策 0·在做 8·卡住 0·完成 827`；`renderTaskListText` 输出 `…在办 8…`；`renderBoardText`（实际会话 id）输出 `—— 本会话（8）——` / `—— 任务（8）——`。
+- 根因：`renderTaskDigest` 直接拼 `active.length` 并标「在做」；`active` 是 `待办 + 已接手 + 在做` 的 work 混合桶。看板与列表标签/scope 头未说明口径。另：`view.counts.todo` 按全账本状态计数（含 `kind=decision` 的待办）；`view.counts.doing` = 在做 + 已接手合计；二者都不能作为 `active` 的三分明细。
+
+### D9 · 口径与单一派生（用户 2026-12-17 确认「按你建议」）
+
+- **口径**：在办 = 待办 + 已接手 + 在做（`kind=work` ∧ 未完成 ∧ 未卡住）；在做 = 仅 `status === "在做"`。`待你决策` 是独立桶（`kind=decision` 且未完成），不参与在办子项。scope 数（`mine`/`all`）是该范围内全部条目数，标题明确写「共 N 条」，不冒充在办。
+- **选定方案**：服务端 `lib/tasks.mjs` 新增并导出纯函数 `formatActiveBreakdown(tasks)`：遍历传入的 active 桶/行对象（必须带 `status`），分别计 `todo/claimed/doing`，`other = total - todo - claimed - doing`，输出 `在办 N（待办 a·已接手 b·在做 c[·其他 d]）`。摘要、`task_list` 首行直接传 active；看板文本的 `active` 分区传该分区行对象。客户端 `lib/client.js` 用同谓词过滤出 `scoped` 中 activeWork 后按同一格式生成侧栏明细行（浏览器 bundle 独立，保留一个小型同形 helper，由 T-50 锁两端输出一致）。
+- **被否决备选**：① 直接把摘要的「在做」改成「在办」不带明细——不能展示三分构成，下游仍难分辨；② 用 `counts.todo/doing` 或 `statusCounts` 拼明细——会把 decision 项计入待办，或把已接手混进在做；③ 把内部 `active` 字段/group key 改名为 doing/pending——破坏既有载荷、测试与 API 兼容；④ 拆成两个独立分区——需改区块顺序与 UI 结构，超出文案修复范围。
+
+### FR-6 · 修改点（读取/渲染层，零 schema/写门改动）
+
+- `lib/tasks.mjs`：新增 `formatActiveBreakdown`；`renderTaskDigest` 头部改为 `待你决策 D·<在办明细>·卡住 B·完成 C`。
+- `lib/tool-tasks.mjs`：`buildScopeView` 的 active 分区 title 由「任务」改为「在办」；`renderTaskListText` 首行用 `formatActiveBreakdown(v.active)`，分组名「任务」→「在办」；`renderBoardText` 对 `s.key === "active"` 的分区标题使用 `formatActiveBreakdown(s.tasks)`，scope 头改为 `本会话（共 N 条）` / `待接手（N 条）` / `全部（共 N 条）`，底部汇总带「共 N 条」。
+- `lib/client.js`：scope 按钮改为 `（共 N 条）`；任务视图筛选下新增 `tc-tasks-note` 明细行（`data-testid="active-summary"`）；八档 chips 的计数谓词保持既有设计（`待办` chip 仍按 `status === "待办"`，含 decision 项，不做改动）。
+- 不改：`tasks.json` schema/字段、写门、事件、`counts` 旧字段语义、HTTP 载荷结构、排序/筛选规则。旧任务视图中的目标卡、报告、时间脉络不受影响。
+
+### 10.2 防偏离与测试
+
+- `test/tasks.test.mjs` 新增顶层 `T-50`（29 条）：夹具一（待办 3 + 在做 5）断言摘要/列表/看板/侧栏出现 `在办 8（待办 3·已接手 0·在做 5）` 且不出现 `在做 8`，看板 scope 为 `本会话（共 8 条）`；夹具二（待办 3 + 已接手 2 + 在做 5 + 待办决策 1）断言 `待你决策 1·在办 10（待办 3·已接手 2·在做 5）`，证明决策不进在办、已接手不进在做。既有 T-17 的三区按钮文案锁随新 scope 标注更新。
+- 只用真实 `renderTaskDigest` / `renderTaskListText` / `renderBoardText` / `renderClientBoard` 输出断言；负控为「不得出现在做 8/在做 10」。下游台账只读探针复核输出与新口径一致。
+- 全量测试与三闸随发版批实跑；计数行、`docs/2026-09-17-scope-alignment-design.md` 绑定值同步更新。
+
+### 10.3 边界与风险
+
+- active 中出现未知状态：`other > 0` 时追加「其他 N」，保持分项和=总数；空数组/缺省 → `在办 0（待办 0·已接手 0·在做 0）`。
+- scope 头数字包含完成/决策/卡住是既有事实，用「共 N 条」显式区分；不把它误标为在办。
+- 决策项的 `status=待办/在做` 仍计入 chip「待办/在做」（既有筛选用例口径按原始 status）；摘要/看板的在办明细明确排除决策项，二者用途不同，已在 §10.1 记录，不视为回归。
+- `ledger.mode=off`：摘要不输出，侧栏仅显示关闭说明，不受本次修改影响。
 
