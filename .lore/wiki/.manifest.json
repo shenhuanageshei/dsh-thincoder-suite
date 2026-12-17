@@ -1,6 +1,6 @@
 {
-  "generated": "2026-12-16T16:23:12.418Z",
-  "current_code_sha": "705588a",
+  "generated": "2026-12-17T13:15:53.001Z",
+  "current_code_sha": "cdcaa3d",
   "axes": [
     {
       "id": "HOME",
@@ -11,13 +11,13 @@
           "axis": "",
           "title": "Home",
           "summary": "五屏讲清这个项目：是什么 / 业务图 / 整体架构 / 为什么这么设计 / 怎么达成",
-          "last_updated": "2026-12-16",
+          "last_updated": "2026-12-17",
           "path": "HOME.md",
           "stale": 0,
-          "code_sha": "705588a",
+          "code_sha": "cdcaa3d",
           "synthesized_from": {
-            "atoms": 536,
-            "commits": 536
+            "atoms": 537,
+            "commits": 537
           },
           "group": "",
           "paired_plan": "",
@@ -72,9 +72,9 @@
               "kind": "md"
             },
             {
-              "heading": "基础层（共 17 个模块 · 通常是可复用的底座）",
+              "heading": "基础层（共 19 个模块 · 通常是可复用的底座）",
               "number": null,
-              "title": "基础层（共 17 个模块 · 通常是可复用的底座）",
+              "title": "基础层（共 19 个模块 · 通常是可复用的底座）",
               "line": 47,
               "kind": "md"
             },
@@ -130,13 +130,13 @@
           "axis": "",
           "title": "Index",
           "summary": "table of contents",
-          "last_updated": "2026-12-16",
+          "last_updated": "2026-12-17",
           "path": "INDEX.md",
           "stale": 0,
-          "code_sha": "705588a",
+          "code_sha": "cdcaa3d",
           "synthesized_from": {
-            "atoms": 536,
-            "commits": 536
+            "atoms": 537,
+            "commits": 537
           },
           "group": "",
           "paired_plan": "",

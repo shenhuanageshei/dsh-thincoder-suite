@@ -1,12 +1,12 @@
 {
   "version": 5,
   "generated": {
-    "at": "2026-12-16T16:22:57.897Z",
-    "sha": "705588a",
+    "at": "2026-12-17T13:15:52.882Z",
+    "sha": "cdcaa3d",
     "extractor": "builtin-5",
     "cache": {
-      "hit": 0,
-      "miss": 47,
+      "hit": 49,
+      "miss": 0,
       "corrupt": false
     }
   },
@@ -3723,7 +3723,7 @@
       "sources": [
         "lib/client.js"
       ],
-      "loc": 3430,
+      "loc": 3664,
       "extracted": true,
       "language": "js",
       "symbols": [],
@@ -4647,7 +4647,7 @@
       "sources": [
         "lib/consult-ro-restrict.mjs"
       ],
-      "loc": 274,
+      "loc": 279,
       "extracted": true,
       "language": "js",
       "symbols": [
@@ -5756,7 +5756,7 @@
       "sources": [
         "lib/contract-baseline.mjs"
       ],
-      "loc": 1084,
+      "loc": 1089,
       "extracted": true,
       "language": "js",
       "symbols": [
@@ -8358,7 +8358,7 @@
       "sources": [
         "lib/index.mjs"
       ],
-      "loc": 3133,
+      "loc": 3199,
       "extracted": true,
       "language": "js",
       "symbols": [
@@ -9616,8 +9616,20 @@
         },
         {
           "from": "lib/tool-tasks.mjs",
+          "specifier": "buildTaskActionRoute",
+          "localName": "buildTaskActionRoute",
+          "kind": "named"
+        },
+        {
+          "from": "lib/tool-tasks.mjs",
           "specifier": "buildTaskClaimResult",
           "localName": "buildTaskClaimResult",
+          "kind": "named"
+        },
+        {
+          "from": "lib/tool-tasks.mjs",
+          "specifier": "buildTaskReportRoute",
+          "localName": "buildTaskReportRoute",
           "kind": "named"
         },
         {
@@ -9665,6 +9677,11 @@
           "kind": "call"
         },
         {
+          "name": "buildTaskActionRoute",
+          "localName": "buildTaskActionRoute",
+          "kind": "call"
+        },
+        {
           "name": "buildTaskClaimResult",
           "localName": "buildTaskClaimResult",
           "kind": "call"
@@ -9672,6 +9689,11 @@
         {
           "name": "buildTaskDirective",
           "localName": "buildTaskDirective",
+          "kind": "call"
+        },
+        {
+          "name": "buildTaskReportRoute",
+          "localName": "buildTaskReportRoute",
           "kind": "call"
         },
         {
@@ -11231,9 +11253,10 @@
         "lib/tool-tasks.mjs"
       ],
       "external": [],
-      "entryScore": 1,
+      "entryScore": 2,
       "reasons": [
-        "一层深"
+        "一层深",
+        "扇入后 25%"
       ]
     },
     {
@@ -11673,7 +11696,7 @@
       "sources": [
         "lib/runtime-injection.mjs"
       ],
-      "loc": 78,
+      "loc": 79,
       "extracted": true,
       "language": "js",
       "symbols": [
@@ -12939,6 +12962,125 @@
       ]
     },
     {
+      "id": "lib/task-progress.mjs",
+      "sources": [
+        "lib/task-progress.mjs"
+      ],
+      "loc": 228,
+      "extracted": true,
+      "language": "js",
+      "symbols": [
+        {
+          "name": "effectiveMsOf",
+          "kind": "function"
+        },
+        {
+          "name": "foldWorkSessions",
+          "kind": "function"
+        },
+        {
+          "name": "goalWallSpanMs",
+          "kind": "function"
+        },
+        {
+          "name": "leafRatio",
+          "kind": "function"
+        },
+        {
+          "name": "nowMsOf",
+          "kind": "function"
+        },
+        {
+          "name": "progressOf",
+          "kind": "function"
+        },
+        {
+          "name": "rollupGoalProgress",
+          "kind": "function"
+        },
+        {
+          "name": "rollupTaskProgress",
+          "kind": "function"
+        },
+        {
+          "name": "toMs",
+          "kind": "function"
+        },
+        {
+          "name": "wallMsOf",
+          "kind": "function"
+        },
+        {
+          "name": "weightOf",
+          "kind": "function"
+        }
+      ],
+      "exports": [
+        "effectiveMsOf",
+        "foldWorkSessions",
+        "goalWallSpanMs",
+        "leafRatio",
+        "rollupGoalProgress",
+        "rollupTaskProgress",
+        "toMs",
+        "wallMsOf"
+      ],
+      "defaultExport": null,
+      "imports": [],
+      "calls": [
+        {
+          "name": "foldWorkSessions",
+          "localName": "foldWorkSessions",
+          "kind": "call"
+        },
+        {
+          "name": "leafRatio",
+          "localName": "leafRatio",
+          "kind": "call"
+        },
+        {
+          "name": "nowMsOf",
+          "localName": "nowMsOf",
+          "kind": "call"
+        },
+        {
+          "name": "progressOf",
+          "localName": "progressOf",
+          "kind": "call"
+        },
+        {
+          "name": "rollupTaskProgress",
+          "localName": "rollupTaskProgress",
+          "kind": "call"
+        },
+        {
+          "name": "toMs",
+          "localName": "toMs",
+          "kind": "call"
+        },
+        {
+          "name": "weightOf",
+          "localName": "weightOf",
+          "kind": "call"
+        }
+      ],
+      "layer": 2,
+      "layerName": "基础层",
+      "depth": 2,
+      "fanIn": 2,
+      "fanOut": 0,
+      "upstream": [
+        "lib/task-report.mjs",
+        "lib/tasks.mjs"
+      ],
+      "downstream": [],
+      "external": [],
+      "entryScore": 1,
+      "reasons": [
+        "一层深"
+      ]
+    },
+    {
       "id": "lib/task-reminder.mjs",
       "sources": [
         "lib/task-reminder.mjs"
@@ -12999,11 +13141,147 @@
       ]
     },
     {
+      "id": "lib/task-report.mjs",
+      "sources": [
+        "lib/task-report.mjs"
+      ],
+      "loc": 438,
+      "extracted": true,
+      "language": "js",
+      "symbols": [
+        {
+          "name": "buildTaskReport",
+          "kind": "function"
+        },
+        {
+          "name": "dateKey",
+          "kind": "const"
+        },
+        {
+          "name": "formatDuration",
+          "kind": "function"
+        },
+        {
+          "name": "goalPeriodProgressText",
+          "kind": "function"
+        },
+        {
+          "name": "pad2",
+          "kind": "const"
+        },
+        {
+          "name": "parseLocalDate",
+          "kind": "function"
+        },
+        {
+          "name": "pctText",
+          "kind": "function"
+        },
+        {
+          "name": "renderReportMarkdown",
+          "kind": "function"
+        },
+        {
+          "name": "reportRange",
+          "kind": "function"
+        }
+      ],
+      "exports": [
+        "buildTaskReport",
+        "formatDuration",
+        "renderReportMarkdown",
+        "reportRange"
+      ],
+      "defaultExport": null,
+      "imports": [
+        {
+          "from": "lib/task-progress.mjs",
+          "specifier": "foldWorkSessions",
+          "localName": "foldWorkSessions",
+          "kind": "named"
+        },
+        {
+          "from": "lib/task-progress.mjs",
+          "specifier": "toMs",
+          "localName": "toMs",
+          "kind": "named"
+        }
+      ],
+      "calls": [
+        {
+          "name": "dateKey",
+          "localName": "dateKey",
+          "kind": "call"
+        },
+        {
+          "name": "foldWorkSessions",
+          "localName": "foldWorkSessions",
+          "kind": "call"
+        },
+        {
+          "name": "formatDuration",
+          "localName": "formatDuration",
+          "kind": "call"
+        },
+        {
+          "name": "goalPeriodProgressText",
+          "localName": "goalPeriodProgressText",
+          "kind": "call"
+        },
+        {
+          "name": "pad2",
+          "localName": "pad2",
+          "kind": "call"
+        },
+        {
+          "name": "parseLocalDate",
+          "localName": "parseLocalDate",
+          "kind": "call"
+        },
+        {
+          "name": "pctText",
+          "localName": "pctText",
+          "kind": "call"
+        },
+        {
+          "name": "renderReportMarkdown",
+          "localName": "renderReportMarkdown",
+          "kind": "call"
+        },
+        {
+          "name": "reportRange",
+          "localName": "reportRange",
+          "kind": "call"
+        },
+        {
+          "name": "toMs",
+          "localName": "toMs",
+          "kind": "call"
+        }
+      ],
+      "layer": 2,
+      "layerName": "基础层",
+      "depth": 2,
+      "fanIn": 1,
+      "fanOut": 1,
+      "upstream": [
+        "lib/tool-tasks.mjs"
+      ],
+      "downstream": [
+        "lib/task-progress.mjs"
+      ],
+      "external": [],
+      "entryScore": 1,
+      "reasons": [
+        "一层深"
+      ]
+    },
+    {
       "id": "lib/tasks.mjs",
       "sources": [
         "lib/tasks.mjs"
       ],
-      "loc": 1033,
+      "loc": 1549,
       "extracted": true,
       "language": "js",
       "symbols": [
@@ -13041,6 +13319,22 @@
         },
         {
           "name": "DIGEST_TOP_N",
+          "kind": "const"
+        },
+        {
+          "name": "EVENT_NOTE_MAX_CHARS",
+          "kind": "const"
+        },
+        {
+          "name": "EVENT_TYPES",
+          "kind": "const"
+        },
+        {
+          "name": "GOAL_SOURCES",
+          "kind": "const"
+        },
+        {
+          "name": "GOAL_STATUSES",
           "kind": "const"
         },
         {
@@ -13092,6 +13386,18 @@
           "kind": "const"
         },
         {
+          "name": "appendedEvents",
+          "kind": "function"
+        },
+        {
+          "name": "applyGoalCreate",
+          "kind": "function"
+        },
+        {
+          "name": "applyGoalUpdate",
+          "kind": "function"
+        },
+        {
           "name": "applyTaskClaim",
           "kind": "function"
         },
@@ -13108,6 +13414,30 @@
           "kind": "function"
         },
         {
+          "name": "applyTaskWork",
+          "kind": "function"
+        },
+        {
+          "name": "checkNote",
+          "kind": "function"
+        },
+        {
+          "name": "checkProgress",
+          "kind": "function"
+        },
+        {
+          "name": "checkWeight",
+          "kind": "function"
+        },
+        {
+          "name": "clockOf",
+          "kind": "function"
+        },
+        {
+          "name": "clockRollbackReject",
+          "kind": "function"
+        },
+        {
           "name": "commit",
           "kind": "function"
         },
@@ -13120,6 +13450,14 @@
           "kind": "function"
         },
         {
+          "name": "deriveGoalView",
+          "kind": "function"
+        },
+        {
+          "name": "deriveTaskView",
+          "kind": "function"
+        },
+        {
           "name": "detectSecretShape",
           "kind": "function"
         },
@@ -13129,6 +13467,10 @@
         },
         {
           "name": "firstSecretHit",
+          "kind": "function"
+        },
+        {
+          "name": "goalNumber",
           "kind": "function"
         },
         {
@@ -13172,11 +13514,31 @@
           "kind": "function"
         },
         {
-          "name": "normalizeTask",
+          "name": "maxEventNumber",
           "kind": "function"
         },
         {
-          "name": "nowIso",
+          "name": "nextFileOf",
+          "kind": "function"
+        },
+        {
+          "name": "nextWorkId",
+          "kind": "function"
+        },
+        {
+          "name": "normalizeEvent",
+          "kind": "function"
+        },
+        {
+          "name": "normalizeGoal",
+          "kind": "function"
+        },
+        {
+          "name": "normalizeProgress",
+          "kind": "function"
+        },
+        {
+          "name": "normalizeTask",
           "kind": "function"
         },
         {
@@ -13238,6 +13600,10 @@
         {
           "name": "workspaceRootOf",
           "kind": "function"
+        },
+        {
+          "name": "wouldCycle",
+          "kind": "function"
         }
       ],
       "exports": [
@@ -13250,6 +13616,10 @@
         "DIGEST_HEAD",
         "DIGEST_MAX_CHARS",
         "DIGEST_TOP_N",
+        "EVENT_NOTE_MAX_CHARS",
+        "EVENT_TYPES",
+        "GOAL_SOURCES",
+        "GOAL_STATUSES",
         "LEDGER_FILE",
         "LEDGER_MODES",
         "LEDGER_SCHEMA_VERSION",
@@ -13260,10 +13630,15 @@
         "TASK_KINDS",
         "TASK_STATUSES",
         "UPDATABLE_FIELDS",
+        "applyGoalCreate",
+        "applyGoalUpdate",
         "applyTaskClaim",
         "applyTaskCreate",
         "applyTaskTransition",
         "applyTaskUpdate",
+        "applyTaskWork",
+        "deriveGoalView",
+        "deriveTaskView",
         "detectSecretShape",
         "emptyLedger",
         "isClaimableBy",
@@ -13292,12 +13667,84 @@
           "specifier": "writeFileAtomic",
           "localName": "writeFileAtomic",
           "kind": "named"
+        },
+        {
+          "from": "lib/task-progress.mjs",
+          "specifier": "effectiveMsOf",
+          "localName": "effectiveMsOf",
+          "kind": "named"
+        },
+        {
+          "from": "lib/task-progress.mjs",
+          "specifier": "foldWorkSessions",
+          "localName": "foldWorkSessions",
+          "kind": "named"
+        },
+        {
+          "from": "lib/task-progress.mjs",
+          "specifier": "goalWallSpanMs",
+          "localName": "goalWallSpanMs",
+          "kind": "named"
+        },
+        {
+          "from": "lib/task-progress.mjs",
+          "specifier": "rollupGoalProgress",
+          "localName": "rollupGoalProgress",
+          "kind": "named"
+        },
+        {
+          "from": "lib/task-progress.mjs",
+          "specifier": "rollupTaskProgress",
+          "localName": "rollupTaskProgress",
+          "kind": "named"
+        },
+        {
+          "from": "lib/task-progress.mjs",
+          "specifier": "toMs",
+          "localName": "toMs",
+          "kind": "named"
+        },
+        {
+          "from": "lib/task-progress.mjs",
+          "specifier": "wallMsOf",
+          "localName": "wallMsOf",
+          "kind": "named"
         }
       ],
       "calls": [
         {
           "name": "STATUS_TAG",
           "localName": "STATUS_TAG",
+          "kind": "call"
+        },
+        {
+          "name": "appendedEvents",
+          "localName": "appendedEvents",
+          "kind": "call"
+        },
+        {
+          "name": "checkNote",
+          "localName": "checkNote",
+          "kind": "call"
+        },
+        {
+          "name": "checkProgress",
+          "localName": "checkProgress",
+          "kind": "call"
+        },
+        {
+          "name": "checkWeight",
+          "localName": "checkWeight",
+          "kind": "call"
+        },
+        {
+          "name": "clockOf",
+          "localName": "clockOf",
+          "kind": "call"
+        },
+        {
+          "name": "clockRollbackReject",
+          "localName": "clockRollbackReject",
           "kind": "call"
         },
         {
@@ -13311,8 +13758,23 @@
           "kind": "call"
         },
         {
+          "name": "deriveGoalView",
+          "localName": "deriveGoalView",
+          "kind": "call"
+        },
+        {
+          "name": "deriveTaskView",
+          "localName": "deriveTaskView",
+          "kind": "call"
+        },
+        {
           "name": "detectSecretShape",
           "localName": "detectSecretShape",
+          "kind": "call"
+        },
+        {
+          "name": "effectiveMsOf",
+          "localName": "effectiveMsOf",
           "kind": "call"
         },
         {
@@ -13323,6 +13785,21 @@
         {
           "name": "firstSecretHit",
           "localName": "firstSecretHit",
+          "kind": "call"
+        },
+        {
+          "name": "foldWorkSessions",
+          "localName": "foldWorkSessions",
+          "kind": "call"
+        },
+        {
+          "name": "goalNumber",
+          "localName": "goalNumber",
+          "kind": "call"
+        },
+        {
+          "name": "goalWallSpanMs",
+          "localName": "goalWallSpanMs",
           "kind": "call"
         },
         {
@@ -13361,13 +13838,38 @@
           "kind": "call"
         },
         {
-          "name": "normalizeTask",
-          "localName": "normalizeTask",
+          "name": "maxEventNumber",
+          "localName": "maxEventNumber",
           "kind": "call"
         },
         {
-          "name": "nowIso",
-          "localName": "nowIso",
+          "name": "nextFileOf",
+          "localName": "nextFileOf",
+          "kind": "call"
+        },
+        {
+          "name": "nextWorkId",
+          "localName": "nextWorkId",
+          "kind": "call"
+        },
+        {
+          "name": "normalizeEvent",
+          "localName": "normalizeEvent",
+          "kind": "call"
+        },
+        {
+          "name": "normalizeGoal",
+          "localName": "normalizeGoal",
+          "kind": "call"
+        },
+        {
+          "name": "normalizeProgress",
+          "localName": "normalizeProgress",
+          "kind": "call"
+        },
+        {
+          "name": "normalizeTask",
+          "localName": "normalizeTask",
           "kind": "call"
         },
         {
@@ -13406,6 +13908,16 @@
           "kind": "call"
         },
         {
+          "name": "rollupGoalProgress",
+          "localName": "rollupGoalProgress",
+          "kind": "call"
+        },
+        {
+          "name": "rollupTaskProgress",
+          "localName": "rollupTaskProgress",
+          "kind": "call"
+        },
+        {
           "name": "serializeLedger",
           "localName": "serializeLedger",
           "kind": "call"
@@ -13421,8 +13933,23 @@
           "kind": "call"
         },
         {
+          "name": "toMs",
+          "localName": "toMs",
+          "kind": "call"
+        },
+        {
+          "name": "wallMsOf",
+          "localName": "wallMsOf",
+          "kind": "call"
+        },
+        {
           "name": "workspaceRootOf",
           "localName": "workspaceRootOf",
+          "kind": "call"
+        },
+        {
+          "name": "wouldCycle",
+          "localName": "wouldCycle",
           "kind": "call"
         },
         {
@@ -13435,7 +13962,7 @@
       "layerName": "编排层",
       "depth": 1,
       "fanIn": 6,
-      "fanOut": 1,
+      "fanOut": 2,
       "upstream": [
         "lib/eng.mjs",
         "lib/index.mjs",
@@ -13445,7 +13972,8 @@
         "lib/tool-tasks.mjs"
       ],
       "downstream": [
-        "lib/dsh-home.mjs"
+        "lib/dsh-home.mjs",
+        "lib/task-progress.mjs"
       ],
       "external": [
         "crypto",
@@ -13575,7 +14103,7 @@
       "sources": [
         "lib/tool-tasks.mjs"
       ],
-      "loc": 854,
+      "loc": 1151,
       "extracted": true,
       "language": "js",
       "symbols": [
@@ -13593,6 +14121,10 @@
         },
         {
           "name": "SOFT_GUIDANCE",
+          "kind": "const"
+        },
+        {
+          "name": "TASK_ACTION_SET",
           "kind": "const"
         },
         {
@@ -13616,11 +14148,19 @@
           "kind": "function"
         },
         {
+          "name": "buildTaskActionRoute",
+          "kind": "function"
+        },
+        {
           "name": "buildTaskClaimResult",
           "kind": "function"
         },
         {
           "name": "buildTaskClickPayload",
+          "kind": "function"
+        },
+        {
+          "name": "buildTaskReportRoute",
           "kind": "function"
         },
         {
@@ -13645,6 +14185,14 @@
         },
         {
           "name": "makeTaskTools",
+          "kind": "function"
+        },
+        {
+          "name": "malformedReportOf",
+          "kind": "function"
+        },
+        {
+          "name": "parseEventLimit",
           "kind": "function"
         },
         {
@@ -13705,12 +14253,15 @@
         "ENG_PLACEHOLDER_CHECK",
         "ENG_SKELETON_TITLE",
         "SOFT_GUIDANCE",
+        "TASK_ACTION_SET",
         "TASK_TOOL_NAMES",
         "boardRowOf",
         "buildCopyAllPrompt",
         "buildCopyPrompt",
+        "buildTaskActionRoute",
         "buildTaskClaimResult",
         "buildTaskClickPayload",
+        "buildTaskReportRoute",
         "buildTasksBoardPayload",
         "engGatePlaceholderText",
         "engGateReadFailedText",
@@ -13727,6 +14278,18 @@
       ],
       "defaultExport": null,
       "imports": [
+        {
+          "from": "lib/task-report.mjs",
+          "specifier": "buildTaskReport",
+          "localName": "buildTaskReport",
+          "kind": "named"
+        },
+        {
+          "from": "lib/task-report.mjs",
+          "specifier": "formatDuration",
+          "localName": "formatDuration",
+          "kind": "named"
+        },
         {
           "from": "lib/tasks.mjs",
           "specifier": "BOARD_SCOPES",
@@ -13759,6 +14322,18 @@
         },
         {
           "from": "lib/tasks.mjs",
+          "specifier": "applyGoalCreate",
+          "localName": "applyGoalCreate",
+          "kind": "named"
+        },
+        {
+          "from": "lib/tasks.mjs",
+          "specifier": "applyGoalUpdate",
+          "localName": "applyGoalUpdate",
+          "kind": "named"
+        },
+        {
+          "from": "lib/tasks.mjs",
           "specifier": "applyTaskClaim",
           "localName": "applyTaskClaim",
           "kind": "named"
@@ -13779,6 +14354,12 @@
           "from": "lib/tasks.mjs",
           "specifier": "applyTaskUpdate",
           "localName": "applyTaskUpdate",
+          "kind": "named"
+        },
+        {
+          "from": "lib/tasks.mjs",
+          "specifier": "applyTaskWork",
+          "localName": "applyTaskWork",
           "kind": "named"
         },
         {
@@ -13832,6 +14413,16 @@
       ],
       "calls": [
         {
+          "name": "applyGoalCreate",
+          "localName": "applyGoalCreate",
+          "kind": "call"
+        },
+        {
+          "name": "applyGoalUpdate",
+          "localName": "applyGoalUpdate",
+          "kind": "call"
+        },
+        {
           "name": "applyTaskClaim",
           "localName": "applyTaskClaim",
           "kind": "call"
@@ -13852,6 +14443,16 @@
           "kind": "call"
         },
         {
+          "name": "applyTaskWork",
+          "localName": "applyTaskWork",
+          "kind": "call"
+        },
+        {
+          "name": "boardRowOf",
+          "localName": "boardRowOf",
+          "kind": "call"
+        },
+        {
           "name": "buildCopyAllPrompt",
           "localName": "buildCopyAllPrompt",
           "kind": "call"
@@ -13867,8 +14468,18 @@
           "kind": "call"
         },
         {
+          "name": "buildTaskReport",
+          "localName": "buildTaskReport",
+          "kind": "call"
+        },
+        {
           "name": "buildTasksBoardPayload",
           "localName": "buildTasksBoardPayload",
+          "kind": "call"
+        },
+        {
+          "name": "formatDuration",
+          "localName": "formatDuration",
           "kind": "call"
         },
         {
@@ -13882,6 +14493,11 @@
           "kind": "call"
         },
         {
+          "name": "malformedReportOf",
+          "localName": "malformedReportOf",
+          "kind": "call"
+        },
+        {
           "name": "ownerOf",
           "localName": "ownerOf",
           "kind": "call"
@@ -13889,6 +14505,11 @@
         {
           "name": "parseChecklistDoc",
           "localName": "parseChecklistDoc",
+          "kind": "call"
+        },
+        {
+          "name": "parseEventLimit",
+          "localName": "parseEventLimit",
           "kind": "call"
         },
         {
@@ -13961,7 +14582,7 @@
       "layerName": "编排层",
       "depth": 1,
       "fanIn": 4,
-      "fanOut": 1,
+      "fanOut": 2,
       "upstream": [
         "lib/eng.mjs",
         "lib/index.mjs",
@@ -13969,6 +14590,7 @@
         "lib/task-commands.mjs"
       ],
       "downstream": [
+        "lib/task-report.mjs",
         "lib/tasks.mjs"
       ],
       "external": [
@@ -15569,8 +16191,24 @@
       ]
     },
     {
+      "from": "lib/task-report.mjs",
+      "to": "lib/task-progress.mjs",
+      "kind": "import",
+      "evidence": [
+        "import @ lib/task-report.mjs"
+      ]
+    },
+    {
       "from": "lib/tasks.mjs",
       "to": "lib/dsh-home.mjs",
+      "kind": "import",
+      "evidence": [
+        "import @ lib/tasks.mjs"
+      ]
+    },
+    {
+      "from": "lib/tasks.mjs",
+      "to": "lib/task-progress.mjs",
       "kind": "import",
       "evidence": [
         "import @ lib/tasks.mjs"
@@ -15590,6 +16228,14 @@
       "kind": "import",
       "evidence": [
         "import @ lib/token-store.mjs"
+      ]
+    },
+    {
+      "from": "lib/tool-tasks.mjs",
+      "to": "lib/task-report.mjs",
+      "kind": "import",
+      "evidence": [
+        "import @ lib/tool-tasks.mjs"
       ]
     },
     {
@@ -15734,6 +16380,14 @@
       ]
     },
     {
+      "module": "lib/planning-card.mjs",
+      "score": 2,
+      "reasons": [
+        "一层深",
+        "扇入后 25%"
+      ]
+    },
+    {
       "module": "scripts/release.mjs",
       "score": 2,
       "reasons": [
@@ -15841,13 +16495,6 @@
       ]
     },
     {
-      "module": "lib/planning-card.mjs",
-      "score": 1,
-      "reasons": [
-        "一层深"
-      ]
-    },
-    {
       "module": "lib/preset-readonly-guard.mjs",
       "score": 1,
       "reasons": [
@@ -15939,7 +16586,21 @@
       ]
     },
     {
+      "module": "lib/task-progress.mjs",
+      "score": 1,
+      "reasons": [
+        "一层深"
+      ]
+    },
+    {
       "module": "lib/task-reminder.mjs",
+      "score": 1,
+      "reasons": [
+        "一层深"
+      ]
+    },
+    {
+      "module": "lib/task-report.mjs",
       "score": 1,
       "reasons": [
         "一层深"

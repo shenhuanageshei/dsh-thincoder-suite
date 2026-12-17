@@ -1,15 +1,15 @@
 ---
 title: Home
 summary: 五屏讲清这个项目：是什么 / 业务图 / 整体架构 / 为什么这么设计 / 怎么达成
-last_updated: 2026-12-16
-code_sha: 705588a
-atoms: 536
-commits: 536
+last_updated: 2026-12-17
+code_sha: cdcaa3d
+atoms: 537
+commits: 537
 ---
 
 # @dsh-external/dsh-thincoder-suite
 
-> **首页介绍已过期**（变了：missing） —— 跑 `lore home` 或点页面上的「现在刷新」。
+> **首页介绍已过期**（变了：readme / version / modules） —— 跑 `lore home` 或点页面上的「现在刷新」。
 
 ## 1 这是什么
 
@@ -53,7 +53,7 @@ AI 段未生成（跑 `lore home` 生成）。
 - [[lib/tasks.mjs]] · 扇入 `6`
 - [[lib/advisor.mjs]] · 扇入 `5`
 
-### 基础层（共 17 个模块 · 通常是可复用的底座）
+### 基础层（共 19 个模块 · 通常是可复用的底座）
 
 - [[lib/dsh-home.mjs]] · 扇入 `8`
 - [[lib/effort-resolve.mjs]] · 扇入 `5`
@@ -91,13 +91,13 @@ AI 段未生成（跑 `lore home` 生成）。
 
 ### 统计数字
 
-- 页面 `47`
-- 模块 `47`
+- 页面 `49`
+- 模块 `49`
 - 路线步数 `15`
 - 术语 `0`
 
 <!-- LORE_HOME_STATUS:START -->
 ## 状态
 
-- 代码版本 `705588a` · 最后更新 `2026-12-16` · 模块 `47` · 依赖边 `121`
+- 代码版本 `cdcaa3d` · 最后更新 `2026-12-17` · 模块 `49` · 依赖边 `124`
 <!-- LORE_HOME_STATUS:END -->

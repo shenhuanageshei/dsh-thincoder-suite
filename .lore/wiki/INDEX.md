@@ -1,10 +1,10 @@
 ---
 title: Index
 summary: table of contents
-last_updated: 2026-12-16
-code_sha: 705588a
-atoms: 536
-commits: 536
+last_updated: 2026-12-17
+code_sha: cdcaa3d
+atoms: 537
+commits: 537
 ---
 # lore wiki — index
 
@@ -49,7 +49,9 @@ commits: 536
 - [[lib/subagent-dispatch.mjs]]
 - [[lib/system-proxy.mjs]]
 - [[lib/task-commands.mjs]]
+- [[lib/task-progress.mjs]]
 - [[lib/task-reminder.mjs]]
+- [[lib/task-report.mjs]]
 - [[lib/tasks.mjs]]
 - [[lib/token-store.mjs]]
 - [[lib/tool-tasks.mjs]]

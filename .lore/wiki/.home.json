@@ -74,8 +74,10 @@
   "fallback": true,
   "stale": true,
   "staleReason": [
-    "missing"
+    "readme",
+    "version",
+    "modules"
   ],
   "generatedAt": null,
-  "checkedAt": "2026-12-16T16:23:12.418Z"
+  "checkedAt": "2026-12-17T13:15:53.001Z"
 }
