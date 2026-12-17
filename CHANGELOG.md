@@ -2,8 +2,30 @@
 
 本插件遵循语义化版本。完整设计文档见 [`docs/`](./docs/)，工程方法论见 [METHODOLOGY.md](./METHODOLOGY.md)。
 
-**【计数行】**：`node --test` **933/933**（**基线 932 + 本批 1**）——本批为下游反馈口径订正（t-50）：统一「在办 = 待办 + 已接手 + 在做、在做 = 仅在做」并在摘要/列表/看板/侧栏显示明细；全量 `node --test` 933/933 实测 exit 0；Windows 工作树另有既存 CRLF 豁免。
+**【计数行】**：`node --test` **935/935**（**基线 933 + 本批 2**）——本批为会话目标⇄工作台账目标自动桥接（t-51）：create_goal 成功自动建关联台账目标（幂等/fail-open）+ 台账目标只读投影到防漂移注入与侧栏底部；全量 `node --test` 935/935 实测 exit 0；Windows 工作树另有既存 CRLF 豁免。
 
+## [0.43.45] — 2026-12-17 · 会话目标 ⇄ 工作台账目标自动桥接（t-51）
+
+> **一句话（人话）**：以前用 `create_goal` 建了会话目标，工作台账里还得再喊一次 `goal_add`；反过来在台账里建了目标，防漂移区和侧栏底部还写「无活跃目标」。现在两件事自动衔接：会话目标成功即自动生成关联台账目标；台账目标自动只读投影到防漂移注入与侧栏底部，并明确分清「会话执行目标」和「工作台账目标」。
+
+**问题与根因**
+
+- 下游 `server-line-1130` 截图/用户观察（2026-12-17）：会话先用 `create_goal` 建执行目标，防漂移区有了但工作台账 `goals[]` 仍空；用户提醒后才 `goal_add` 建 g-1 并挂 8 条任务。
+- 根因：会话目标是宿主 goal 服务（由 `create_goal`/`update_goal` 写，DSH Timeline 与 `renderAntiDriftLine` 都读它），工作台账目标是 `.thincoder/tasks.json` 的 `goals[]`（`goal_add`/人工表单写）；两套存储各自唯一、互不接线。`renderTaskDigest`/侧栏 `DriftBlock` 也只读各自那份。
+
+**实现（只做自动投影与自动关联，不硬合并）**
+
+- **`create_goal` → 自动建关联台账目标（fail-open）**：`lib/index.mjs` 的在既有 `tools/post-execute` 中，`create_goal` 成功并取到 goal id 后先捕获待绑判据、`promotePending`，再调 `lib/tasks.mjs` 的 `ensureLedgerGoalForSessionGoal`（仅 `ledger.mode !== off`、有绝对 cwd）：标题取 objective（≤200），说明优先『会话目标的完成判据：<check>』（≤500）；`source=agent`、`createdBy=sessionId`；关联键 `sessionGoalId` + `sessionId` 写入台账 goal；同对幂等不重复；rev 冲突重读重试一次；check 疑似凭据时退化为固定说明重试；任何失败只 warn、不改变 `create_goal` 结果。
+- **台账目标 → 自动只读投影**：`lib/tasks.mjs` 新增 `renderLedgerGoalsLine(view)`（只列 `进行中` 目标，按 updatedAt 降序最多 2 个，标题 40、整行 220；每个带 `在办 N（待办 a·已接手 b·在做 c）`，只算挂靠该目标的 work 在办项）；`lib/anti-drift.mjs` 的 `renderAntiDriftLine` 增加可选 `ledgerGoalLine`（旧调用输出逐字不变；无宿主目标但台账有目标时占位写「（无会话执行目标）」并保留台账投影与审计句；512 截断次序最后才缩短/放弃投影）；`lib/index.mjs` 的唯一 `systemPrompt.context` 先读同一份 `readTasksView(ws)` 再生成投影，仍不开新通道。
+- **侧栏底部**：`lib/client.js` 的 `DriftBlock` 改为『防漂移状态区 · 会话执行目标：… ｜ 工作台账目标：… · 欠账：… · 推回 N』；新增 `ledgerGoalBrief`（同样最多 2 个进行中目标、标题 ≤40，空则『无进行中目标』）；展开行列明『会话执行目标 / 判据 / 工作台账目标 / 欠账』；读 `data.goals`，零新增请求/写盘。
+- **工具描述**：`goal_add` 明确『只写工作台账目标；不创建/修改 DSH 会话执行目标；create_goal 成功后会自动建关联台账目标』。
+- **数据兼容**：`goals[]` 仅增可选成对字段 `sessionGoalId`/`sessionId`；旧台账缺失不补 null、不改写；`applyGoalCreate` 对关联对做校验与幂等（命中返回 existing，不写盘/不加事件）；`applyGoalUpdate` 保留字段；schema version 仍 2；不读/写 Timeline 私有数据。
+- **非目标（本批未做）**：不合并存储、不做双向镜像、不自动把旧任务挂到新目标、不自动完成/归档台账目标、不从台账目标自动启动自动续跑；侧栏『设为会话执行目标』按钮、会话目标 update/complete 回写台账状态留后续。
+
+**测试与复核**
+
+- `test/tasks.test.mjs` 新增顶层 **T-51a**（自动关联：字段/check 说明/幂等不涨 rev/不同宿主 id 与不同会话隔离/缺 title 零写；真实 `applyPlugin` 的 `tools/post-execute` 成功自动同步、isError 不同步、`ledger.mode=off` 不同步不抛）与 **T-51b**（真实 v2 台账 3 待办+5 在做挂 g-1、g-2 已归档、未归属待办不计入：`renderLedgerGoalsLine` 精确输出、`renderAntiDriftLine` 无宿主目标占位/投影/审计句、`applyPlugin` 注入含投影且摘要仍在、`renderClientBoard` 侧栏分列且不含已归档）⇒ 本档顶层 29 → 31。
+- 全量 `npm test` **935/935**、文档三闸 **41/41**（均实测）；新增需求/设计两档 `docs/2026-12-17-session-ledger-goal-bridge-*.md` 已登记 `docs/README.md`；`docs/test-lifecycle.md` 与 `docs/2026-09-17-scope-alignment-design.md` 绑定值同批更新。
 ## [0.43.45] — 2026-12-17 · 修复：统一「在办 / 在做」口径与状态明细（下游反馈 t-50）
 
 > **一句话（人话）**：下游台账只有 5 条正在做、3 条还没开始，摘要却写成「在做 8」；现在「在办」与「在做」彻底分开，所有输出面都显示同一份三分明细，不再靠读者猜口径。

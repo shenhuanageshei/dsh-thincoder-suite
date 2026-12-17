@@ -101,7 +101,9 @@ import {
   TASK_STATUSES, UPDATABLE_FIELDS, applyGoalCreate, applyGoalUpdate, applyTaskClaim, applyTaskCreate, applyTaskTransition, applyTaskUpdate, applyTaskWork,
   detectSecretShape, isClaimableBy, isOwnedBy, isValidDocPathList, ownerOf, parseChecklistDoc, readTasksView,
   renderTaskDigest, resolveLedgerConfig, resolveTasksPath, serializeLedger, tasksFileSha256, workspaceRootOf,
+  ensureLedgerGoalForSessionGoal, renderLedgerGoalsLine,
 } from "../lib/tasks.mjs"
+import { renderAntiDriftLine, resolveAntiDriftConfig } from "../lib/anti-drift.mjs"
 import { CONFIG_API_PREFIX, INJECT_TOTAL_MAX_CHARS, assembleInjection, apply as applyPlugin, makeApiHandler, resolveCurrentGoal } from "../lib/index.mjs"
 import { sessionState, dropSession } from "../lib/state.mjs"
 // 2026-12-16 设计 v2.1：预算常量唯一源 / 提醒状态机 / lore 可选提示（纯函数+注入行为测试）。
@@ -4614,4 +4616,172 @@ test("T-50: 在办 = 待办+已接手+在做（带明细），在做仅数在做
   } finally { rmSync(ws, { recursive: true, force: true }) }
 })
 
-// ═══════════════ 腿部收口（29 条 = T-1…T-20 整 20 条 + T-4 拆 a/b 多出 1 条 = 21 + v3-1…v3-7 共 7 条 = 28 + T-50 口径回归 1 条 = 29；**T-19 未拆**；批 43 的 T-4c/T-4d/T-4e/T-4f 并入 T-4b/T-5，批 44 的 T-9d/T-9e/T-9h/T-9f/T-9g 并入 T-9，均不新增顶层 `test(`） ═══════════════
+// ═══════════════ T-51（t-51 · 会话目标 ⇄ 台账目标只读投影与自动关联）═══════════════
+
+test("T-51a（自动关联）: create_goal 成功 ⇒ 自动建关联台账目标（幂等/按会话命名空间/判据说明/失败不阻断）", async () => {
+  const ws = freshWs()
+  try {
+    const sid = "sess-t51-link"
+    const base = { ws, sessionId: sid, sessionGoalId: "host-g-42", title: "server-line-1130 收口：部署上线 + 报告链缺口清零", check: "部署上线并看到健康检查通过" }
+    const r1 = ensureLedgerGoalForSessionGoal(base)
+    assert.equal(r1.ok, true, "自动建台账目标必须成功：" + JSON.stringify(r1))
+    assert.equal(r1.existing, false)
+    let v = readTasksView(ws)
+    assert.equal(v.goals.length, 1, "恰建一条关联台账目标")
+    const g = v.goals[0]
+    assert.equal(g.id, "g-1")
+    assert.equal(g.title, base.title)
+    assert.equal(g.status, "进行中")
+    assert.equal(g.source, "agent", "自动同步来源记 agent")
+    assert.equal(g.createdBy, sid, "createdBy = 当前会话")
+    assert.equal(g.sessionGoalId, "host-g-42", "保存宿主会话目标 id（关联键）")
+    assert.equal(g.sessionId, sid, "关联键带 sessionId（跨会话不串号）")
+    assert.ok(g.description.includes("会话目标的完成判据：部署上线并看到健康检查通过"), "说明带 check：" + g.description)
+    const ev = v.events.at(-1)
+    assert.equal(ev.type, "goal_created")
+    assert.equal(ev.source, "agent")
+
+    // 幂等：同 session+host goal 重复触发（重试/多监听器）不再建第二条，也不加 rev/事件。
+    const revBefore = v.rev
+    const r2 = ensureLedgerGoalForSessionGoal(base)
+    assert.equal(r2.ok, true)
+    assert.equal(r2.existing, true, "第二次必须命中已有链接")
+    assert.equal(r2.id, "g-1")
+    v = readTasksView(ws)
+    assert.equal(v.goals.length, 1, "幂等：不得重复建目标")
+    assert.equal(v.rev, revBefore, "幂等命中不写盘")
+    // 不同 host goal id / 不同会话 ⇒ 各建各的（不会误复用）。
+    const r3 = ensureLedgerGoalForSessionGoal({ ...base, sessionGoalId: "host-g-43", title: "第二个会话目标" })
+    assert.equal(r3.ok, true)
+    assert.equal(r3.id, "g-2")
+    const r4 = ensureLedgerGoalForSessionGoal({ ...base, sessionId: "sess-other", title: "别的会话同名目标" })
+    assert.equal(r4.ok, true)
+    assert.equal(r4.id, "g-3")
+    // 缺 objective ⇒ 显式失败零写入（不建空标题目标）
+    const rev2 = readTasksView(ws).rev
+    const r5 = ensureLedgerGoalForSessionGoal({ ...base, sessionGoalId: "host-g-44", title: "   " })
+    assert.equal(r5.ok, false)
+    assert.equal(r5.code, "title-required")
+    assert.equal(readTasksView(ws).rev, rev2, "缺 title 零写入")
+
+    // 真实 apply 接线：post-execute create_goal 成功 ⇒ 自动同步；ledger.mode=off ⇒ 不同步且不抛。
+    const mkCtx = () => {
+      const events = {}
+      const registered = new Map()
+      const captured = []
+      const tools = { register(t) { registered.set(t.name, t); return () => {}; }, get() { return undefined; }, getAll() { return [] } }
+      const ctx = {
+        on(ev, fn, opts) { (events[ev] ??= []).push({ fn, opts }); return () => {} },
+        effect(fn) { const d = fn(); return () => {} },
+        systemPrompt: { section: () => () => {}, context(o) { captured.push(o); return () => {} } },
+        tools,
+        get(n) { return n === "tools" ? tools : null },
+      }
+      applyPlugin(ctx, {})
+      return { events, captured }
+    }
+    {
+      const { events } = mkCtx()
+      const sidHook = "sess-t51-hook"
+      const agent = { session: { id: sidHook, header: { cwd: ws } } }
+      const result = { isError: false, value: { goal: { id: "host-live-77", objective: "从结果里也能取到目标" } } }
+      for (const h of events["tools/post-execute"] ?? []) {
+        await h.fn({ agent, name: "create_goal", arguments: { objective: "托管收口目标" } }, result, async () => ({ kind: "accept" }))
+      }
+      v = readTasksView(ws)
+      const hooked = v.goals.find((x) => x.sessionGoalId === "host-live-77" && x.sessionId === sidHook)
+      assert.ok(hooked, "真实 post-execute 必须自动建关联台账目标：" + JSON.stringify(v.goals.map((x) => x.title)))
+      assert.equal(hooked.title, "托管收口目标", "优先取 create_goal 入参 objective")
+      assert.equal(hooked.source, "agent")
+      // 失败的工具不触发自动同步（result.isError=true）
+      const bad = { isError: true, value: { goal: { id: "host-live-bad" } } }
+      for (const h of events["tools/post-execute"] ?? []) {
+        await h.fn({ agent, name: "create_goal", arguments: { objective: "不应同步" } }, bad, async () => ({ kind: "accept" }))
+      }
+      assert.equal(readTasksView(ws).goals.some((x) => x.sessionGoalId === "host-live-bad"), false, "失败工具不得产生台账目标")
+    }
+    {
+      // mode=off：不自动同步，且 listeners 不抛
+      const eventsOff = {}
+      const tools = { register() { return () => {} }, get() { return undefined; }, getAll() { return [] } }
+      const ctxOff = {
+        on(ev, fn, opts) { (eventsOff[ev] ??= []).push({ fn, opts }); return () => {} },
+        effect(fn) { fn(); return () => {} },
+        systemPrompt: { section: () => () => {}, context() { return () => {} } },
+        tools,
+        get(n) { return n === "tools" ? tools : null },
+      }
+      applyPlugin(ctxOff, { ledger: { mode: "off" } })
+      const before = readTasksView(ws).goals.length
+      const agent = { session: { id: "sess-t51-off", header: { cwd: ws } } }
+      for (const h of eventsOff["tools/post-execute"] ?? []) {
+        await h.fn({ agent, name: "create_goal", arguments: { objective: "关闭时不同步" } }, { isError: false, value: { goal: { id: "host-off-1" } } }, async () => ({ kind: "accept" }))
+      }
+      assert.equal(readTasksView(ws).goals.length, before, "ledger.mode=off ⇒ 不自动建台账目标")
+      assert.equal(readTasksView(ws).goals.some((x) => x.sessionGoalId === "host-off-1"), false)
+    }
+  } finally { rmSync(ws, { recursive: true, force: true }) }
+})
+
+test("T-51b（只读投影）: 台账目标自动显示在防漂移状态区/注入/侧栏底部，不写宿主会话目标", async () => {
+  const ws = freshWs()
+  const prevHome = process.env.DSH_HOME
+  try {
+    const sid = "sess-t51-view"
+    process.env.DSH_HOME = ws
+    const goalTitle = "server-line-1130 收口：部署上线 + 报告链缺口清零"
+    // seedLedger 预置 goals？helpers 只在 tasks/events 写；直接写一份合法 v2 台账（含 3 待办 + 5 在做挂 g-1）
+    const tasks = []
+    for (let i = 1; i <= 3; i++) tasks.push({ id: "t-" + (800 + i), kind: "work", title: "待办 " + i, status: "待办", check: "c", priority: 0, owner: sid, createdBy: sid, goalId: "g-1", progress: { done: 0, total: 1 } })
+    for (let i = 1; i <= 5; i++) tasks.push({ id: "t-" + (810 + i), kind: "work", title: "在做 " + i, status: "在做", check: "c", priority: 0, owner: sid, createdBy: sid, goalId: "g-1", progress: { done: 0, total: 1 }, startedAt: "2026-12-17T10:00:00.000Z" })
+    // 未挂目标的在办不计入 g-1 明细
+    tasks.push({ id: "t-899", kind: "work", title: "未归属待办", status: "待办", check: "c", priority: 0, owner: sid, createdBy: sid, progress: { done: 0, total: 1 } })
+    mkdirSync(join(ws, ".thincoder"), { recursive: true })
+    writeFileSync(join(ws, ".thincoder", "tasks.json"), JSON.stringify({
+      version: 2, rev: 7,
+      goals: [
+        { id: "g-1", title: goalTitle, description: "来自会话目标", status: "进行中", source: "agent", createdBy: sid, sessionGoalId: "host-g-1", sessionId: sid, createdAt: "2026-12-17T09:00:00.000Z", updatedAt: "2026-12-17T09:00:00.000Z" },
+        { id: "g-2", title: "已归档目标", description: "", status: "已归档", source: "user", createdBy: "user", createdAt: "2026-12-16T09:00:00.000Z", updatedAt: "2026-12-16T09:00:00.000Z", archivedAt: "2026-12-16T10:00:00.000Z" },
+      ],
+      tasks, events: [],
+    }, null, 2) + "\n", "utf8")
+    const view = readTasksView(ws)
+    assert.equal(view.malformed, false, "夹具台账合法：" + view.trace)
+    const gline = renderLedgerGoalsLine(view)
+    assert.equal(gline, "工作台账目标：g-1「" + goalTitle + "」进行中 · 在办 8（待办 3·已接手 0·在做 5）", "只投影进行中目标，在办明细只算挂 g-1 的 work 项（不含未归属/已归档）")
+
+    const adCfg = resolveAntiDriftConfig({})
+    const ad = renderAntiDriftLine({ sessionId: sid, goal: null, config: adCfg, cwdHint: ws, ledgerGoalLine: gline })
+    assert.ok(ad.includes("[thincoder 目标]"), "仍是既有 anti-drift 段")
+    assert.ok(ad.includes("（无会话执行目标）"), "无宿主目标时与台账目标明确区分：" + ad)
+    assert.ok(ad.includes(gline), "防漂移区必须自动带出台账目标投影：" + ad)
+    assert.ok(ad.includes("审计句"), "审计句仍在")
+
+    // 真实 apply：context 回调从 tasks.json 实时读取，无需宿主 goal 服务
+    const captured = []
+    const tools = { register() { return () => {} }, get() { return undefined; }, getAll() { return [] } }
+    const ctx = {
+      on() { return () => {} },
+      effect(fn) { fn(); return () => {} },
+      systemPrompt: { section: () => () => {}, context(o) { captured.push(o); return () => {} } },
+      tools,
+      get(n) { return n === "tools" ? tools : null },
+    }
+    applyPlugin(ctx, {})
+    const injected = captured[0].text({ agent: { session: { id: sid, header: { cwd: ws } } } })
+    assert.ok(injected.includes(gline), "唯一 context 注入必须含台账目标投影：\n" + injected.slice(0, 1200))
+    assert.ok(injected.includes("[thincoder 任务台账]"), "既有摘要不得消失")
+
+    // 侧栏底部 DriftBlock：会话执行目标与工作台账目标分列（真实客户端渲染）
+    const payload = buildTasksBoardPayload({ ws, sessionId: sid, config: {}, drift: { goal: null, criteria: null, debts: [], pushback: 0 } })
+    const client = await renderClientBoard(payload, { sessionId: sid })
+    assert.ok(client.text.includes("会话执行目标：（无会话执行目标）"), "侧栏底部应写会话执行目标：\n" + client.text.slice(-700))
+    assert.ok(client.text.includes("工作台账目标：g-1「" + goalTitle + "」进行中"), "侧栏底部应自动显示工作台账目标：\n" + client.text.slice(-700))
+    assert.ok(!client.text.includes("工作台账目标：g-2"), "已归档目标不进摘要")
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = prevHome
+    rmSync(ws, { recursive: true, force: true })
+  }
+})
+
+// ═══════════════ 腿部收口（31 条 = T-1…T-20 整 20 条 + T-4 拆 a/b 多出 1 条 = 21 + v3-1…v3-7 共 7 条 = 28 + T-50 口径回归 1 条 = 29 + T-51a/T-51b 目标桥接 2 条 = 31；**T-19 未拆**；批 43 的 T-4c/T-4d/T-4e/T-4f 并入 T-4b/T-5，批 44 的 T-9d/T-9e/T-9h/T-9f/T-9g 并入 T-9，均不新增顶层 `test(`） ═══════════════

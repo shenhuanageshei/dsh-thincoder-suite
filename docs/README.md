@@ -6,6 +6,8 @@
 
 | 文档 | 日期 | 主题 |
 |---|---|---|
+| [2026-12-17-session-ledger-goal-bridge-requirements.md](2026-12-17-session-ledger-goal-bridge-requirements.md) | 2026-12-17 | **会话目标 ⇄ 工作台账目标自动桥接 · 需求（t-51 / 0.43.46）**：两套目标身份区分；create_goal 成功自动建关联台账目标（幂等/fail-open）；台账目标只读投影到防漂移注入与侧栏底部；不合并存储、不做双向镜像、不自动升级执行目标 |
+| [2026-12-17-session-ledger-goal-bridge-design.md](2026-12-17-session-ledger-goal-bridge-design.md) | 2026-12-17 | **会话目标 ⇄ 工作台账目标自动桥接 · 设计（t-51 / 0.43.46）**：D1–D5 决策、ensureLedgerGoalForSessionGoal 写门幂等/重试、renderLedgerGoalsLine 投影、renderAntiDriftLine 可选行与 512 预算截断、context/post-execute 接线、DriftBlock 分列、T-51a/b 测试与边界 |
 | [2026-12-17-task-ledger-v3-workbench-requirements.md](2026-12-17-task-ledger-v3-workbench-requirements.md) | 2026-12-17 | **工作台账 v3 · 需求 v3.1（已按设计评审建议修订）**：目标工作台（人工/模型目标、部分进度、父子与加权汇总）；双时钟（挂钟 + 明确工作段的有效工时）；只追加事件与时间脉络；日报/周报按需生成/导出/模型读同源事实不存储；原生侧栏且 better-sidebar 默认兼容；旧账本兼容 |
 | [2026-12-17-task-ledger-v3-workbench-design.md](2026-12-17-task-ledger-v3-workbench-design.md) | 2026-12-17 | **工作台账 v3 · 设计 v3.1（已按设计评审建议修订）**：schema v2（goals/tasks/events、派生进度/双时钟）、写门扩展、工具与 HTTP 面、task-progress/task-report 纯函数、目标卡 + 三 tab 视觉交互、原生侧栏与 better-sidebar 双挂载器、测试/边界/受影响文件 |
 | [2026-12-16-task-ledger-timeline-enhancement-requirements.md](2026-12-16-task-ledger-timeline-enhancement-requirements.md) | 2026-12-16 | **任务台账增强 · 需求 v2.1（会诊 #262 + 设计评审建议已修订）**：A0 修复唯一 context 接线（context.agent / required / interpolate:false）；看板紧凑层级/五态计数含 unknown/分段进度/八档筛选/单行渐进展开；常驻指令 + `agent/pre-step` 跨 turn 24 步提醒（成功写回调才清零、Timeline 可见暂停）；预算数值以设计 D-A8 为唯一权威；不做存储/时间线同步/新工具/新依赖 |
