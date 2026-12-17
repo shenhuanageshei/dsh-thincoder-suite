@@ -1,9 +1,9 @@
 // tasks.test.mjs — 批 36「个人任务台账 + 侧栏看板」机检腿（设计档 §九 = 权威腿定义）。
 //
-// 腿清单（**T-1…T-20，T-4 拆 a/b ⇒ 共 21 条**；本档顶层 `test(` 数 = 21，与下方逐条一一对应。
-// ★ 批36-补3 的 T-21/T-22 **并入既有块**（T-12 ④ 段 / T-4a ⑤ 段），**不新开顶层 `test(`** ⇒ 仍是 21 条；
-//   ★ 批43 的 T-4c/T-4d/T-4e/T-4f 同样**并入既有块**（T-4b / T-5）⇒ 计数与枚举仍为 21 条，不新增顶层 `test(`）；
-//   ★ 批44 的 T-9d/T-9e/T-9h/T-9f/T-9g 同样**并入 T-9 块** ⇒ 计数与枚举仍为 21 条，不新增顶层 `test(`）
+// 腿清单（**T-1…T-20 + v3-1…v3-7 ⇒ 共 28 条**；本档顶层 `test(` 数 = 28，与下方逐条一一对应。
+// ★ 批36-补3 的 T-21/T-22 **并入既有块**（T-12 ④ 段 / T-4a ⑤ 段），**不新开顶层 `test(`** ⇒ 当时仍是 21 条；
+//   ★ 批43 的 T-4c/T-4d/T-4e/T-4f 同样**并入既有块**（T-4b / T-5）⇒ 计数与枚举当时仍为 21 条，不新增顶层 `test(`）；
+//   ★ 批44 的 T-9d/T-9e/T-9h/T-9f/T-9g 同样**并入 T-9 块** ⇒ 计数与枚举当时仍为 21 条，不新增顶层 `test(`）
 //   T-1  无凭据 done ⇒ 拒且零写入（sha256 前后相同）
 //   T-2  blocked 缺 reason / 缺 blockedBy ⇒ 拒且零写入
 //   T-3  非法迁移被拒（**全表 25 组逐对**）＋ 同一道门的另一半：`applyTaskUpdate` 的可改字段**闭集**
@@ -38,6 +38,15 @@
 //   T-18 **旧台账兼容**：无 owner/createdBy ⇒ null，不抛、不迁移、不改写文件
 //   T-19 命令面：缺 `commands` 服务 ⇒ 不抛/不注册/只 warn（工具与看板照常）；有则四条全注册
 //   T-20 命令走**同一道写门**：`/task_done` 无凭据 ⇒ 拒且零写入（拒绝码由写门产出）
+//   —— v3 工作台账（schema version 2 / 产品 v3；设计档 docs/2026-12-17-task-ledger-v3-workbench-design.md；新增 7 条顶层腿 21 → 28）——
+//   v3-1  FR-1：v1 读不改写 / 首次成功写升 v2 / goal 门与归档拒绝零写 / goal_update no-op 拒绝
+//   v3-2  FR-1/D2：进度加权递归汇总 / 非完成 99% 封顶 / 完成 100% / 空目标 null / 自环·环·深链读面守卫 / 确定性种子随机性质（权重缩放不变、全部完成 ⇔ 100）
+//   v3-3  FR-1/D4：双时钟事件折叠 / 自动开停段 / 显式暂停继续 / 重开保留 / 时钟回拨拒写并 warn
+//   v3-4  FR-1：任务归属/父子/权重/进度写门 / 父任务禁写自身进度 / 仅备注合法 / 全部拒绝零写
+//   v3-5  FR-2/D5：报告纯函数本地自然日·周·自定义 / 跨午夜切分 / Markdown 稳定 / 只读不改盘 / 目标本期首末进度对比 / 下一步按最近活动倒序
+//   v3-6  FR-2/FR-3：新工具与 onCommitted 仅确认写触发；只读工具与拒写不清零提醒 / 畸形台账下 task_report 与 HTTP 报告路由同语义（ok:false）
+//        ＋ 部分畸形（malformed:true 且有可解析任务）透传 degraded/trace 到报告结果与 Markdown 警告行，工具与路由同语义
+//   v3-7  FR-2/FR-3：POST /tasks/action 闭合集逐项委托写门 / 未知 action 拒写 / 缺 expectedRev ⇒ HTTP 400 零写 / 报告路由同源 / ?eventLimit= 空串回落 200
 //   —— 批 36-补3（§18.4 / §19.9；**并入既有块，不新开顶层 test(**）——
 //   T-21a 优先级徽标渲染（0 与负数不渲染）                          ⇒ 并入 T-12 块（④-a；文案面由批38 T-32 接管）
 //   T-21b 优先级徽标源码面（渲染判据 priority>=1）                  ⇒ 并入 T-4a 块（⑤；档位映射由批38 T-32 接管）
@@ -88,12 +97,12 @@ import { dirname, extname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { createContext, runInContext } from "node:vm"
 import {
-  ALLOWED_MIGRATIONS, DEFAULT_COPY_TEMPLATE, DIGEST_MAX_CHARS, LEDGER_FILE, LEDGER_SUBDIR, MAX_DOC_PATHS, REJECT_CODES,
-  TASK_STATUSES, UPDATABLE_FIELDS, applyTaskClaim, applyTaskCreate, applyTaskTransition, applyTaskUpdate,
+  ALLOWED_MIGRATIONS, DEFAULT_COPY_TEMPLATE, DIGEST_MAX_CHARS, EVENT_TYPES, GOAL_STATUSES, LEDGER_FILE, LEDGER_SCHEMA_VERSION, LEDGER_SUBDIR, MAX_DOC_PATHS, REJECT_CODES,
+  TASK_STATUSES, UPDATABLE_FIELDS, applyGoalCreate, applyGoalUpdate, applyTaskClaim, applyTaskCreate, applyTaskTransition, applyTaskUpdate, applyTaskWork,
   detectSecretShape, isClaimableBy, isOwnedBy, isValidDocPathList, ownerOf, parseChecklistDoc, readTasksView,
   renderTaskDigest, resolveLedgerConfig, resolveTasksPath, serializeLedger, tasksFileSha256, workspaceRootOf,
 } from "../lib/tasks.mjs"
-import { INJECT_TOTAL_MAX_CHARS, assembleInjection, apply as applyPlugin, resolveCurrentGoal } from "../lib/index.mjs"
+import { CONFIG_API_PREFIX, INJECT_TOTAL_MAX_CHARS, assembleInjection, apply as applyPlugin, makeApiHandler, resolveCurrentGoal } from "../lib/index.mjs"
 import { sessionState, dropSession } from "../lib/state.mjs"
 // 2026-12-16 设计 v2.1：预算常量唯一源 / 提醒状态机 / lore 可选提示（纯函数+注入行为测试）。
 import {
@@ -107,6 +116,9 @@ import { probeLoreAvailability, buildLoreHint, loreHintFor } from "../lib/lore-h
 // B 的当前」只能在同一份台账的多会话读数上验；本档已有两会话夹具，故不新开顶层用例）。
 import { buildPlanningCard } from "../lib/planning-card.mjs"
 import { buildTaskClaimResult, buildTasksBoardPayload, makeTaskTools, readChecklistDocs, renderBoardText } from "../lib/tool-tasks.mjs"
+import { TASK_ACTION_SET, TASK_TOOL_NAMES, buildTaskActionRoute, buildTaskReportRoute, taskToolSchemas } from "../lib/tool-tasks.mjs"
+import { effectiveMsOf, foldWorkSessions, leafRatio, rollupGoalProgress, rollupTaskProgress, wallMsOf } from "../lib/task-progress.mjs"
+import { buildTaskReport, formatDuration, renderReportMarkdown, reportRange } from "../lib/task-report.mjs"
 import { TASK_COMMAND_DEFINITION_PREFIX, TASK_COMMAND_NAMES, commandArgsOf, registerTaskCommands } from "../lib/task-commands.mjs"
 // 批 44（台账 t-8）：规则源的草稿校验（上限按**去重后**条数）——T-9d/T-9h 直测它。
 import { ledgerDraftErrors as lgDraftErrors } from "../lib/ledger-config-text.mjs"
@@ -292,7 +304,7 @@ test("T-3: 非法迁移被拒（25 组逐对断言 = 迁移表本身）＋ 工�
     // —— 同一道门的另一半：`applyTaskUpdate` 的可改字段**闭集**（设计档 §六 FR-3 的后置）——
     // 设计档 §九 没有为 `applyTaskUpdate` 单列腿；它的后置与状态迁移同住一道写门 ⇒ 并入本腿（同一判据域）。
     seedLedger(ws, [task("t-1", { status: "在做" })], 0)
-    assert.deepEqual([...UPDATABLE_FIELDS].sort(), ["check", "priority", "title", "why"], "可改字段闭集是契约本身")
+    assert.deepEqual([...UPDATABLE_FIELDS].sort(), ["check", "goalId", "note", "parentId", "priority", "progress", "title", "weight", "why"].sort(), "可改字段闭集是契约本身（v3 扩展 progress/note/goalId/parentId/weight）")
     // ① 命中只读字段 ⇒ **拒**（不是静默忽略）
     const roPatch = await withZeroWrite(ws, () => applyTaskUpdate(ws, { id: "t-1", patch: { status: "完成", evidence: "偷偷写凭据" }, expectedRev: 0 }))
     assertRejectCode(roPatch, "field-not-updatable")
@@ -364,6 +376,14 @@ test("T-3: 非法迁移被拒（25 组逐对断言 = 迁移表本身）＋ 工�
     for (const word of ["只读", "createdBy", "owner", "claimedFrom"]) {
       assert.ok(updParamDesc.includes(word), "task_update 的 **schema** 也必须含「" + word + "」：" + updParamDesc)
     }
+    // v3 终审 finding 6：goalId 的 schema 描述必须明确「null 解绑、空串被拒」（与写门 goal-invalid 一致，不再留不确定问句）
+    const goalIdSchema = tools.task_update.parameters?.properties?.goalId
+    assert.ok(goalIdSchema && typeof goalIdSchema.description === "string", "task_update schema 必须含 goalId 描述")
+    assert.equal(goalIdSchema.nullable, true, "task_update.goalId 必须声明 nullable:true（null 才能解绑）")
+    assert.ok(goalIdSchema.description.includes('send null (not \"\") to detach') && goalIdSchema.description.includes("empty string is rejected"),
+      "goalId 描述必须逐字写明 send null (not \"\") to detach 与 empty string is rejected：" + goalIdSchema.description)
+    assert.ok(!goalIdSchema.description.includes("?"), "goalId 描述不得保留不确定问句：" + goalIdSchema.description)
+    assert.equal(taskToolSchemas.task_update.properties.goalId.description, goalIdSchema.description, "导出 schema 与工具参数使用同一份 goalId 描述")
   } finally {
     rmSync(ws, { recursive: true, force: true })
   }
@@ -1026,42 +1046,21 @@ test("T-4a（US-5 ① · N-1）: 看板 ≡ 工具读（同一 ws 逐条相等�
     assert.ok(hardcodedBg("background:#ffffff"), "自证①：硬编码白底必须被同一谓词判红")
     assert.ok(hardcodedBg("border-radius:8px;background:#000"), "自证②：硬编码黑底必须被判红")
     assert.ok(!hardcodedBg(glassVars), "自证③：color-mix 里的 #ffffff 是回退值，不是硬编码底色 —— 不得误报")
-    // P 徽标（§21.2 FR-2 · **T-32 的源码半**；`client.js` 无法被单测 import ⇒ 只能源码级断言；
-    //   渲染半在 T-12 ④-a）：
-    //   ① 四档「类名 ↔ 色值」映射逐条在场；② 档位词（紧急/高/中/低）代替裸数字；
-    //   ③ 渲染判据仍是 `priority >= 1`（0 与负数同待遇 —— T-21a 继续生效）。
-    //   变异自证：把 `"紧急"` 改回 `"P" + p` ⇒ T-12 ④-a 的「不含 P10」与档位词断言同时红；
-    //   把 `>=9` 改成 `>=8` ⇒ T-12 ④-a 的边界夹具（9 与 8）档位断言红。
-    const prioRule = (sel) => {
-      const body = styleBodyOf(clientSrc, sel)
-      assert.ok(body, "必须能定位 " + sel + " 的规则")
-      return body
+    // v3 工作台视觉（有意取代 v2.1 的彩色优先级徽标/毛玻璃概览）：优先级的彩色 badge 与状态色条已移除，
+    //   改为中性表面 + 单一强调色 + 语义变量（light-dark 跟随宿主明暗）；大环图/旧 Legend5 不保留。
+    assert.ok(!clientSrc.includes("tc-tasks-donut"), "旧大环图必须移除")
+    assert.ok(!clientSrc.includes("function PriorityBadge") && !clientSrc.includes('className: "tc-tasks-prio'), "v3 客户端不再渲染 v2.1 彩色优先级徽标")
+    assert.ok(!clientSrc.includes("TASK_RING"), "v2.1 五态环图色板不保留")
+    const v3Root = /"\.tc-tasks\{([^}]*--tc-canvas:light-dark[^}]*)\}"/.exec(clientSrc)
+    assert.ok(v3Root, "必须能定位 v3 .tc-tasks 语义变量块（定位不到 ⇒ 本段恒真空）")
+    for (const token of ["--tc-canvas:light-dark", "--tc-surface:light-dark", "--tc-text:light-dark", "--tc-accent:light-dark", "--tc-border:light-dark", "color-scheme:light dark"]) {
+      assert.ok(v3Root[1].includes(token), "v3 语义令牌缺 " + token)
     }
-    const prioBase = prioRule(".tc-tasks-prio")
-    assert.ok(prioBase.includes("font-size:11px") && prioBase.includes("padding:1px 6px")
-      && prioBase.includes("border-radius:999px") && prioBase.includes("font-weight:600"),
-      "徽标尺寸/字形必须 = §18.3 ①：" + prioBase)
-    // §21.3：优先级 = **软底 + 同色描边 + 同色字**（轻），与实心状态 pill 分工
-    assert.ok(prioBase.includes("border:1px solid currentColor"), "优先级徽标必须同色描边：" + prioBase)
-    for (const [sel, color] of [[".tc-prio-urgent", "#DC2626"], [".tc-prio-high", "#EA580C"], [".tc-prio-mid", "#D97706"], [".tc-prio-low", "#64748B"]]) {
-      const body = prioRule(sel)
-      assert.ok(body.includes("color:" + color), sel + " 的档位字色必须 = " + color + "：" + body)
-      assert.ok(body.includes("background:color-mix(in srgb," + color + " 12%,transparent)"),
-        sel + " 的软底必须由同色 color-mix 派生：" + body)
-    }
-    // ② 类名 ↔ 阈值映射（改错任一档阈值 ⇒ 红；T-12 ④-a 的边界夹具会同时红）
-    assert.ok(/if \(p >= 9\) return \{ cls: "tc-prio-urgent", label: "紧急" \};/.test(clientSrc),
-      ">=9 ⇒ 紧急（tc-prio-urgent）")
-    assert.ok(/if \(p >= 6\) return \{ cls: "tc-prio-high", label: "高" \};/.test(clientSrc),
-      "6..8 ⇒ 高（tc-prio-high）")
-    assert.ok(/if \(p >= 3\) return \{ cls: "tc-prio-mid", label: "中" \};/.test(clientSrc),
-      "3..5 ⇒ 中（tc-prio-mid）")
-    assert.ok(/return \{ cls: "tc-prio-low", label: "低" \};/.test(clientSrc), "1..2 回落低档")
-    // ③ 渲染判据 = `priority >= 1`（删掉 `p < 1` ⇒ P0 / P-3 都会渲染 ⇒ T-12 ④-a 与本条同时红）
-    assert.ok(/if \(!isFinite\(p\) \|\| p < 1\) return null;/.test(clientSrc),
-      "渲染判据必须是 priority>=1（0 与负数同待遇）")
-    // ★ 反证：源码里不得再出现「裸数字徽标」的拼法（P10/P15 是用户点名的看不懂来源）
-    assert.ok(!/"P" \+ p/.test(clientSrc), "徽标不得再拼裸数字（用户实测：P10/P15 看不懂）")
+    assert.ok(clientSrc.includes('role: "tablist"') || clientSrc.includes('role: "tablist",'), "三 tab 使用 role=tablist")
+    assert.ok(clientSrc.includes('"aria-selected"'), "tab 使用 aria-selected")
+    assert.ok(clientSrc.includes('"aria-expanded"'), "行头/折叠组使用 aria-expanded")
+    assert.ok(clientSrc.includes("sidebar.right.pane.tab"), "原生挂载使用 sidebar.right.pane.tab 槽位")
+    assert.ok(clientSrc.includes('ctx.get("sidebarRightTabs")'), "原生服务只经 ctx.get 运行时探测")
 
     // ⑥ 批38（§21.2 FR-1 · **T-31**）：看板**内容区**必须可滚动 + 常显细滚动条。
     //   ★ 两级断言：① 内容区自身 `overflow-y:auto` + `min-height:0`（弹性容器里没它滚不动）；
@@ -1138,11 +1137,11 @@ function loadClientBundle(opts = {}) {
   let captured = null
   const sandbox = {
     window: { __ModuleLoader__: { load: (m) => { captured = m } } },
-    console,
+    console: opts.console || console,
     // clipboard: null ⇒ 宿主**没有**剪贴板（用来验「退化为可选中区块」那条路径）
     navigator: opts.clipboard === null ? {} : { clipboard: { writeText: () => Promise.resolve() } },
     // 定时器全部 no-op：测试不留真定时器（生产面上它是 15s 的纯拉取）
-    setTimeout: (fn) => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {},
+    setTimeout: opts.setTimeout || ((fn) => 0), clearTimeout: opts.clearTimeout || (() => {}), setInterval: opts.setInterval || ((fn) => 0), clearInterval: opts.clearInterval || (() => {}),
     fetch: opts.fetchImpl || (() => Promise.resolve({ json: () => Promise.resolve({ ok: true }) })),
   }
   createContext(sandbox)
@@ -1338,521 +1337,644 @@ test("T-8（US-11 · N-4）: 无 better-sidebar 时 apply 不抛、设置页不�
 
 // ═══════════════ T-12：tab 注册不抛 + 点击载荷三要素（US-6） ═══════════════
 
-test("T-12（US-6）: tab 注册不抛（有/无服务两态）+ 点击载荷含三要素（人话说明 / 文档清单 / 核验进度）", async () => {
+test("T-12（US-6 → v3 FR-4）: tab 注册不抛 + 点击载荷三要素 + 真实客户端目标卡/三 tab/行展开/筛选/时间脉络/报告/手动写与双挂载器", async () => {
   const ws = freshWs()
+  const wsV2 = freshWs()
+  const wsEmpty = freshWs()
+  const wsUnowned = freshWs()
+  const wsChips = freshWs()
   try {
-    const { exports: mod } = loadClientBundle()
-    // ① 有服务：注册恰一次，descriptor 形状可用
+    const { exports: mod, src } = loadClientBundle()
+    // ① 有 better-sidebar：注册恰一次、descriptor 形状可用、openTab 打开一次
     const withSb = fakeClientCtx({ registerTab: () => () => {} })
     assert.doesNotThrow(() => mod.apply(withSb.ctx), "有服务时注册不得抛")
     const tabDesc = withSb.calls.tab
     assert.ok(tabDesc, "必须真的注册了 tab")
     assert.equal(tabDesc.id, "thincoder:tasks", "tab id 稳定")
-    assert.equal(typeof tabDesc.component, "function", "tab 必须带组件")
-    assert.equal(tabDesc.single, true, "同一会话内单实例（避免重复看板）")
-    assert.equal(typeof tabDesc.title, "function", "标题按语言环境惰性求值（与内置 tab 同款）")
-    // ★ 2026-10-17 **缺口修复（用户实测「重启后找不到面板」）**：**注册 ≠ 可见**。
-    //   `registerTab` 只把 descriptor 存进 Map（better-sidebar `:1415-1425`），**不会**渲染任何东西；
-    //   必须再 `openTab({type})` 一次才会真的开出一个该类型的 tab（同档 `:1516`）。
-    //   原 T-12 只断言「注册不抛」⇒ 在「注册成功但无人打开」这个**真实缺口**上**恒绿**。补下面两条。
-    assert.equal(withSb.calls.opened.length, 1,
-      "注册后必须调用**恰一次** openTab —— 否则面板存在但**永远不可见**（这正是用户实测到的现象）")
-    // ★ 比**字段**而不是整个对象：`seed` 是在 `node:vm` 沙箱里造的 ⇒ 原型与本 realm 不同，
-    //   而本档 `import assert from "node:assert/strict"` 的 `deepEqual` **比原型**（同一个坑 T-8① 踩过一次）。
-    assert.equal(withSb.calls.opened[0].seed.type, "thincoder:tasks",
-      "openTab 必须按**已注册的 tab 类型**打开")
-    // 变异自证：删掉 openTab 调用 ⇒ 上一条 opened.length 变 0 ⇒ 红；把 seed.type 写错 ⇒ deepEqual 红
-    // 无服务态（T-12 的「无 better-sidebar 时亦然」）——与 T-8 各自独立断言
+    assert.equal(typeof tabDesc.component, "function", "tab 必须带组件（共享 TasksPanel）")
+    assert.equal(tabDesc.single, true, "同一会话内单实例")
+    assert.equal(typeof tabDesc.title, "function", "标题惰性求值")
+    assert.equal(tabDesc.title(), "工作台账", "better 兼容入口标题 = 工作台账")
+    assert.equal(withSb.calls.opened.length, 1, "注册后调用恰一次 openTab")
+    assert.equal(withSb.calls.opened[0].seed.type, "thincoder:tasks", "openTab 按已注册 tab 类型打开")
     const noSb = fakeClientCtx(undefined)
     assert.doesNotThrow(() => mod.apply(noSb.ctx), "无服务时注册同样不得抛")
+    // 客户端 inject 仍只有 slots/connection；绝不出现 betterSidebar；无 localStorage/sessionStorage 写入
+    assert.deepEqual([...mod.inject], ["slots", "connection"], "inject 不变（原生/兼容服务均运行时 ctx.get）")
+    assert.ok(!/localStorage|sessionStorage/.test(src.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "")), "客户端代码零 storage 访问")
 
-    // ② 点任务的载荷三要素（host 侧产出，浏览器只渲染 ⇒ 三要素可机检）
-    //    ★ 批 36-补：夹具补 `owner: "s-1"`（看板默认区 = 本会话；设计档 §16.2 的「世界变了」）
+    // ② 点任务的载荷三要素（host 侧产出；兼容旧点击载荷）
     seedLedger(ws, [task("t-1", { kind: "decision", title: "确认 OCR 方案", why: "识别率不达标", status: "在做", owner: "s-1", createdBy: "s-1" })], 1)
     const payload = buildTasksBoardPayload({ ws, sessionId: "s-1", config: {}, drift: { goal: null, criteria: null, debts: [], pushback: 0 } })
     const click = payload.ledger.decisions[0].click
     for (const k of ["plain", "docs", "progress"]) {
-      assert.ok(Array.isArray(click[k]) ? click[k].length > 0 : String(click[k] ?? "").trim() !== "",
-        "点击载荷必须含非空的「" + k + "」：" + JSON.stringify(click[k]))
+      assert.ok(Array.isArray(click[k]) ? click[k].length > 0 : String(click[k] ?? "").trim() !== "", "点击载荷非空 " + k)
     }
-    assert.ok(click.docs.some((p) => p.endsWith("tasks.json")), "文档清单至少含台账真源路径：" + JSON.stringify(click.docs))
-    assert.ok(click.plain.includes("确认 OCR 方案"), "人话说明必须讲这一项本身：" + click.plain)
+    assert.ok(click.docs.some((p) => p.endsWith("tasks.json")), "文档清单至少含台账真源路径")
+    assert.ok(click.plain.includes("确认 OCR 方案"), "人话说明必须讲这一项本身")
 
-    // ③ 渲染面（拿**真实客户端组件**渲染）：**默认展开**（用户定调；§19.9「默认展开腿」）＋ 折叠分支保留 ＋ 详情三段
-    const r = await renderClientBoard(payload, { detail: true })
-    assert.ok(r.collapsedText.includes("任务台账"), "折叠态必须有状态栏（不必展开就知道有没有待决策的项）")
-    assert.ok(!r.collapsedText.includes("待你决策（"), "折叠后正文必须收起（「折叠分支保留」，按钮仍可切换）")
-    assert.ok(r.defaultText.includes("待你决策（1）"),
-      "★ 默认**展开**（用户定调；§19.9「默认展开腿」）：数据落地后**不用点任何按钮**就渲染正文：\n" + r.defaultText.slice(0, 300))
-    assert.ok(r.text.includes("待你决策（1）"), "「收起 → 展开」之后正文必须回来（按钮仍可切换）")
-    for (const seg of ["人话说明", "相关文档", "核验进度"]) {
-      assert.ok(r.text.includes(seg), "点击详情必须渲染「" + seg + "」段：\n" + r.text)
+    // ③ 真实客户端渲染（node:vm 加载真实 bundle；v2 账本经写门构造）
+    let rev = 0
+    const g = applyGoalCreate(wsV2, { title: "目标甲", description: "做完整工作台", source: "user", sessionId: "s-1", expectedRev: rev, now: "2026-12-17T01:00:00.000Z" }); rev = g.rev
+    const c1 = applyTaskCreate(wsV2, { kind: "work", title: "在做的一条", check: "跑 X 看到 Y", goalId: g.id, progress: { done: 1, total: 2 }, sessionId: "s-1", expectedRev: rev, now: "2026-12-17T01:01:00.000Z" }); rev = c1.rev
+    let tr = applyTaskTransition(wsV2, { id: c1.id, to: "已接手", expectedRev: rev, now: "2026-12-17T01:02:00.000Z" }); rev = tr.rev
+    tr = applyTaskTransition(wsV2, { id: c1.id, to: "在做", expectedRev: rev, now: "2026-12-17T01:03:00.000Z" }); rev = tr.rev
+    tr = applyTaskUpdate(wsV2, { id: c1.id, patch: { progress: { done: 1, total: 2 }, note: "已推进一半" }, sessionId: "s-1", expectedRev: rev, now: "2026-12-17T01:04:00.000Z" }); rev = tr.rev
+    const c2 = applyTaskCreate(wsV2, { kind: "work", title: "已完成的一条", check: "写完就完成", goalId: g.id, sessionId: "s-1", expectedRev: rev, now: "2026-12-17T01:05:00.000Z" }); rev = c2.rev
+    tr = applyTaskTransition(wsV2, { id: c2.id, to: "已接手", expectedRev: rev, now: "2026-12-17T01:06:00.000Z" }); rev = tr.rev
+    tr = applyTaskTransition(wsV2, { id: c2.id, to: "在做", expectedRev: rev, now: "2026-12-17T01:07:00.000Z" }); rev = tr.rev
+    tr = applyTaskTransition(wsV2, { id: c2.id, to: "完成", evidence: "跑了全部测试：通过", expectedRev: rev, now: "2026-12-17T01:08:00.000Z" }); rev = tr.rev
+    const c3 = applyTaskCreate(wsV2, { kind: "work", title: "别人的待接手活", check: "接手后继续", goalId: g.id, sessionId: "s-other", expectedRev: rev, now: "2026-12-17T01:09:00.000Z" }); rev = c3.rev
+    const pV2 = buildTasksBoardPayload({ ws: wsV2, sessionId: "s-1", config: {}, drift: null, now: "2026-12-17T01:30:00.000Z" })
+    assert.ok(Array.isArray(pV2.goals) && pV2.goals.length === 1, "payload 带 goals")
+    assert.equal(pV2.goals[0].progress.percent, 50, "目标进度按根任务权重汇总：(50% + 100% + 0%) / 3 = 50%")
+    assert.ok(Array.isArray(pV2.events) && pV2.eventsTotal === pV2.events.length)
+    const taskRow = pV2.tasks.find((t) => t.id === c1.id)
+    for (const k of ["progress", "wallMs", "effectiveMs", "workOpen", "goalId", "parentId", "weight"]) assert.ok(k in taskRow, "payload 任务派生字段 " + k)
+
+    const uiPosts = []
+    const repFetch = (url, init) => {
+      if (init && init.method === "POST") {
+        uiPosts.push(JSON.parse(init.body))
+        return Promise.resolve({ json: () => Promise.resolve({ ok: false, text: "拒写测试" }) })
+      }
+      const s = String(url)
+      if (s.includes("/tasks/report")) {
+        const u = new URL(s, "http://localhost")
+        const q = new URLSearchParams()
+        for (const k of ["period", "anchor", "from", "to"]) { const v = u.searchParams.get(k); if (v !== null) q.set(k, v) }
+        if (!q.get("anchor")) q.set("anchor", "2026-12-17") // 固定报告日：不依赖运行当天的真实日期
+        return Promise.resolve({ json: () => Promise.resolve(buildTaskReportRoute({ ws: wsV2, query: q })) })
+      }
+      return Promise.resolve({ json: () => Promise.resolve(pV2) })
     }
-    assert.ok(r.text.includes("防漂移状态区"), "看板顶部必须有防漂移状态区（FR-11）")
-    // ★ 2026-10-17 U-1 实测后的新增动作：条目上必须有「在侧边聊」（= 复制话术 + 开一个 sidechat 会话）。
-    //   实测结论：`sidechat` 可开，但种子只携带 threadId ⇒ **不能预填**，故按钮文案是「聊」而不是「自动发」。
-    assert.ok(r.text.includes("在侧边聊"),
-      "US-6 的侧边会话入口必须渲染（U-1 已实测：能开、不能预填）—— 删掉它等于把这一点退回成「什么都不发生」")
-    assert.ok(r.text.includes("确认 OCR 方案"), "看板必须列出该条目")
+    const r = await renderClientBoard(pV2, { sessionId: "s-1", fetchImpl: repFetch })
+    for (const token of ["工作台账", "目标甲", "当前目标", "挂钟跨度", "有效工时合计", "并行任务各自计，可能重叠", "任务", "时间脉络", "报告"]) {
+      assert.ok(r.defaultText.includes(token), "默认渲染必须包含「" + token + "」：\n" + r.defaultText.slice(0, 500))
+    }
+    const tabs = collectElements(r.tree, (el) => el.type === "button" && el.props.role === "tab")
+    assert.equal(tabs.length, 3, "三个原生 role=tab 按钮")
+    assert.deepEqual(tabs.map((b) => b.props["aria-selected"]), ["true", "false", "false"], "默认选中任务 tab")
+    const filters = collectByClass(r.tree, "tc-filter-btn")
+    assert.equal(filters.length, 8, "八档筛选 chips")
+    // v3 US-2 / 设计 §6.2：每个 chip 显示 label（当前目标 + 当前范围下的匹配计数），含 0。
+    // wsV2 默认：目标甲 / 本会话 ⇒ scoped = {c1 在做, c2 完成}；计数由当前读面派生：全部2 未完成1 待决策0 待办0 待接手0 在做1 卡住0 完成1。
+    assert.deepEqual(filters.map((b) => treeText(b).join("")), ["全部（2）", "未完成（1）", "待决策（0）", "待办（0）", "待接手（0）", "在做（1）", "卡住（0）", "完成（1）"])
+    // 紧凑行：行头独立 button + aria-expanded=false；动作是兄弟（接手按钮存在但不在行头内）
+    const row1 = rowById(r.tree, c1.id)
+    assert.ok(row1, "必须渲染在做任务行")
+    const head1 = collectByClass(row1, "tc-tasks-rowhead")[0]
+    assert.equal(head1.type, "button")
+    assert.equal(head1.props["aria-expanded"], "false", "默认紧凑 aria-expanded=false")
+    assert.ok(r.defaultText.includes("50%"), "行内显示百分比")
+    assert.ok(r.defaultText.includes("1/2"), "行内显示进度单位")
+    assert.ok(r.defaultText.includes("挂钟") && r.defaultText.includes("有效"), "行内分列双时钟")
+    assert.equal(collectByClass(row1, "tc-tasks-detail").length, 0, "默认不展开详情")
+    assert.equal(collectByClass(head1, "tc-tasks-claim-compact").length, 0, "动作不是行头子按钮")
+    // s-other 的任务在默认「本会话」scope 不出现；切到「待接手」scope 才显示紧凑行「接手」按钮
+    const claimScopeBtn = collectByClass(r.tree, "tc-scope-btn").find((b) => treeText(b).join("").startsWith("待接手"))
+    assert.ok(claimScopeBtn, "范围切换必须有「待接手」")
+    claimScopeBtn.props.onClick()
+    const treeClaim = r.rerender()
+    const claimBtn = findButton(treeClaim, "接手")
+    assert.ok(claimBtn, "待接手 scope 的紧凑行仍需显示「接手」")
+    const rowOther = rowById(treeClaim, c3.id)
+    assert.ok(rowOther, "待接手 scope 必须渲染别人的待接手任务")
+    assert.ok(collectByClass(rowOther, "tc-tasks-claim-compact").length >= 1, "接手按钮是行内兄弟节点")
+    const mineScopeBtn = collectByClass(treeClaim, "tc-scope-btn").find((b) => treeText(b).join("").startsWith("本会话"))
+    assert.ok(mineScopeBtn, "范围切换必须有「本会话」")
+    mineScopeBtn.props.onClick()
+    const treeMine = r.rerender()
+    // 已完成组默认折叠弱化；筛选「完成」自动展开
+    assert.ok(r.defaultText.includes("已完成（1）"), "已完成组默认折叠但显示计数")
+    assert.ok(!r.defaultText.includes("已完成的一条"), "已完成组默认折叠不渲染其行")
+    clickRowHead(treeMine, c1.id)
+    const treeExp = r.rerender()
+    const textExp = treeText(treeExp).join("\n")
+    const row1b = rowById(treeExp, c1.id)
+    assert.equal(collectByClass(row1b, "tc-tasks-rowhead")[0].props["aria-expanded"], "true", "点行头后 aria-expanded=true")
+    for (const token of ["验收标准", "跑 X 看到 Y", "有效累计", "当前工作段进行中", "暂停计时", "进展备注", "已推进一半", "记录进展", "记备注", "保存归属", "复制话术", "在侧边聊"]) {
+      assert.ok(textExp.includes(token), "展开详情必须包含「" + token + "」：\n" + textExp.slice(0, 1200))
+    }
+    // 暂停/继续按钮发出正确 POST /tasks/action
+    clickButton(treeExp, "暂停计时")
+    for (let i = 0; i < 8; i++) await Promise.resolve()
+    let afterClick = r.rerender()
+    assert.equal(uiPosts.length, 1, "点暂停计时发出一次 POST")
+    assert.equal(uiPosts[0].action, "task_work")
+    assert.equal(uiPosts[0].id, c1.id)
+    assert.equal(uiPosts[0].workAction, "pause")
+    assert.equal(uiPosts[0].sessionId, "s-1")
+    // 切筛选「完成」：只显示已完成项且完成组展开
+    const filterDone = collectByClass(afterClick, "tc-filter-btn").find((b) => treeText(b).join("") === "完成（1）")
+    filterDone.props.onClick()
+    const treeDone = r.rerender()
+    const textDone = treeText(treeDone).join("\n")
+    assert.ok(textDone.includes("已完成的一条"), "筛选完成展开完成组")
+    assert.ok(!textDone.includes("在做的一条"), "筛选完成不显示未完成项")
+    clickRowHead(treeDone, c2.id)
+    const treeDoneExp = r.rerender()
+    assert.ok(treeText(treeDoneExp).join("\n").includes("跑了全部测试：通过"), "完成行展开可见凭据/进展")
+    // 时间脉络 tab：按本地日期分组 + 事件 + 休止留白
+    const tabTimeline = collectElements(r.rerender(), (el) => el.type === "button" && el.props.role === "tab").find((b) => treeText(b).join("") === "时间脉络")
+    tabTimeline.props.onClick()
+    const treeTl = r.rerender()
+    const textTl = treeText(treeTl).join("\n")
+    assert.ok(textTl.includes("时间脉络") && textTl.includes("进度更新") && textTl.includes("已推进一半"), "时间脉络显示事件与备注：\n" + textTl.slice(0, 1200))
+    assert.ok(textTl.includes("开始计时") || textTl.includes("任务状态") || textTl.includes("状态变更"), "时间脉络显示计时/状态事件")
+    // 报告 tab：日报/周报切换 + KPI + 分段 + 复制/导出按钮
+    const tabReport = collectElements(treeTl, (el) => el.type === "button" && el.props.role === "tab").find((b) => treeText(b).join("") === "报告")
+    tabReport.props.onClick()
+    for (let i = 0; i < 8; i++) await Promise.resolve()
+    let treeRep = r.rerender()
+    let textRep = treeText(treeRep).join("\n")
+    for (const token of ["日报", "周报", "完成", "有进展", "卡住", "有效工时", "完成了", "有进展", "卡住 · 待决策", "下一步", "按目标汇总", "复制 Markdown", "导出 .md", "事实由台账事件即时计算"]) {
+      assert.ok(textRep.includes(token), "报告视图必须包含「" + token + "」：\n" + textRep.slice(0, 1500))
+    }
+    assert.ok(textRep.includes("目标甲"), "报告含按目标汇总：目标甲")
+    assert.ok(textRep.includes("本期进展 1/2 → 1/2（0 个百分点，1 次记录）"), "报告视图目标汇总显示本期进度对比：\n" + textRep.slice(-1000))
+    clickButton(treeRep, "周报")
+    for (let i = 0; i < 8; i++) await Promise.resolve()
+    treeRep = r.rerender()
+    textRep = treeText(treeRep).join("\n")
+    assert.ok(textRep.includes("周报") && textRep.includes("目标甲"), "切周报后即时重算")
+    // 复制 Markdown 无剪贴板 ⇒ 可选中文本回退
+    const rClip = await renderClientBoard(pV2, { sessionId: "s-1", fetchImpl: repFetch, clipboard: null, clicks: ["报告", "复制 Markdown"] })
+    assert.ok(rClip.text.includes("剪贴板不可用"), "复制失败时显示可选中文本块")
+    assert.ok(rClip.text.includes("# 工作") || rClip.text.includes("## 完成了"), "回退块包含 Markdown 全文")
 
-    // ④ 批38（§21.2 FR-2/FR-3/FR-4 · T-32/T-33/T-34）—— **真实客户端组件**渲染面
-    //
-    // ④-a T-32 · 优先级语义化（§21.2 FR-2）：priority>=1 才渲染（**0 与负数同待遇：一律不渲染**）；
-    //      文案 = **档位词**（不是裸数字）；四档边界逐条验（10/9 紧急 · 8/6 高 · 5/3 中 · 2/1 低）。
-    //   变异自证：删掉 PriorityBadge 里 `if (!isFinite(p) || p < 1) return null;` ⇒ 出现 P0 / P-3、
-    //      徽标变 10 枚 ⇒ 红；把档位词改回 `"P" + p` ⇒ 档位词与「不含 P10」两条同时红。
-    const wsPri = freshWs()
-    try {
-      seedLedger(wsPri, [
-        task("t-1", { priority: 0, owner: "s-1", createdBy: "s-1", title: "零权重的活" }),
-        task("t-2", { priority: 10, owner: "s-1", createdBy: "s-1", title: "最高权重的活" }),
-        task("t-3", { priority: 5, owner: "s-1", createdBy: "s-1", title: "中档权重的活" }),
-        task("t-4", { priority: 2, owner: "s-1", createdBy: "s-1", title: "低档权重的活" }),
-        // ★ 设计档 §18.4 T-21a（评审 #5）：负数一律不渲染，与 0 同待遇。
-        task("t-5", { priority: -3, owner: "s-1", createdBy: "s-1", title: "负权重的活" }),
-        // 档位边界（§21.2 FR-2）：≥9 紧急 / 6–8 高 / 3–5 中 / 1–2 低
-        task("t-6", { priority: 9, owner: "s-1", createdBy: "s-1", title: "紧急下界" }),
-        task("t-7", { priority: 8, owner: "s-1", createdBy: "s-1", title: "高档上界" }),
-        task("t-8", { priority: 6, owner: "s-1", createdBy: "s-1", title: "高档下界" }),
-        task("t-9", { priority: 3, owner: "s-1", createdBy: "s-1", title: "中档下界" }),
-        task("t-10", { priority: 1, owner: "s-1", createdBy: "s-1", title: "低档下界" }),
-      ], 1)
-      const pPri = buildTasksBoardPayload({ ws: wsPri, sessionId: "s-1", config: {}, drift: null })
-      const rPri = await renderClientBoard(pPri)
-      const badges = collectByClass(rPri.tree, "tc-tasks-prio")
-      const badgeTexts = badges.map((b) => treeText(b).join(""))
-      assert.equal(badges.length, 8,
-        "★ priority=0 与 priority=-3 的条目**都不渲染徽标元素**（只该有其余 8 枚；实测 " + JSON.stringify(badgeTexts) + "）")
-      // 文案 = 档位词：每条各两枚（10/9 紧急 · 8/6 高 · 5/3 中 · 2/1 低）
-      const labelCount = badgeTexts.reduce((m, x) => { m[x] = (m[x] || 0) + 1; return m }, {})
-      assert.deepEqual(labelCount, { "紧急": 2, "高": 2, "中": 2, "低": 2 },
-        "徽标文案必须是**档位词**（不是裸数字）：" + JSON.stringify(badgeTexts))
-      for (const raw of ["P10", "P5", "P2", "P0", "P-3"]) {
-        assert.ok(!rPri.text.includes(raw), "★ 看板文本里**不得**再出现裸数字徽标「" + raw + "」")
+    // ④ 手动写：新建目标表单 → POST /tasks/action {action:"goal_create"}；失败行内提示不假装成功
+    const actionCalls = []
+    let livePayload = pV2
+    const writeFetch = (url, init) => {
+      if (init && init.method === "POST") {
+        const body = JSON.parse(init.body)
+        actionCalls.push({ url: String(url), body })
+        const res = buildTaskActionRoute({ ws: wsV2, sessionId: body.sessionId, body, config: {}, drift: null })
+        if (res.ok === true) livePayload = res
+        return Promise.resolve({ json: () => Promise.resolve(res) })
       }
-      const classNameOf = (label) => {
-        const b = badges.find((x) => treeText(x).join("") === label)
-        assert.ok(b, "必须有徽标「" + label + "」（实测 " + JSON.stringify(badgeTexts) + "）")
-        return String(b.props.className)
+      if (String(url).includes("/tasks/report")) return Promise.resolve({ json: () => Promise.resolve(buildTaskReportRoute({ ws: wsV2, query: new URLSearchParams({ period: "day" }) })) })
+      return Promise.resolve({ json: () => Promise.resolve(livePayload) })
+    }
+    const rForm = await renderClientBoard(pV2, { sessionId: "s-1", fetchImpl: writeFetch })
+    clickButton(rForm.tree, "编辑目标")
+    let treeForm = rForm.rerender()
+    assert.ok(collectElements(treeForm, (el) => el.props["data-testid"] === "goal-form").length === 1, "点编辑目标出现目标表单")
+    clickButton(treeForm, "取消")
+    treeForm = rForm.rerender()
+    // 打开目标菜单 → 新建目标 → 填标题 → 创建
+    const pickBtn = collectByClass(treeForm, "tc-goalpick-btn")[0]
+    pickBtn.props.onClick()
+    treeForm = rForm.rerender()
+    clickButton(treeForm, "＋ 新建目标")
+    treeForm = rForm.rerender()
+    const titleInput = collectElements(treeForm, (el) => el.type === "input" && el.props["aria-label"] === "目标标题")[0]
+    assert.ok(titleInput, "新建目标表单有标题输入框")
+    titleInput.props.onChange({ target: { value: "人工新目标" } })
+    treeForm = rForm.rerender()
+    clickButton(treeForm, "创建目标")
+    for (let i = 0; i < 8; i++) await Promise.resolve()
+    treeForm = rForm.rerender()
+    assert.equal(actionCalls.length, 1, "点创建目标发出一次 POST /tasks/action")
+    assert.equal(actionCalls[0].url, "/thincoder-suite/api/tasks/action")
+    assert.equal(actionCalls[0].body.action, "goal_create")
+    assert.equal(actionCalls[0].body.sessionId, "s-1")
+    assert.equal(actionCalls[0].body.title, "人工新目标")
+    assert.ok(treeText(treeForm).join("\n").includes("人工新目标"), "成功后用返回载荷刷新并选中新目标")
+    assert.ok(readTasksView(wsV2).goals.some((gg) => gg.title === "人工新目标"), "写入真的落盘")
+    // 拒写（陈旧 rev）⇒ 行内错误提示、不乐观假成功
+    const staleFetch = (url, init) => {
+      if (init && init.method === "POST") {
+        const body = JSON.parse(init.body)
+        actionCalls.push({ url: String(url), body })
+        return Promise.resolve({ json: () => Promise.resolve(buildTaskActionRoute({ ws: wsV2, sessionId: body.sessionId, body: { ...body, expectedRev: 0 }, config: {}, drift: null })) })
       }
-      assert.ok(classNameOf("紧急").includes("tc-prio-urgent"), "≥9 ⇒ 紧急（tc-prio-urgent）：" + classNameOf("紧急"))
-      assert.ok(classNameOf("高").includes("tc-prio-high"), "6–8 ⇒ 高（tc-prio-high）：" + classNameOf("高"))
-      assert.ok(classNameOf("中").includes("tc-prio-mid"), "3–5 ⇒ 中（tc-prio-mid）：" + classNameOf("中"))
-      assert.ok(classNameOf("低").includes("tc-prio-low"), "1–2 ⇒ 低（tc-prio-low）：" + classNameOf("低"))
-      // 0 / 负数**行上**不得有徽标元素（不是「文本里没有 P0」那么弱）
-      const rowsPri = collectByClass(rPri.tree, "tc-tasks-row")
-      const rowOfPri = (id) => {
-        const r = rowsPri.find((x) => collectByClass(x, "tc-tasks-id").some((e) => treeText(e).join("") === id))
-        assert.ok(r, "必须能定位 " + id + " 的行")
-        return r
-      }
-      assert.equal(collectByClass(rowOfPri("t-1"), "tc-tasks-prio").length, 0, "priority=0 的行**不得有**徽标元素")
-      assert.equal(collectByClass(rowOfPri("t-5"), "tc-tasks-prio").length, 0, "priority=-3 的行**不得有**徽标元素（负数与 0 同待遇）")
-    } finally { rmSync(wsPri, { recursive: true, force: true }) }
-
-    // ④-c 2026-12-16 v2.1（有意取代旧「默认整行展开」决定）：默认紧凑单行 + 行头 button 渐进展开；
-    //   「全部展开」打开所有组/行但不主动开详情；「全部收起」清空 expandedRowIds 与 detailId 并折叠所有组。
-    //   变异自证：若默认渲染 check/归属/动作 ⇒ 下面「不得出现」红；行头不切 expandedRowIds ⇒ 点后无 check 红；
-    //   「全部收起」不清 detailId ⇒ 人话说明残留红；全部展开误开 detailId ⇒ 人话说明出现红。
-    const wsFold = freshWs()
-    try {
-      seedLedger(wsFold, [
-        task("t-1", { status: "在做", priority: 10, owner: "s-1", createdBy: "s-1", title: "可折叠的一条", check: "跑 X 看到 Y" }),
-        task("t-2", { status: "完成", evidence: "跑了 Y 全绿", owner: "s-1", createdBy: "s-1", title: "已完成的一条", check: "已完成核验" }),
-      ], 1)
-      const pFold = buildTasksBoardPayload({ ws: wsFold, sessionId: "s-1", config: {}, drift: null })
-      const rFold = await renderClientBoard(pFold)
-      assert.ok(findButton(rFold.tree, "全部展开"), "顶栏必须有「全部展开」控件")
-      assert.ok(findButton(rFold.tree, "全部收起"), "顶栏必须有「全部收起」控件")
-      // 默认紧凑单行：标题/编号/状态/优先级在；check、归属、动作不渲染；done 组默认折叠但计数常显。
-      assert.ok(rFold.defaultText.includes("可折叠的一条") && rFold.defaultText.includes("t-1"), "默认紧凑行显示编号与标题")
-      assert.ok(rFold.defaultText.includes("在做"), "默认紧凑行显示状态")
-      assert.equal(collectByClass(rFold.tree, "tc-tasks-prio").length, 1, "默认紧凑行显示优先级徽标")
-      assert.ok(rFold.defaultText.includes("已完成（1）"), "完成组默认折叠但计数常显")
-      assert.ok(!rFold.defaultText.includes("已完成的一条"), "完成组默认折叠 ⇒ 不渲染其任务行")
-      assert.ok(!rFold.defaultText.includes("怎么算完成："), "默认紧凑行不渲染 check：\n" + rFold.defaultText)
-      assert.ok(!rFold.defaultText.includes("归属："), "默认紧凑行不渲染归属")
-      for (const act of ["看详情", "问这一项", "在侧边聊"]) {
-        assert.equal(findButton(rFold.tree, act), null, "默认紧凑行不渲染动作按钮「" + act + "」")
-      }
-      const head1 = collectByClass(rowById(rFold.tree, "t-1"), "tc-tasks-rowhead")[0]
-      assert.ok(head1 && head1.type === "button", "行头必须是独立 button")
-      assert.equal(head1.props["aria-expanded"], "false", "默认行头 aria-expanded=false")
-      // 点行头仅该行展开（check/归属/动作出现），不打开详情。
-      clickRowHead(rFold.tree, "t-1")
-      const treeOne = rFold.rerender()
-      const textOne = treeText(treeOne).join("\n")
-      assert.ok(textOne.includes("怎么算完成：跑 X 看到 Y"), "点行头后该行展示 check")
-      assert.ok(textOne.includes("归属：s-1"), "点行头后该行展示归属")
-      assert.ok(findButton(treeOne, "看详情") && findButton(treeOne, "问这一项"), "展开行后动作可见")
-      assert.ok(!textOne.includes("人话说明"), "点行头只切 expandedRowIds，不打开详情")
-      const head1b = collectByClass(rowById(treeOne, "t-1"), "tc-tasks-rowhead")[0]
-      assert.equal(head1b.props["aria-expanded"], "true", "展开后行头 aria-expanded=true")
-      assert.ok(!treeText(treeOne).join("\n").includes("已完成的一条"), "只展开该行：完成组仍保持折叠")
-      // 「全部展开」打开所有组与行，但不主动打开 detailId。
-      const rExpanded = await renderClientBoard(pFold, { clicks: ["全部展开"] })
-      assert.ok(rExpanded.text.includes("怎么算完成：跑 X 看到 Y"), "全部展开后未完成行内容可见")
-      assert.ok(rExpanded.text.includes("已完成的一条"), "全部展开打开完成组")
-      assert.ok(rExpanded.text.includes("看详情"), "全部展开打开各行动作")
-      assert.ok(!rExpanded.text.includes("人话说明"), "全部展开不主动打开 detailId")
-      // 「全部展开 → 看详情 → 全部收起」：详情关闭、所有组折叠（行与组标题内不渲染任务行）。
-      const rSeq = await renderClientBoard(pFold, { clicks: ["全部展开", "看详情"] })
-      assert.ok(rSeq.text.includes("人话说明"), "前置：点开行后看详情确实展示详情")
-      const rClosed = await renderClientBoard(pFold, { clicks: ["全部展开", "看详情", "全部收起"] })
-      assert.ok(!rClosed.text.includes("人话说明"), "全部收起必须同时关闭已打开详情")
-      assert.ok(!rClosed.text.includes("怎么算完成："), "全部收起清空 expandedRowIds 并折叠所有组")
-      assert.ok(!rClosed.text.includes("已完成的一条"), "全部收起折叠完成组")
-      assert.ok(rClosed.text.includes("任务（1）") && rClosed.text.includes("已完成（1）"), "折叠后组标题与计数仍在")
-      // 可逆：全部收起后再全部展开 ⇒ 行/组回来，但不自动打开新详情。
-      const rReopen = await renderClientBoard(pFold, { clicks: ["全部展开", "看详情", "全部收起", "全部展开"] })
-      assert.ok(rReopen.text.includes("怎么算完成：跑 X 看到 Y") && rReopen.text.includes("已完成的一条"), "全部展开把组与行带回来（可逆）")
-      assert.ok(!rReopen.text.includes("人话说明"), "全部收起关闭的详情不会被全部展开重新打开")
-    } finally { rmSync(wsFold, { recursive: true, force: true }) }
-
-    // ④-b 2026-12-16 v2.1（有意取代旧「五态环图」决定）：分段进度船 + 五态计数来自 host 派生字段；
-    //   不读合并口径 counts.doing、不前端重算、不保留假环图。
-    //   变异自证：写成从 payload.ledger 自己数/错把已接手并入在做 ⇒ 计数与已接手=1 断言红；
-    //   把进度条画进 claimable 或旧载荷缺失时当 0 补齐 ⇒ 对应隐藏断言红。
-    const wsRing = freshWs()
-    try {
-      seedLedger(wsRing, [
-        task("t-1", { status: "待办", owner: "s-1", createdBy: "s-1" }),
-        task("t-2", { status: "待办", owner: "s-1", createdBy: "s-1" }),
-        task("t-3", { status: "已接手", owner: "s-1", createdBy: "s-1" }),
-        task("t-4", { status: "在做", owner: "s-1", createdBy: "s-1" }),
-        task("t-5", { status: "卡住", blockedBy: "self", blockedReason: "等自己动手", owner: "s-1", createdBy: "s-1" }),
-        task("t-6", { status: "完成", evidence: "跑了 node --test：12/12 绿", owner: "s-1", createdBy: "s-1" }),
-        task("t-7", { status: "未知态", owner: "s-1", createdBy: "s-1", title: "未知状态的一条" }),
-      ], 2)
-      const pRing = buildTasksBoardPayload({ ws: wsRing, sessionId: "s-1", config: {}, drift: null })
-      const mineRing = pRing.views.mine
-      // 2026-12-16 审计修复（T-12 未知状态夹具）：readTasksView 的 normalizeTask 丢弃非五态条目并标
-      // malformed:true（lib/tasks.mjs 存储/读面不改）。t-7 的 status:"未知态" 不进入 scoped ⇒ 真实读面
-      // 只有 6 行、host unknown=0、progress total=6 percent=17；被丢弃行不得计入 host unknown。
-      assert.equal(pRing.malformed, true, "自证：t-7 非五态被读面丢弃 ⇒ malformed:true（不改 lib/tasks.mjs）")
-      assert.equal(mineRing.count, 6, "t-7 被读面丢弃 ⇒ 本会话 scope 只有 6 行")
-      assert.equal(pRing.counts.doing, 2,
-        "自证：counts.doing = 「已接手 + 在做」合并数 2，已接手 1 不得被并进在做")
-      assert.deepEqual(mineRing.statusCounts, { "待办": 2, "已接手": 1, "在做": 1, "卡住": 1, "完成": 1, unknown: 0 },
-        "statusCounts = 五态 + unknown，决策项也按自身状态计入；已接手不并入在做；被丢弃行不计入 unknown")
-      assert.deepEqual(mineRing.progress, { done: 1, total: 6, percent: 17 },
-        "progress = done/total/percent（round(1/6*100)=17）；total 只计读面保留的 6 行")
-      const sumCounts = Object.values(mineRing.statusCounts).reduce((a, b) => a + b, 0)
-      assert.equal(sumCounts, mineRing.count, "sum(statusCounts) === view.count")
-      const rRing = await renderClientBoard(pRing)
-      assert.equal(collectByClass(rRing.tree, "tc-tasks-donut").length, 0, "旧大环图不得再渲染")
-      assert.ok(!rRing.text.includes("总数"), "旧环图中心文案不得残留")
-      assert.equal(collectByClass(rRing.tree, "tc-tasks-overview").length, 1, "顶部必须渲染紧凑概览")
-      const countTexts = collectByClass(rRing.tree, "tc-tasks-count-item").map((x) => treeText(x).join(""))
-      assert.deepEqual(countTexts,
-        ["待办 2", "已接手 1", "在做 1", "卡住 1", "完成 1"],
-        "五态计数来自 host statusCounts（unknown=0 时不渲染「未知」项，不靠颜色/不自算）：" + JSON.stringify(countTexts))
-      const segs = collectByClass(rRing.tree, "tc-tasks-progress-seg")
-      assert.equal(segs.length, 5, "分段进度条 = 五态五段（host unknown=0 不再有 unknown 段）")
-      assert.deepEqual(segs.map((s) => s.props.style.background),
-        ["#94A3B8", "#6366F1", "#0EA5E9", "#EF4444", "#22C55E"], "五态分段配色 = 既有色板")
-      const widths = segs.map((s) => parseFloat(String(s.props.style.width)))
-      assert.ok(Math.abs(widths.reduce((a, b) => a + b, 0) - 100) < 0.01, "分段宽度按 host 计数占比合计 100%：" + JSON.stringify(widths))
-      assert.ok(Math.abs(widths[0] - (2 / 6) * 100) < 0.01, "待办段宽 = 2/6")
-      assert.equal(collectByClass(rRing.tree, "tc-tasks-progress-cap").map((x) => treeText(x).join(""))[0],
-        "完成 1/6 · 17%", "进度文字按 host progress 读数")
-      const track = collectByClass(rRing.tree, "tc-tasks-progress-track")[0]
-      assert.ok(track && track.props.role === "progressbar" && track.props["aria-valuenow"] === "17", "进度条有无障碍语义与 host percent")
-      // 合成 payload（不经 readTasksView，直接给 buildTasksBoardPayload 结果补 statusCounts.unknown=1 / total 相应值）：
-      // 覆盖显式六键齐全的合法形状下「未知 N」计数与第 6 段中性色 #A8A29E。
-      // 变异自证：删掉 unknown 计数项或 unknown 段/改中性色 ⇒ 下面断言红；把 unknown 并入待办 ⇒ 计数不再相等红。
-      const pSynth = JSON.parse(JSON.stringify(pRing))
-      pSynth.views.mine.statusCounts = { "待办": 2, "已接手": 1, "在做": 1, "卡住": 1, "完成": 1, unknown: 1 }
-      pSynth.views.mine.progress = { done: 1, total: 7, percent: 14 }
-      pSynth.sections = pSynth.views.mine.sections
-      const rSynth = await renderClientBoard(pSynth)
-      const synthCounts = collectByClass(rSynth.tree, "tc-tasks-count-item").map((x) => treeText(x).join(""))
-      assert.deepEqual(synthCounts, ["待办 2", "已接手 1", "在做 1", "卡住 1", "完成 1", "未知 1"],
-        "显式六键合法 statusCounts ⇒ 未知 N 计数来自 host：" + JSON.stringify(synthCounts))
-      const synthSegs = collectByClass(rSynth.tree, "tc-tasks-progress-seg")
-      assert.equal(synthSegs.length, 6, "unknown>0 时分段进度条 = 五态 + unknown 六段")
-      assert.equal(synthSegs[5].props.style.background, "#A8A29E", "unknown 第 6 段用中性色而非任一五态色")
-      assert.equal(synthSegs[5].props["data-status"], "unknown", "第 6 段标记 unknown 状态")
-      const synthWidths = synthSegs.map((s) => parseFloat(String(s.props.style.width)))
-      assert.ok(Math.abs(synthWidths.reduce((a, b) => a + b, 0) - 100) < 0.01, "合成六段宽度按 total=7 合计 100%：" + JSON.stringify(synthWidths))
-      assert.ok(Math.abs(synthWidths[5] - (1 / 7) * 100) < 0.01, "unknown 段宽 = 1/7")
-      assert.equal(collectByClass(rSynth.tree, "tc-tasks-progress-cap").map((x) => treeText(x).join(""))[0],
-        "完成 1/7 · 14%", "合成 payload 的进度文字仍按 host progress 读数")
-      // 旧载荷降级（互斥拆分，各自可单独变红）：
-      // (1) statusCounts 合法但 progress 缺失 ⇒ 隐藏进度条、保留计数分布（不把缺失当 0）。
-      const legacyNoProgress = JSON.parse(JSON.stringify(pRing))
-      delete legacyNoProgress.views.mine.progress
-      legacyNoProgress.sections = legacyNoProgress.views.mine.sections
-      const rLegacyNoProgress = await renderClientBoard(legacyNoProgress)
-      assert.equal(collectByClass(rLegacyNoProgress.tree, "tc-tasks-progress").length, 0, "statusCounts 合法但 progress 缺失 ⇒ 隐藏进度条")
-      assert.equal(collectByClass(rLegacyNoProgress.tree, "tc-tasks-counts").length, 1, "progress 缺失不得连带隐藏合法计数分布")
-      assert.deepEqual(collectByClass(rLegacyNoProgress.tree, "tc-tasks-count-item").map((x) => treeText(x).join("")),
-        ["待办 2", "已接手 1", "在做 1", "卡住 1", "完成 1"], "旧载荷仍按合法 statusCounts 渲染分布")
-      assert.ok(rLegacyNoProgress.text.includes("任务台账：待你决策") && rLegacyNoProgress.text.includes("t-1"), "旧载荷仍保留文本计数与任务列表")
-      // (2) statusCounts 合法但 progress 形状非法（done 为字符串）⇒ 同样只隐藏进度条、保留计数分布。
-      const legacyBadProgress = JSON.parse(JSON.stringify(pRing))
-      legacyBadProgress.views.mine.progress = { done: "1", total: 6, percent: 17 }
-      legacyBadProgress.sections = legacyBadProgress.views.mine.sections
-      const rLegacyBadProgress = await renderClientBoard(legacyBadProgress)
-      assert.equal(collectByClass(rLegacyBadProgress.tree, "tc-tasks-progress").length, 0, "statusCounts 合法但 progress 形状非法 ⇒ 隐藏进度条")
-      assert.equal(collectByClass(rLegacyBadProgress.tree, "tc-tasks-counts").length, 1, "progress 非法不得连带隐藏合法计数分布")
-      assert.deepEqual(collectByClass(rLegacyBadProgress.tree, "tc-tasks-count-item").map((x) => treeText(x).join("")),
-        ["待办 2", "已接手 1", "在做 1", "卡住 1", "完成 1"], "progress 非法时计数分布保持来自合法 statusCounts")
-      // (3) progress 合法但 statusCounts 形状非法（负数；六键齐全）⇒ 两者都不渲染。
-      const badCounts = JSON.parse(JSON.stringify(pRing))
-      badCounts.views.mine.statusCounts = { "待办": -1, "已接手": 1, "在做": 1, "卡住": 1, "完成": 1, unknown: 0 }
-      badCounts.views.mine.progress = { done: 1, total: 6, percent: 17 }
-      badCounts.sections = badCounts.views.mine.sections
-      const rBadCounts = await renderClientBoard(badCounts)
-      assert.equal(collectByClass(rBadCounts.tree, "tc-tasks-counts").length, 0, "statusCounts 形状非法 ⇒ 不渲染计数分布")
-      assert.equal(collectByClass(rBadCounts.tree, "tc-tasks-progress").length, 0, "progress 合法但 statusCounts 非法 ⇒ 同样不渲染进度条")
-      assert.ok(rBadCounts.text.includes("t-1"), "statusCounts/progress 不可用时仍保留任务列表")
-      // claimable scope：只显示分布/计数，绝不显示完成进度条，也不误用合并 counts.doing。
-      const wsClaimRv = freshWs()
-      try {
-        seedLedger(wsClaimRv, [task("t-1", { status: "待办", owner: "s-other", createdBy: "s-other", title: "待接手的活" })], 1)
-        const pClaim = buildTasksBoardPayload({ ws: wsClaimRv, sessionId: "s-1", config: {}, drift: null })
-        assert.deepEqual(pClaim.views.claimable.statusCounts, { "待办": 1, "已接手": 0, "在做": 0, "卡住": 0, "完成": 0, unknown: 0 })
-        const rClaim = await renderClientBoard(pClaim, { clicks: ["待接手（1）"] })
-        assert.equal(collectByClass(rClaim.tree, "tc-tasks-progress").length, 0, "claimable 只含未完成项 ⇒ 隐藏完成进度条")
-        assert.equal(collectByClass(rClaim.tree, "tc-tasks-overview").length, 1, "claimable 仍保留概览计数")
-        const cc = collectByClass(rClaim.tree, "tc-tasks-count-item").map((x) => treeText(x).join(""))
-        assert.deepEqual(cc, ["待办 1", "已接手 0", "在做 0", "卡住 0", "完成 0"], "claimable 显示 host 分布计数（不是假进度）")
-        assert.ok(findButton(rClaim.tree, "接手"), "claimable 紧凑行直接显示紧凑「接手」按钮")
-        const claimRow = rowById(rClaim.tree, "t-1")
-        assert.ok(claimRow, "claimable 行已渲染")
-        const claimHead = collectByClass(claimRow, "tc-tasks-rowhead")[0]
-        assert.ok(claimHead && claimHead.props["aria-expanded"] === "false", "claimable 行默认紧凑折叠")
-        const claimBtn = collectByClass(claimRow, "tc-tasks-claim-compact")[0]
-        assert.ok(claimBtn, "紧凑接手按钮在行内")
-        assert.equal(claimBtn.type, "button", "紧凑接手本身是 button")
-        assert.equal(collectByClass(claimHead, "tc-tasks-claim-compact").length, 0, "行头 button 内不得嵌套接手按钮")
-        assert.ok(collectByTag(claimRow, "button").length >= 2, "行头与接手是兄弟 button")
-      } finally { rmSync(wsClaimRv, { recursive: true, force: true }) }
-      // 空集边界：host 有效全零计数可显示 0/0；旧环图类不存在。
-      const wsEmptyRing = freshWs()
-      try {
-        const pEmpty = buildTasksBoardPayload({ ws: wsEmptyRing, sessionId: "s-1", config: {}, drift: null })
-        const rEmpty = await renderClientBoard(pEmpty)
-        assert.equal(collectByClass(rEmpty.tree, "tc-tasks-donut").length, 0, "空账本不渲染假环图")
-        assert.ok(!rEmpty.text.includes("总数"), "空账本不得出现环图的中心文案")
-        assert.ok(rEmpty.text.includes(pEmpty.emptyState), "空账本走 host emptyState")
-      } finally { rmSync(wsEmptyRing, { recursive: true, force: true }) }
-    } finally { rmSync(wsRing, { recursive: true, force: true }) }
-
-    // ④-d T-34 · 五态更显眼（§21.2 FR-4）：① 每行左侧 4px 状态色条 ② 状态 pill 实心彩色（白字）
-    //   ③ 分区标题带状态色条 ④ 顶栏（看板正文顶部）五态图例行。
-    //   变异自证：删掉 TaskRow 的 `.tc-tasks-stripe` 元素 ⇒ 色条断言红；把状态 pill 的 `tc-st-*` 类去掉
-    //   ⇒ 实心类断言红；删掉分区色条 / 图例 ⇒ 对应断言红。
-    const wsVis = freshWs()
-    try {
-      seedLedger(wsVis, [
-        task("t-1", { kind: "decision", status: "待办", owner: "s-1", createdBy: "s-1" }),
-        task("t-2", { status: "待办", owner: "s-1", createdBy: "s-1" }),
-        task("t-3", { status: "已接手", owner: "s-1", createdBy: "s-1" }),
-        task("t-4", { status: "在做", owner: "s-1", createdBy: "s-1" }),
-        task("t-5", { status: "卡住", blockedBy: "self", blockedReason: "等自己动手", owner: "s-1", createdBy: "s-1" }),
-        task("t-6", { status: "完成", evidence: "跑了 12/12 绿", owner: "s-1", createdBy: "s-1" }),
-      ], 2)
-      const pVis = buildTasksBoardPayload({ ws: wsVis, sessionId: "s-1", config: {}, drift: null })
-      // 2026-12-16 v2.1：done 组默认折叠；此处先「全部展开」以便逐行检验五态视觉（默认折叠在 ④-c 已验）。
-      const rVis = await renderClientBoard(pVis, { clicks: ["全部展开"] })
-      const VIS_COLORS = { "待办": "#94A3B8", "已接手": "#6366F1", "在做": "#0EA5E9", "卡住": "#EF4444", "完成": "#22C55E" }
-      const VIS_CLASSES = { "待办": "tc-st-todo", "已接手": "tc-st-claim", "在做": "tc-st-doing", "卡住": "tc-st-block", "完成": "tc-st-done" }
-      const STATUS_BY_ID = { "t-1": "待办", "t-2": "待办", "t-3": "已接手", "t-4": "在做", "t-5": "卡住", "t-6": "完成" }
-      // ① 每行一条状态色条，颜色 = 该行状态色；② 状态 pill 带实心色类且文案仍是状态词
-      const rowsVis = collectByClass(rVis.tree, "tc-tasks-row")
-      assert.equal(rowsVis.length, 6, "六条各一行（实测 " + rowsVis.length + "）")
-      for (const row of rowsVis) {
-        const idEl = collectByClass(row, "tc-tasks-id")[0]
-        assert.ok(idEl, "每行必须有编号元素")
-        const id = treeText(idEl).join("")
-        assert.ok(STATUS_BY_ID[id], "夹具外的行：" + id)
-        const stripes = collectByClass(row, "tc-tasks-stripe")
-        assert.equal(stripes.length, 1, id + " 必须恰有一条状态色条（FR-4 ①）")
-        assert.equal(stripes[0].props.style.background, VIS_COLORS[STATUS_BY_ID[id]],
-          id + " 的色条颜色必须 = 状态色（实测 " + JSON.stringify(stripes[0].props.style) + "）")
-        const pills = collectByClass(row, "tc-tasks-status")
-        assert.equal(pills.length, 1, id + " 必须恰有一个状态 pill")
-        const cls = String(pills[0].props.className)
-        assert.ok(cls.includes(VIS_CLASSES[STATUS_BY_ID[id]]),
-          id + " 的状态 pill 必须带实心色类 " + VIS_CLASSES[STATUS_BY_ID[id]] + "（实测 " + cls + "）")
-        assert.ok(treeText(pills[0]).join("").startsWith(STATUS_BY_ID[id]),
-          id + " 的 pill 文案必须仍是状态词（T-4a/T-17 依赖，不改文案；实测 " + JSON.stringify(treeText(pills[0])) + "）")
-      }
-      // 实心 pill 的样式面：类 ↔ 色值逐条在场 + 白字
-      const cSrcVis = readFileSync(join(PLUGIN_DIR, "lib", "client.js"), "utf8")
-      for (const [st, cls] of Object.entries(VIS_CLASSES)) {
-        const body = styleBodyOf(cSrcVis, "." + cls)
-        assert.ok(body && body.includes("background:" + VIS_COLORS[st]),
-          "." + cls + " 必须是实心底色 " + VIS_COLORS[st] + "（实测 " + body + "）")
-      }
-      assert.ok(styleBodyOf(cSrcVis, ".tc-tasks-status").includes("color:#FFFFFF"),
-        "状态 pill 必须白字（实心底色上可读，FR-4 ②）")
-      // ③ 分区标题色条：四个分区（待你决策/卡住/任务/已完成）各一条
-      const secbars = collectByClass(rVis.tree, "tc-tasks-secbar")
-      assert.equal(secbars.length, 4, "四个分区标题都必须带状态色条（实测 " + secbars.length + "）")
-      assert.deepEqual(secbars.map((b) => b.props.style.background).sort(),
-        ["#0EA5E9", "#22C55E", "#94A3B8", "#EF4444"], "分区色条 = 分区语义对应的五态色（FR-4 ③）")
-      // ④ 五态图例行（FR-4 ④）
-      const legendEls = collectByClass(rVis.tree, "tc-tasks-legend5")
-      // ★ 2026-10-18 交付评审 #1 订正：原断言只验「图例存在」，咬不住**位置** ——
-  //   图例曾被挂在滚动区里，任务一多就滚走（恰恰在这个它本该解决问题的场景失效）。
-  //   现判据：图例存在 **且** 它渲染在 `tc-tasks-legendwrap` 固定层里（不在 TasksBoardBody 的滚动子树内）。
-  assert.equal(legendEls.length, 1, "看板顶部必须有五态图例行")
-  assert.ok(!/nodes\.push\(h\(StatusLegend/.test(cSrcVis), "★ 五态图例不得再挂在滚动区（TasksBoardBody）里")
-  assert.ok(/className: "tc-tasks-legendwrap"[\s\S]{0,80}StatusLegend/.test(cSrcVis)
-    || /h\(StatusLegend, \{\}\)/.test(cSrcVis), "★ 五态图例必须在固定层（tc-tasks-legendwrap）渲染")
-      const legendItems = collectByClass(legendEls[0], "tc-tasks-legend5-item")
-      assert.deepEqual(legendItems.map((x) => treeText(x).join("")), ["待办", "已接手", "在做", "卡住", "完成"],
-        "图例必须逐条列出五态（顺序 = 五态色板顺序）")
-      assert.deepEqual(legendItems.map((x) => collectByClass(x, "tc-tasks-legend5-dot")[0].props.style.background),
-        ["#94A3B8", "#6366F1", "#0EA5E9", "#EF4444", "#22C55E"], "图例色点 = 五态色板")
-    } finally { rmSync(wsVis, { recursive: true, force: true }) }
-
-    // ④-e 2026-12-16 v2.1 UI 交互矩阵：防漂移摘要 / 长阻断原因截断 / 行头单行展开 / 详情独立 / 八档筛选 /
-    //   总览不受筛选影响 / 空筛选 vs host 空态 / scope 切换重置 / 刷新轮询保留（无 storage）。
+      return Promise.resolve({ json: () => Promise.resolve(readTasksView(wsV2) && buildTasksBoardPayload({ ws: wsV2, sessionId: "s-1", config: {}, drift: null })) })
+    }
+    const rStale = await renderClientBoard(buildTasksBoardPayload({ ws: wsV2, sessionId: "s-1", config: {}, drift: null }), { sessionId: "s-1", fetchImpl: staleFetch, clicks: ["编辑目标"] })
+    clickButton(rStale.tree, "保存目标")
+    for (let i = 0; i < 8; i++) await Promise.resolve()
+    const staleTree = rStale.rerender()
+    assert.ok(treeText(staleTree).join("\n").includes("写入被拒"), "拒写必须行内提示：\n" + treeText(staleTree).join("\n").slice(0, 400))
+    assert.ok(treeText(staleTree).join("\n").includes("rev-conflict"), "提示含写门拒绝码")
+    const staleAlerts = collectElements(staleTree, (el) => el.props && el.props.role === "alert" && String(el.props.className || "").includes("tc-msg error"))
+    assert.ok(staleAlerts.some((el) => treeText(el).join("").includes("写入被拒") && treeText(el).join("").includes("rev-conflict")),
+      "真实拒写（rev-conflict）仍必须用红色错误条 role=alert + tc-msg error")
+    // v3 终审 finding 4：目标原样保存（无字段变化）→ 写门仍以 no-fields 拒绝且零写入（行为不变），界面显示中性提示、不是红色拒写错误
     {
-      // 防漂移默认折叠为一行摘要，可展开/收起（沿用 T-12 主 payload）。
-      assert.ok(r.defaultText.includes("防漂移状态区") && r.defaultText.includes("展开摘要"), "防漂移默认折叠为一行摘要")
-      assert.ok(!r.defaultText.includes("本回合被推回次数"), "默认折叠不铺开防漂移明细")
-      const rDriftOpen = await renderClientBoard(payload, { clicks: ["展开摘要"] })
-      assert.ok(rDriftOpen.text.includes("本回合被推回次数") && rDriftOpen.text.includes("当前目标"), "展开摘要显示完整防漂移读数")
-      assert.ok(findButton(rDriftOpen.tree, "收起摘要"), "展开后可收起摘要")
-      const wsMatrix = freshWs()
-      const wsOnlyTodo = freshWs()
-      const wsEmptyUi = freshWs()
-      try {
-        const longReason = "等自己动手：这是一个很长很长的阻断原因，超过三十六个字符就要截断显示，并在悬停 title 里保留全文"
-        seedLedger(wsMatrix, [
-          task("t-1", { kind: "decision", status: "待办", title: "决策待办项", check: "t-1 的检查", owner: "s-1", createdBy: "s-1" }),
-          task("t-2", { status: "待办", title: "普通待办项", check: "t-2 的检查", owner: "s-1", createdBy: "s-1" }),
-          task("t-3", { status: "已接手", title: "已接手项", check: "t-3 的检查", owner: "s-1", createdBy: "s-1" }),
-          task("t-4", { status: "在做", title: "在做项", check: "t-4 的检查", owner: "s-1", createdBy: "s-1" }),
-          task("t-5", { status: "卡住", blockedBy: "self", blockedReason: longReason, title: "卡住的普通项", check: "t-5 的检查", owner: "s-1", createdBy: "s-1" }),
-          task("t-6", { status: "完成", evidence: "跑了", title: "完成项", check: "t-6 的检查", owner: "s-1", createdBy: "s-1" }),
-          task("t-7", { kind: "decision", status: "卡住", blockedBy: "external", blockedReason: "等用户拍板", title: "卡住的决策项", check: "t-7 的检查", owner: "s-1", createdBy: "s-1" }),
-          task("t-8", { status: "待办", title: "别人的活", check: "t-8 的检查", owner: "s-other", createdBy: "s-other" }),
-        ], 3)
-        const driftM = { goal: { id: "g-1", objective: "验证摘要" }, criteria: { check: "node --test" }, debts: [], pushback: 2 }
-        const pM = buildTasksBoardPayload({ ws: wsMatrix, sessionId: "s-1", config: {}, drift: driftM })
-        assert.equal(pM.views.mine.count, 7, "本会话 7 条（别人的不计入）")
-        const rM0 = await renderClientBoard(pM)
-        assert.ok(rM0.defaultText.includes("决策待办项") && !rM0.defaultText.includes("t-1 的检查"), "默认只显示紧凑单行")
-        // 长阻断原因：紧凑行短显示（截断），悬停 title 保留全文。
-        const r5row = rowById(rM0.tree, "t-5")
-        const reasonEl = collectByClass(r5row, "tc-tasks-blockreason")[0]
-        assert.ok(reasonEl, "卡住行紧凑行显示短阻断原因")
-        assert.ok(treeText(reasonEl).join("").length < longReason.length, "过长阻断原因在紧凑行截断显示")
-        assert.ok(String(reasonEl.props.title).includes(longReason), "阻断原因悬停 title 保留全文")
-        // 点行头仅该行展开（t-1 展开后 t-2 仍紧凑），且不打开详情。
-        clickRowHead(rM0.tree, "t-1")
-        const treeM1 = rM0.rerender()
-        const textM1 = treeText(treeM1).join("\n")
-        assert.ok(textM1.includes("t-1 的检查"), "点行头后该行展示 check")
-        assert.ok(!textM1.includes("t-2 的检查"), "其他行仍保持紧凑（仅该行展开）")
-        assert.equal(collectByClass(rowById(treeM1, "t-2"), "tc-tasks-rowhead")[0].props["aria-expanded"], "false", "未点的行 aria-expanded=false")
-        assert.equal(collectByClass(rowById(treeM1, "t-1"), "tc-tasks-rowhead")[0].props["aria-expanded"], "true", "被点的行 aria-expanded=true")
-        // 详情由独立 detailId 控制：看详情不改变 expandedRowIds；行头收起不关闭详情；全部收起关闭详情。
-        clickButton(treeM1, "看详情")
-        const treeM2 = rM0.rerender()
-        const textM2 = treeText(treeM2).join("\n")
-        assert.ok(textM2.includes("人话说明"), "看详情打开独立 detailId")
-        assert.equal(collectByClass(rowById(treeM2, "t-1"), "tc-tasks-rowhead")[0].props["aria-expanded"], "true", "看详情不改变 expandedRowIds")
-        clickRowHead(treeM2, "t-1")
-        const treeM3 = rM0.rerender()
-        assert.equal(collectByClass(rowById(treeM3, "t-1"), "tc-tasks-rowhead")[0].props["aria-expanded"], "false", "行头可单独收起该行")
-        assert.ok(treeText(treeM3).join("\n").includes("人话说明"), "行头收起不改 detailId：详情仍由 detailId 控制")
-        clickButton(treeM3, "全部收起")
-        const treeM4 = rM0.rerender()
-        assert.ok(!treeText(treeM4).join("\n").includes("人话说明"), "全部收起同时关闭详情")
-        // 八档筛选矩阵（待决策与五态可重叠；未完成=非完成；命中分组自动展开，尤其 done）。
-        const idsVisible = (tree) => collectByClass(tree, "tc-tasks-id").map((e) => treeText(e).join("")).sort()
-        const matrix = [
-          ["未完成", ["t-1", "t-2", "t-3", "t-4", "t-5", "t-7"]],
-          ["待决策", ["t-1", "t-7"]],
-          ["待办", ["t-1", "t-2"]],
-          ["已接手", ["t-3"]],
-          ["在做", ["t-4"]],
-          ["卡住", ["t-5", "t-7"]],
-          ["完成", ["t-6"]],
-        ]
-        for (const [label, expected] of matrix) {
-          const rf = await renderClientBoard(pM, { clicks: [label] })
-          assert.deepEqual(idsVisible(rf.tree), expected.slice().sort(), "筛选「" + label + "」命中集合正确")
+      const payloadBeforeNoop = buildTasksBoardPayload({ ws: wsV2, sessionId: "s-1", config: {}, drift: null })
+      const noopCalls = []
+      const noopFetch = (url, init) => {
+        if (init && init.method === "POST") {
+          const body = JSON.parse(init.body)
+          noopCalls.push(body)
+          return Promise.resolve({ json: () => Promise.resolve(buildTaskActionRoute({ ws: wsV2, sessionId: body.sessionId, body, config: {}, drift: null })) })
         }
-        const rAll = await renderClientBoard(pM, { clicks: ["全部", "全部展开"] })
-        assert.deepEqual(idsVisible(rAll.tree), ["t-1", "t-2", "t-3", "t-4", "t-5", "t-6", "t-7"], "全部筛选 + 全部展开显示当前 scope 全部行")
-        // 完成筛选自动展开 done 组（未点全部展开也看得到完成项）。
-        const rDoneF = await renderClientBoard(pM, { clicks: ["完成"] })
-        assert.ok(rDoneF.text.includes("完成项") && rDoneF.text.includes("t-6 的检查") === false, "完成筛选自动展开 done 组（行仍紧凑）")
-        assert.equal(collectByClass(rowById(rDoneF.tree, "t-6"), "tc-tasks-rowhead")[0].props["aria-expanded"], "false", "筛选只自动展开分组，不自动展开行")
-        // 筛选只过滤列表，总览（host 派生计数/进度）保持当前 scope 全量。
-        const rTodoF = await renderClientBoard(pM, { clicks: ["待办"] })
-        const countTextsFiltered = collectByClass(rTodoF.tree, "tc-tasks-count-item").map((x) => treeText(x).join(""))
-        assert.deepEqual(countTextsFiltered, ["待办 2", "已接手 1", "在做 1", "卡住 2", "完成 1"], "筛选不改总览五态计数")
-        assert.equal(collectByClass(rTodoF.tree, "tc-tasks-progress-cap").map((x) => treeText(x).join(""))[0], "完成 1/7 · 14%", "筛选不改总览进度")
-        assert.deepEqual(idsVisible(rTodoF.tree), ["t-1", "t-2"], "待办筛选只显示待办任务")
-        // 空筛选态区别于 host emptyState。
-        seedLedger(wsOnlyTodo, [task("t-1", { status: "待办", owner: "s-1", createdBy: "s-1", title: "只有待办" })], 1)
-        const pOnly = buildTasksBoardPayload({ ws: wsOnlyTodo, sessionId: "s-1", config: {}, drift: null })
-        const rNoMatch = await renderClientBoard(pOnly, { clicks: ["完成"] })
-        assert.ok(rNoMatch.text.includes("当前筛选无匹配"), "筛选无命中显示独立空态文案")
-        const pEmptyUi = buildTasksBoardPayload({ ws: wsEmptyUi, sessionId: "s-1", config: {}, drift: null })
-        const rHostEmpty = await renderClientBoard(pEmptyUi)
-        assert.ok(rHostEmpty.text.includes(pEmptyUi.emptyState), "账本无任务走 host emptyState")
-        assert.ok(!rHostEmpty.text.includes("当前筛选无匹配"), "host emptyState 不是筛选无匹配")
-        // 刷新/轮询保留内存态（activeFilter / expandedRowIds / detailId）；scope 切换全部重置。
-        const harnessUi = makeHookHarness()
-        const { exports: modUi } = loadClientBundle({
-          React: harnessUi.React,
-          fetchImpl: () => Promise.resolve({ json: () => Promise.resolve(pM) }),
-        })
-        let tabUi = null
-        modUi.apply(fakeClientCtx({ registerTab: (d) => { tabUi = d; return () => {} } }).ctx)
-        const propsUi = { ctx: {}, scope: { sessionId: "s-1" }, tab: { id: "thincoder:tasks" }, visible: true }
-        const renderUi = () => harnessUi.render(tabUi.component, propsUi)
-        renderUi()
-        for (let k = 0; k < 8; k++) await Promise.resolve()
-        let treeUi = renderUi()
-        clickButton(treeUi, "待办")
-        treeUi = renderUi()
-        clickRowHead(treeUi, "t-1")
-        treeUi = renderUi()
-        clickButton(treeUi, "看详情")
-        treeUi = renderUi()
-        assert.ok(treeText(treeUi).join("\n").includes("人话说明"), "前置：筛选+展开+详情已打开")
-        // 刷新（与 15s 轮询同一 load 路径）：内存态保留。
-        clickButton(treeUi, "刷新")
-        for (let k = 0; k < 8; k++) await Promise.resolve()
-        treeUi = renderUi()
-        const textUi = treeText(treeUi).join("\n")
-        assert.ok(textUi.includes("人话说明"), "刷新保留 detailId")
-        assert.equal(collectByClass(rowById(treeUi, "t-1"), "tc-tasks-rowhead")[0].props["aria-expanded"], "true", "刷新保留 expandedRowIds")
-        const todoBtnUi = collectByClass(treeUi, "tc-tasks-filter").find((b) => treeText(b).join("") === "待办")
-        assert.equal(todoBtnUi.props["aria-pressed"], "true", "刷新保留 activeFilter")
-        // 切到待接手：重置 filter/expandedRows/detailId/collapsedGroups；再切回本会话验证 done 组恢复默认折叠。
-        clickButton(treeUi, "待接手（1）")
-        treeUi = renderUi()
-        const textClaimUi = treeText(treeUi).join("\n")
-        assert.ok(textClaimUi.includes("别人的活"), "待接手 scope 显示他人未完成项")
-        assert.ok(!textClaimUi.includes("人话说明"), "切 scope 清空 detailId")
-        assert.equal(collectByClass(rowById(treeUi, "t-8"), "tc-tasks-rowhead")[0].props["aria-expanded"], "false", "切 scope 清空 expandedRowIds")
-        const allBtnUi = collectByClass(treeUi, "tc-tasks-filter").find((b) => treeText(b).join("") === "全部")
-        assert.equal(allBtnUi.props["aria-pressed"], "true", "切 scope 重置 activeFilter=全部")
-        clickButton(treeUi, "本会话（7）")
-        treeUi = renderUi()
-        const textBackUi = treeText(treeUi).join("\n")
-        assert.ok(textBackUi.includes("已完成（1）"), "切 scope 重置 collapsedGroups：done 标题与计数在")
-        assert.ok(!textBackUi.includes("完成项"), "切 scope 后 done 组恢复默认折叠")
-        assert.ok(!textBackUi.includes("t-1 的检查"), "切 scope 后行恢复默认紧凑")
-        assert.ok(!textBackUi.includes("人话说明"), "切 scope 后详情保持关闭")
-      } finally {
-        for (const d of [wsMatrix, wsOnlyTodo, wsEmptyUi]) rmSync(d, { recursive: true, force: true })
+        if (String(url).includes("/tasks/report")) return Promise.resolve({ json: () => Promise.resolve(buildTaskReportRoute({ ws: wsV2, query: new URLSearchParams({ period: "day" }) })) })
+        return Promise.resolve({ json: () => Promise.resolve(payloadBeforeNoop) })
       }
+      const shaBeforeNoop = tasksFileSha256(wsV2)
+      const viewBeforeNoop = readTasksView(wsV2)
+      const rNoop = await renderClientBoard(payloadBeforeNoop, { sessionId: "s-1", fetchImpl: noopFetch, clicks: ["编辑目标"] })
+      assert.equal(collectElements(rNoop.tree, (el) => el.props && el.props["data-testid"] === "goal-form").length, 1, "编辑目标表单打开")
+      clickButton(rNoop.tree, "保存目标")
+      for (let i = 0; i < 8; i++) await Promise.resolve()
+      const noopTree = rNoop.rerender()
+      const noopText = treeText(noopTree).join("\n")
+      assert.equal(noopCalls.length, 1, "原样保存仍发出一次 POST（交由写门判定，写门行为不变）")
+      assert.equal(noopCalls[0].action, "goal_update")
+      assert.ok(noopText.includes("没有任何变化，已跳过写入"), "无变化保存必须显示中性提示：\n" + noopText.slice(0, 500))
+      assert.ok(!noopText.includes("写入被拒"), "无变化保存不得显示红色拒写错误：\n" + noopText.slice(0, 500))
+      const statusNodes = collectElements(noopTree, (el) => el.props && el.props.role === "status")
+      const neutralNode = statusNodes.find((el) => treeText(el).join("").includes("没有任何变化，已跳过写入"))
+      assert.ok(neutralNode, "中性提示必须是 role=status 的元素")
+      assert.ok(!String(neutralNode.props.className || "").split(/\s+/).includes("error"), "中性提示不得带 error 类：" + neutralNode.props.className)
+      const errorBanners = collectElements(noopTree, (el) => {
+        const cls = typeof el.props.className === "string" ? el.props.className.split(/\s+/) : []
+        return cls.includes("tc-msg") && cls.includes("error")
+      })
+      assert.equal(errorBanners.length, 0, "无变化保存后页面不得出现 tc-msg error 条：" + errorBanners.map((el) => treeText(el).join("")).join(" | "))
+      assert.equal(tasksFileSha256(wsV2), shaBeforeNoop, "no-fields 拒绝零写入（写门行为不变）")
+      const viewAfterNoop = readTasksView(wsV2)
+      assert.equal(viewAfterNoop.rev, viewBeforeNoop.rev, "no-fields 拒绝不增 rev")
+      assert.equal(viewAfterNoop.events.length, viewBeforeNoop.events.length, "no-fields 拒绝不追加事件")
     }
+    // 空态：无目标无任务显示新建目标与空台账空态
+    const emptyPayload = buildTasksBoardPayload({ ws: wsEmpty, sessionId: "s-1", config: {}, drift: null })
+    const rEmpty = await renderClientBoard(emptyPayload, { sessionId: "s-1" })
+    assert.ok(rEmpty.defaultText.includes("新建目标"), "无目标空态显示新建目标")
+    assert.ok(rEmpty.defaultText.includes("台账还是空的"), "无任务空态明确")
+    assert.ok(!rEmpty.defaultText.includes("已完成（0）"), "无完成项不得渲染已完成（0）")
+    assert.ok(rEmpty.defaultText.includes("未归属"), "默认未归属目标卡")
+
+    // 未归属 pseudo-goal 卡：百分比按根任务权重和（wp/sumW）汇总，挂钟跨度只取最早开始→最晚完成（不得混入权重和）
+    {
+      let revU = 0
+      const uA = applyTaskCreate(wsUnowned, { kind: "work", title: "未归属待办", check: "看权重汇总", weight: 3, progress: { done: 2, total: 4 }, sessionId: "s-1", expectedRev: revU, now: "2026-12-17T00:00:00.000Z" })
+      assert.equal(uA.ok, true, JSON.stringify(uA)); revU = uA.rev
+      const uB = applyTaskCreate(wsUnowned, { kind: "work", title: "未归属已完成", check: "看挂钟跨度", weight: 1, sessionId: "s-1", expectedRev: revU, now: "2026-12-17T01:00:00.000Z" })
+      assert.equal(uB.ok, true, JSON.stringify(uB)); revU = uB.rev
+      let uTr = applyTaskTransition(wsUnowned, { id: uB.id, to: "已接手", expectedRev: revU, now: "2026-12-17T01:00:00.000Z" }); assert.equal(uTr.ok, true, JSON.stringify(uTr)); revU = uTr.rev
+      uTr = applyTaskTransition(wsUnowned, { id: uB.id, to: "在做", expectedRev: revU, now: "2026-12-17T01:00:00.000Z" }); assert.equal(uTr.ok, true, JSON.stringify(uTr)); revU = uTr.rev
+      uTr = applyTaskTransition(wsUnowned, { id: uB.id, to: "完成", evidence: "计时 59.999 秒后完成", expectedRev: revU, now: "2026-12-17T01:00:59.999Z" }); assert.equal(uTr.ok, true, JSON.stringify(uTr)); revU = uTr.rev
+      const pU = buildTasksBoardPayload({ ws: wsUnowned, sessionId: "s-1", config: {}, drift: null, now: "2026-12-17T02:00:00.000Z" })
+      assert.equal(pU.goals.length, 0, "未归属夹具没有目标")
+      assert.equal(pU.tasks.find((t) => t.id === uA.id).goalId, null)
+      assert.equal(pU.tasks.find((t) => t.id === uB.id).goalId, null)
+      const rUnowned = await renderClientBoard(pU, { sessionId: "s-1" })
+      assert.ok(rUnowned.defaultText.includes("未归属"), "无目标时默认选中未归属 pseudo-goal 卡")
+      const pctEl = collectElements(rUnowned.tree, (el) => el.props && el.props["data-testid"] === "goal-percent")[0]
+      assert.ok(pctEl, "未归属卡片必须渲染百分比")
+      assert.equal(treeText(pctEl).join(""), "63%", "未归属进度 = (3×50% + 1×100%) / (3+1) = 62.5% → 63%（不得把挂钟毫秒当权重分母）")
+      const statsEl = collectByClass(rUnowned.tree, "tc-goalcard-stats")[0]
+      assert.ok(statsEl, "未归属卡片必须渲染时间统计")
+      const statsText = treeText(statsEl).join("")
+      assert.ok(statsText.includes("挂钟跨度 59s"), "未归属挂钟跨度 = 最早开始→最晚完成 = 59.999s → 59s（不得加上权重和 4ms 变成 1m）：" + statsText)
+      assert.ok(!statsText.includes("挂钟跨度 1m"), "未归属挂钟跨度不得被权重和污染")
+    }
+
+    // ⑥ 筛选 chips 计数（v3 US-2 / 设计 §6.2 / §7）：真实 node:vm 渲染断言（非源码正则）。
+    //    计数唯一来源 = 当前渲染的 scoped 快照（当前选中目标含未归属伪目标 × 当前范围 all/mine/claimable）
+    //    + 与列表过滤同一个 taskMatchesFilter(t, key, sessionId) 谓词；不使用后端 statusCounts。
+    //    夹具：两个真实目标 + 未归属伪目标，覆盖 待办/已接手/在做/卡住/完成 × work/decision × 本会话/他人。
+    {
+      let chipRev = 0
+      const CHIP_NOW = Date.parse("2026-12-17T03:00:00.000Z")
+      let chipTick = 0
+      const chipNow = () => new Date(CHIP_NOW + (chipTick++) * 60000).toISOString()
+      // 目标乙先建（01:00）、目标甲后建（02:00）⇒ 目标甲是最近更新的进行中目标（默认选中）
+      const chipGoalB = applyGoalCreate(wsChips, { title: "目标乙", description: "另一个目标", source: "user", sessionId: "s-1", expectedRev: chipRev, now: "2026-12-17T01:00:00.000Z" })
+      assert.equal(chipGoalB.ok, true, "夹具建目标乙必须成功：" + JSON.stringify(chipGoalB)); chipRev = chipGoalB.rev
+      const chipGoalA = applyGoalCreate(wsChips, { title: "目标甲", description: "默认目标", source: "user", sessionId: "s-1", expectedRev: chipRev, now: "2026-12-17T02:00:00.000Z" })
+      assert.equal(chipGoalA.ok, true, "夹具建目标甲必须成功：" + JSON.stringify(chipGoalA)); chipRev = chipGoalA.rev
+      const chipTask = (over) => {
+        const r = applyTaskCreate(wsChips, { kind: "work", title: "计数任务", check: "看 chip 计数", expectedRev: chipRev, now: chipNow(), ...over })
+        assert.equal(r.ok, true, "夹具建单必须成功：" + JSON.stringify(r)); chipRev = r.rev; return r.id
+      }
+      const chipMove = (id, to, extra = {}) => {
+        const r = applyTaskTransition(wsChips, { id, to, expectedRev: chipRev, now: chipNow(), ...extra })
+        assert.equal(r.ok, true, "夹具迁移必须成功：" + JSON.stringify(r)); chipRev = r.rev; return id
+      }
+      const chipDoing = (id) => { chipMove(id, "已接手"); chipMove(id, "在做"); return id }
+      const chipDone = (id) => { chipDoing(id); chipMove(id, "完成", { evidence: "夹具：跑完检查，通过" }); return id }
+      const chipBlocked = (id) => { chipMove(id, "卡住", { reason: "等外部输入", blockedBy: "external" }); return id }
+      // 目标甲：a1 待办己 · a2 决策待办己 · a3 他人待办 · a4 在做己 · a5 决策在做己 · a6 完成己
+      chipTask({ goalId: chipGoalA.id, kind: "work", title: "甲-待办己", sessionId: "s-1" })
+      chipTask({ goalId: chipGoalA.id, kind: "decision", title: "甲-决策待办己", sessionId: "s-1" })
+      const a3 = chipTask({ goalId: chipGoalA.id, kind: "work", title: "甲-他人待办", sessionId: "s-other" })
+      chipDoing(chipTask({ goalId: chipGoalA.id, kind: "work", title: "甲-在做己", sessionId: "s-1" }))
+      chipDoing(chipTask({ goalId: chipGoalA.id, kind: "decision", title: "甲-决策在做己", sessionId: "s-1" }))
+      chipDone(chipTask({ goalId: chipGoalA.id, kind: "work", title: "甲-完成己", sessionId: "s-1" }))
+      // 目标乙：b1 待办己 · b2 决策完成己 · b3 卡住己 · b4 他人卡住 · b5 决策卡住己
+      chipTask({ goalId: chipGoalB.id, kind: "work", title: "乙-待办己", sessionId: "s-1" })
+      chipDone(chipTask({ goalId: chipGoalB.id, kind: "decision", title: "乙-决策完成己", sessionId: "s-1" }))
+      chipBlocked(chipTask({ goalId: chipGoalB.id, kind: "work", title: "乙-卡住己", sessionId: "s-1" }))
+      chipBlocked(chipTask({ goalId: chipGoalB.id, kind: "work", title: "乙-卡住他人", sessionId: "s-other" }))
+      chipBlocked(chipTask({ goalId: chipGoalB.id, kind: "decision", title: "乙-决策卡住己", sessionId: "s-1" }))
+      // 未归属伪目标：u1 待办己 · u2 完成己 · u3 决策他人待办 · u4 他人在做 · u5 卡住己
+      chipTask({ kind: "work", title: "未-待办己", sessionId: "s-1" })
+      chipDone(chipTask({ kind: "work", title: "未-完成己", sessionId: "s-1" }))
+      chipTask({ kind: "decision", title: "未-决策他人待办", sessionId: "s-other" })
+      chipDoing(chipTask({ kind: "work", title: "未-在做他人", sessionId: "s-other" }))
+      chipBlocked(chipTask({ kind: "work", title: "未-卡住己", sessionId: "s-1" }))
+
+      const CHIP_DEFS = [["all", "全部"], ["open", "未完成"], ["decision", "待决策"], ["todo", "待办"], ["claimable", "待接手"], ["doing", "在做"], ["blocked", "卡住"], ["done", "完成"]]
+      const chipsOf = (tree) => collectByClass(tree, "tc-filter-btn")
+      const chipByKey = (tree, key) => {
+        const btns = chipsOf(tree)
+        assert.equal(btns.length, 8, "八档筛选 chips 必须齐全（查找 " + key + "）")
+        return btns[CHIP_DEFS.findIndex(([k]) => k === key)]
+      }
+      const assertChipBar = (tree, expected, activeKey) => {
+        const btns = chipsOf(tree)
+        assert.equal(btns.length, 8, "八档筛选 chips 必须齐全")
+        assert.deepEqual(btns.map((b) => treeText(b).join("")), CHIP_DEFS.map(([k, label]) => label + "（" + expected[k] + "）"), "每个 chip 必须显示 label（当前目标+当前范围的匹配计数，含 0）")
+        assert.deepEqual(btns.map((b) => b.props["aria-pressed"]), CHIP_DEFS.map(([k]) => (k === activeKey ? "true" : "false")), "aria-pressed 只标当前筛选")
+        assert.deepEqual(btns.map((b) => b.props.className.split(/\s+/).includes("active")), CHIP_DEFS.map(([k]) => k === activeKey), "active 类只标当前筛选")
+        assert.ok(btns.every((b) => typeof b.props.onClick === "function"), "每个 chip 保留 onClick")
+        return btns
+      }
+      // 点遍八档 chip：点后渲染的 tc-tasks-row 行数必须逐档等于该 chip 显示的计数；每档 active/aria-pressed 随之切换。
+      const clickEveryChip = (r, expected) => {
+        let tree = r.rerender()
+        let active = CHIP_DEFS.map(([k]) => k).find((k) => chipByKey(tree, k).props["aria-pressed"] === "true")
+        assert.ok(active, "必须有一个 aria-pressed=true 的激活 chip")
+        assert.equal(chipsOf(tree).filter((b) => b.props["aria-pressed"] === "true").length, 1, "激活 chip 必须唯一")
+        assertChipBar(tree, expected, active)
+        for (const [key, label] of CHIP_DEFS) {
+          const before = chipByKey(tree, key)
+          const shown = Number(treeText(before).join("").match(/（(\d+)）$/)[1])
+          assert.equal(shown, expected[key], "chip 显示计数必须等于夹具期望：" + key)
+          before.props.onClick()
+          tree = r.rerender()
+          assertChipBar(tree, expected, key)
+          const clickedText = treeText(chipByKey(tree, key)).join("")
+          assert.ok(clickedText.endsWith("（" + shown + "）"), "点后的 chip 仍显示同一计数：" + clickedText)
+          const rows = collectByClass(tree, "tc-tasks-row")
+          assert.equal(rows.length, shown, "点「" + clickedText + "」后渲染的任务行数必须等于其显示计数（实测 " + rows.length + " 行 / 计数 " + shown + "）")
+          if (shown === 0) {
+            assert.ok(clickedText.endsWith("（0）"), "零匹配 chip 必须显示（0）：" + clickedText)
+            assert.equal(rows.length, 0, "零匹配时不得渲染任务行")
+            assert.ok(expected.all > 0 && treeText(tree).join("\n").includes("当前筛选无匹配") && treeText(tree).join("\n").includes("没有符合「" + label + "」的任务"), "零匹配但 scoped 非空 ⇒ 显示筛选空态（不是无任务空态）")
+          }
+          const ids = rows.map((row) => row.props["data-task-id"])
+          assert.equal(new Set(ids).size, ids.length, "同一任务不得重复成行")
+          assert.ok(ids.every((id) => typeof id === "string" && id.length > 0), "每行必须带 data-task-id")
+        }
+        return tree
+      }
+      const clickScope = (r, title) => {
+        const tree = r.rerender()
+        const btn = collectByClass(tree, "tc-scope-btn").find((b) => treeText(b).join("").startsWith(title))
+        assert.ok(btn, "范围切换必须存在「" + title + "」")
+        btn.props.onClick()
+        return r.rerender()
+      }
+      const clickGoal = (r, title) => {
+        let tree = r.rerender()
+        const pick = collectByClass(tree, "tc-goalpick-btn")[0]
+        assert.ok(pick, "目标选择器必须存在")
+        pick.props.onClick()
+        tree = r.rerender()
+        const item = collectByClass(tree, "tc-goalitem").find((b) => treeText(b).join("") === title)
+        assert.ok(item, "目标菜单必须列出「" + title + "」")
+        item.props.onClick()
+        return r.rerender()
+      }
+
+      const chipClaimCalls = []
+      const chipFetch = (url, init) => {
+        if (init && init.method === "POST") {
+          const body = JSON.parse(init.body)
+          chipClaimCalls.push({ url: String(url), body })
+          const res = buildTaskClaimResult({ ws: wsChips, sessionId: body.sessionId, id: body.id, config: {}, drift: null })
+          return Promise.resolve({ json: () => Promise.resolve(res) })
+        }
+        return Promise.resolve({ json: () => Promise.resolve(buildTasksBoardPayload({ ws: wsChips, sessionId: "s-1", config: {}, drift: null })) })
+      }
+      const chipIntervals = []
+      const rChips = await renderClientBoard(buildTasksBoardPayload({ ws: wsChips, sessionId: "s-1", config: {}, drift: null }), {
+        sessionId: "s-1", fetchImpl: chipFetch,
+        setInterval: (fn) => { chipIntervals.push(fn); return chipIntervals.length }, clearInterval: () => {},
+      })
+      let treeChips = rChips.rerender()
+      const pickInit = collectByClass(treeChips, "tc-goalpick-btn")[0]
+      assert.ok(treeText(pickInit).join("").includes("目标甲"), "默认选中最近更新的进行中目标甲")
+      const activeScopeInit = collectByClass(treeChips, "tc-scope-btn").find((b) => b.props["aria-pressed"] === "true")
+      assert.ok(activeScopeInit && treeText(activeScopeInit).join("").startsWith("本会话"), "默认范围 = 本会话")
+      // 默认「全部」首渲染：已完成组仍默认折叠（既有行为不变），chip 计数仍含已完成任务
+      const A_MINE = { all: 5, open: 4, decision: 2, todo: 2, claimable: 0, doing: 2, blocked: 0, done: 1 }
+      assertChipBar(treeChips, A_MINE, "all")
+      assert.equal(collectByClass(treeChips, "tc-tasks-row").length, 4, "默认 all：已完成组折叠，仅渲染未完成的 4 行")
+      const initDoneToggle = collectByClass(treeChips, "tc-tasks-group-toggle")[0]
+      assert.ok(initDoneToggle && initDoneToggle.props["aria-expanded"] === "false" && treeText(initDoneToggle).join("").includes("已完成（1）"), "默认已完成组折叠并显示已完成（1）")
+      assert.ok(treeText(treeChips).join("\n").includes("待接手（0）") && treeText(treeChips).join("\n").includes("卡住（0）"), "计数为 0 的 chip 也必须显示（0）")
+      assert.ok(Object.values(A_MINE).reduce((a, b) => a + b, 0) > A_MINE.all, "各档计数按谓词独立计数、可重叠（不要求相加等于全部，也不是后端 statusCounts）")
+      // 目标甲 / 本会话：八档逐一点击 → 行数与显示计数一致（点「全部」也展开已完成组）
+      clickEveryChip(rChips, A_MINE)
+      // 切范围到「全部」：同一目标甲，计数随范围变化；点击逐档核对行数 == 计数
+      clickScope(rChips, "全部")
+      const A_ALL = { all: 6, open: 5, decision: 2, todo: 3, claimable: 1, doing: 2, blocked: 0, done: 1 }
+      clickEveryChip(rChips, A_ALL)
+      // 切范围到「待接手」：scope 切换把 activeFilter 重置为 all；可接手 = 他人未完成（a3）
+      clickScope(rChips, "待接手")
+      clickEveryChip(rChips, { all: 1, open: 1, decision: 0, todo: 1, claimable: 1, doing: 0, blocked: 0, done: 0 })
+      // 切目标到目标乙（范围仍为待接手）：他人卡住的 b4 可接手；自己的待办/卡住/完成不计入
+      clickGoal(rChips, "目标乙")
+      clickEveryChip(rChips, { all: 1, open: 1, decision: 0, todo: 0, claimable: 1, doing: 0, blocked: 1, done: 0 })
+      // 目标乙 / 本会话：待决策只算未完成的决策（b5 卡住的决策）；已完成的决策 b2 不进待决策
+      clickScope(rChips, "本会话")
+      clickEveryChip(rChips, { all: 4, open: 3, decision: 1, todo: 1, claimable: 0, doing: 0, blocked: 2, done: 1 })
+      // 目标乙 / 全部
+      clickScope(rChips, "全部")
+      clickEveryChip(rChips, { all: 5, open: 4, decision: 1, todo: 1, claimable: 1, doing: 0, blocked: 3, done: 1 })
+      // 切目标到未归属伪目标（范围仍为全部）：计数 = 仅未归属任务（goalId 为空）
+      clickGoal(rChips, "未归属")
+      clickEveryChip(rChips, { all: 5, open: 4, decision: 1, todo: 2, claimable: 2, doing: 1, blocked: 1, done: 1 })
+      // 未归属 / 本会话
+      clickScope(rChips, "本会话")
+      clickEveryChip(rChips, { all: 3, open: 2, decision: 0, todo: 1, claimable: 0, doing: 0, blocked: 1, done: 1 })
+      // 未归属 / 待接手：他人待办 u3 + 他人在做 u4 都可接手
+      clickScope(rChips, "待接手")
+      clickEveryChip(rChips, { all: 2, open: 2, decision: 1, todo: 1, claimable: 2, doing: 1, blocked: 0, done: 0 })
+
+      // —— 写操作后计数自动更新（每次渲染从当前读面派生，不另存计数）——
+      clickGoal(rChips, "目标甲")
+      let treeClaimBefore = clickScope(rChips, "全部")
+      assertChipBar(treeClaimBefore, A_ALL, "all")
+      assert.equal(chipClaimCalls.length, 0, "接手前不得有写请求")
+      const claimBtn = findButton(treeClaimBefore, "接手")
+      assert.ok(claimBtn, "目标甲/全部范围里唯一可接手的 a3 必须渲染「接手」按钮")
+      claimBtn.props.onClick()
+      for (let i = 0; i < 8; i++) await Promise.resolve()
+      assert.equal(chipClaimCalls.length, 1, "点「接手」发出一次 POST /tasks/claim")
+      assert.equal(chipClaimCalls[0].url, "/thincoder-suite/api/tasks/claim")
+      assert.equal(chipClaimCalls[0].body.id, a3, "接手的是 a3")
+      assert.equal(readTasksView(wsChips).tasks.find((t) => t.id === a3).owner, "s-1", "接手必须真的落盘")
+      chipRev = readTasksView(wsChips).rev // 接手经写门 rev+1：后续外部写用最新 rev
+      let treeAfterClaim = rChips.rerender()
+      const A_ALL_CLAIMED = { all: 6, open: 5, decision: 2, todo: 3, claimable: 0, doing: 2, blocked: 0, done: 1 }
+      assertChipBar(treeAfterClaim, A_ALL_CLAIMED, "all")
+      assert.ok(treeText(treeAfterClaim).join("\n").includes("待接手（0）"), "接手后「待接手」计数由 1 降为 0 并显示（0）")
+      chipByKey(treeAfterClaim, "all").props.onClick()
+      treeAfterClaim = rChips.rerender()
+      assert.equal(collectByClass(treeAfterClaim, "tc-tasks-row").length, 6, "接手后点「全部（6）」渲染 6 行，与显示计数一致")
+      // —— 轮询（15s load）：外部会话在目标甲新增一条待办 ⇒ tick 前仍显示旧计数，tick 拉取后计数自动更新 ——
+      assert.ok(chipIntervals.length >= 1, "面板必须注册轮询定时器（setInterval）")
+      const chipPollTick = chipIntervals[chipIntervals.length - 1]
+      const pollAdded = applyTaskCreate(wsChips, { kind: "work", title: "甲-轮询新增", check: "看轮询刷新计数", goalId: chipGoalA.id, sessionId: "s-other", expectedRev: chipRev, now: chipNow() })
+      assert.equal(pollAdded.ok, true, "夹具轮询新增必须成功：" + JSON.stringify(pollAdded)); chipRev = pollAdded.rev
+      assertChipBar(rChips.rerender(), A_ALL_CLAIMED, "all")
+      chipPollTick()
+      for (let i = 0; i < 8; i++) await Promise.resolve()
+      const treeAfterPoll = rChips.rerender()
+      const A_ALL_POLLED = { all: 7, open: 6, decision: 2, todo: 4, claimable: 1, doing: 2, blocked: 0, done: 1 }
+      assertChipBar(treeAfterPoll, A_ALL_POLLED, "all")
+      assert.ok(treeText(treeAfterPoll).join("\n").includes("全部（7）") && treeText(treeAfterPoll).join("\n").includes("待办（4）") && treeText(treeAfterPoll).join("\n").includes("待接手（1）"), "轮询拉取后 chips 计数自动更新")
+      // —— 刷新按钮：再外部新增一条本会话待办 ⇒ 点「刷新」后计数自动更新 ——
+      const refreshAdded = applyTaskCreate(wsChips, { kind: "work", title: "甲-刷新新增", check: "看刷新按钮更新计数", goalId: chipGoalA.id, sessionId: "s-1", expectedRev: chipRev, now: chipNow() })
+      assert.equal(refreshAdded.ok, true, "夹具刷新新增必须成功：" + JSON.stringify(refreshAdded)); chipRev = refreshAdded.rev
+      assertChipBar(rChips.rerender(), A_ALL_POLLED, "all")
+      clickButton(treeAfterPoll, "刷新")
+      for (let i = 0; i < 8; i++) await Promise.resolve()
+      const treeAfterRefresh = rChips.rerender()
+      const A_ALL_FINAL = { all: 8, open: 7, decision: 2, todo: 5, claimable: 1, doing: 2, blocked: 0, done: 1 }
+      assertChipBar(treeAfterRefresh, A_ALL_FINAL, "all")
+      assert.ok(treeText(treeAfterRefresh).join("\n").includes("全部（8）") && treeText(treeAfterRefresh).join("\n").includes("未完成（7）"), "点「刷新」拉取后 chips 计数自动更新")
+      assert.equal(collectByClass(treeAfterRefresh, "tc-tasks-row").length, 8, "刷新后「全部（8）」渲染 8 行，与显示计数一致")
+    }
+
+    // ⑤ 侧栏适配器矩阵（stub 服务 + 可控定时器）：默认 better；窗口内 better 出现只挂 better；否则一次性定案原生；都无降级；迟到不改挂；cleanup 注销
+    function mountEnv(services, opts = {}) {
+      const calls = { better: null, betterOpened: [], betterDisposed: 0, native: null, nativeDisposed: 0, slotRegs: [], slotInjected: [], warns: [] }
+      let tickFn = null
+      const { exports: m } = loadClientBundle({
+        setInterval: (fn) => { tickFn = fn; return 1 }, clearInterval: () => { tickFn = null },
+        console: { warn: (...a) => calls.warns.push(a.join(" ")) },
+      })
+      const sbSvc = services.better ? {
+        registerTab: (d) => { calls.better = d; return () => { calls.betterDisposed++ } },
+        openTab: (seed) => { calls.betterOpened.push(seed) },
+      } : undefined
+      const nativeSvc = services.native ? {
+        register: (d) => { calls.native = d; return () => { calls.nativeDisposed++ } },
+      } : undefined
+      const ctx = {
+        get: (name) => {
+          if (services.dynamic && Object.prototype.hasOwnProperty.call(services.dynamic, name)) return services.dynamic[name]()
+          if (name === "connection") return { api: null }
+          if (name === "betterSidebar") return sbSvc
+          if (name === "sidebarRightTabs") return nativeSvc
+          return undefined
+        },
+        slots: {
+          inject: (slot, fn) => {
+            calls.slotInjected.push(slot)
+            if (slot === "settings.section") { fn(); return () => {} }
+            if (slot === "sidebar.right.pane.tab") {
+              if (services.native && services.nativeThrowSlot) throw new Error("slot boom")
+              const inner = fn(); calls.slotRegs.push(inner); return () => { if (typeof inner === "function") inner() }
+            }
+            return () => {}
+          },
+          register: (desc, comp) => { calls.slotRegs.push({ desc, comp }); return () => {} },
+        },
+        effect: (fn) => { calls.dispose = fn(); return () => {} },
+      }
+      if (services.native && services.nativeThrow) nativeSvc.register = () => { throw new Error("native boom") }
+      let threw = null
+      try { m.apply(ctx) } catch (e) { threw = e }
+      if (opts.timers && typeof opts.timers.setInterval === "function") { /* not used */ }
+      return { calls, tick: () => { if (tickFn) tickFn() }, hasTimer: () => typeof tickFn === "function", threw, exports: m }
+    }
+    // 同时有 better 与 native ⇒ 默认只挂 better，原生不注册
+    const both = mountEnv({ better: true, native: true })
+    assert.equal(both.threw, null)
+    assert.ok(both.calls.better, "有 better ⇒ 挂 better")
+    assert.equal(both.calls.better.title(), "工作台账")
+    assert.equal(both.calls.betterOpened[0].type, "thincoder:tasks")
+    assert.equal(both.calls.native, null, "有 better 不挂原生（不重复入口）")
+    // 只有 native ⇒ 必须等有界窗口结束才定案；注册原生 tab + 同 id 槽位组件
+    const nat = mountEnv({ native: true })
+    assert.equal(nat.threw, null)
+    assert.equal(nat.calls.native, null, "窗口未结束前不急着定案")
+    for (let i = 0; i < 24; i++) nat.tick()
+    assert.ok(nat.calls.native, "窗口结束 ⇒ 挂原生 sidebarRightTabs")
+    assert.equal(nat.calls.native.id, "@dsh-external/dsh-thincoder-suite")
+    assert.equal(nat.calls.native.kind, "thincoder-tasks")
+    assert.equal(nat.calls.native.priority, "extension")
+    assert.equal(nat.calls.native.title(), "工作台账")
+    assert.ok(Array.isArray(nat.calls.native.guide) && nat.calls.native.guide.length === 1)
+    assert.ok(nat.calls.slotInjected.includes("sidebar.right.pane.tab"), "通过 slots.inject 注册原生槽位")
+    const slotReg = nat.calls.slotRegs.find((x) => x && x.desc && x.desc.name === "sidebar.right.pane.tab")
+    assert.ok(slotReg, "sidebar.right.pane.tab 槽位已注册")
+    assert.equal(slotReg.desc.key, "@dsh-external/dsh-thincoder-suite", "槽位 key 与 tab id 相同")
+    assert.equal(typeof slotReg.comp, "function", "槽位组件是同一 TasksPanel 的包装")
+    assert.equal(nat.calls.better, null)
+    assert.ok(!nat.hasTimer(), "定案后清除重试定时器")
+    // 窗口后迟到的 better：不改挂（直到重载/页面重开）
+    const lateEnv = mountEnv({ dynamic: { betterSidebar: () => null, sidebarRightTabs: () => ({ register: (d) => { lateEnv.calls.native = d; return () => {} } }) } })
+    for (let i = 0; i < 24; i++) lateEnv.tick()
+    assert.ok(lateEnv.calls.native, "窗口结束定案原生")
+    const regCountBefore = 1
+    for (let i = 0; i < 30; i++) lateEnv.tick()
+    assert.equal(lateEnv.calls.native ? 1 : 0, regCountBefore, "窗口后不再重试/不改挂")
+    // 窗口内 better 出现 ⇒ 只挂 better，未挂原生
+    const lateBetterServices = { better: true, native: true, dynamic: { betterSidebar: () => null } }
+    // 手工构造：前 3 tick 无 better，然后变有；native 明明可用但窗口内 better 出现只挂 better
+    let betterVisible = false
+    const lateBetter = (() => {
+      const calls = { better: null, betterOpened: [], native: null }
+      let tick = null
+      const { exports: m } = loadClientBundle({ setInterval: (fn) => { tick = fn; return 1 }, clearInterval: () => { tick = null } })
+      const sb = { registerTab: (d) => { calls.better = d; return () => {} }, openTab: (s) => calls.betterOpened.push(s) }
+      const nv = { register: (d) => { calls.native = d; return () => {} } }
+      m.apply({
+        get: (n) => n === "connection" ? { api: null } : n === "betterSidebar" ? (betterVisible ? sb : null) : n === "sidebarRightTabs" ? nv : undefined,
+        slots: { inject: (slot, fn) => { if (slot === "sidebar.right.pane.tab") { fn(); return () => {} } return () => {} }, register: () => () => {} },
+        effect: (fn) => { calls.dispose = fn(); return () => {} },
+      })
+      return { calls, tickOnce: () => tick && tick() }
+    })()
+    for (let i = 0; i < 3; i++) lateBetter.tickOnce()
+    assert.equal(lateBetter.calls.native, null)
+    betterVisible = true
+    lateBetter.tickOnce()
+    assert.ok(lateBetter.calls.better, "窗口内迟到的 better 仍会被选中")
+    assert.equal(lateBetter.calls.native, null, "已挂 better 后不再挂原生")
+    // 都无 ⇒ 不抛，窗口结束 warn 一次并保留会话内降级（不注册）
+    const none = mountEnv({})
+    assert.equal(none.threw, null, "二者都无不得抛")
+    for (let i = 0; i < 24; i++) none.tick()
+    assert.equal(none.calls.better, null)
+    assert.equal(none.calls.native, null)
+    assert.ok(none.calls.warns.some((w) => w.includes("task_list view=board")), "降级留痕 warn：" + JSON.stringify(none.calls.warns))
+    // 服务抛错按不可用处理，不崩
+    const nativeThrow = mountEnv({ native: true, nativeThrow: true })
+    assert.equal(nativeThrow.threw, null, "原生服务抛错不得崩")
+    for (let i = 0; i < 24; i++) nativeThrow.tick()
+    assert.equal(nativeThrow.calls.native, null)
+    const slotThrow = mountEnv({ native: true, nativeThrowSlot: true })
+    for (let i = 0; i < 24; i++) slotThrow.tick()
+    assert.equal(slotThrow.threw, null)
+    assert.equal(slotThrow.calls.native, null)
+    // cleanup 注销已挂入口与定时器
+    const betterClean = mountEnv({ better: true })
+    assert.ok(betterClean.calls.better)
+    assert.equal(typeof betterClean.calls.dispose, "function")
+    betterClean.calls.dispose()
+    assert.equal(betterClean.calls.betterDisposed, 1, "cleanup 注销 better tab")
+    const nativeClean = mountEnv({ native: true })
+    for (let i = 0; i < 24; i++) nativeClean.tick()
+    assert.ok(nativeClean.calls.native)
+    nativeClean.calls.dispose()
+    assert.equal(nativeClean.calls.nativeDisposed, 1, "cleanup 注销原生注册")
+    // 原生槽位包装渲染同一 TasksPanel
+    const pane = slotReg.comp({ sessionId: "s-1" })
+    assert.equal(typeof pane.type, "function", "原生槽位组件返回 TasksPanel 元素")
   } finally {
-    rmSync(ws, { recursive: true, force: true })
+    for (const d of [ws, wsV2, wsEmpty, wsUnowned, wsChips]) rmSync(d, { recursive: true, force: true })
   }
 })
 // 变异自证：去掉 buildTaskClickPayload 里的任一要素（如 docs 恒空数组）⇒ ② 红；组件不渲染某一段 ⇒ ③ 红；
@@ -1871,12 +1993,14 @@ test("T-12（US-6）: tab 注册不抛（有/无服务两态）+ 点击载荷含
  * @returns {Promise<{text, defaultText, collapsedText, tree, tab}>}
  *   `defaultText` = 数据落地后的**默认态**（不点任何按钮）；`collapsedText` = 显式点「收起」后的折叠态。
  */
-async function renderClientBoard(payload, { detail = false, clickLabel = null, clipboard, fetchImpl, clicks, sessionId = "s-1" } = {}) {
+async function renderClientBoard(payload, { detail = false, clickLabel = null, clipboard, fetchImpl, clicks, sessionId = "s-1", setInterval: setIntervalImpl, clearInterval: clearIntervalImpl } = {}) {
   const harness = makeHookHarness()
   const { exports: mod } = loadClientBundle({
     React: harness.React,
     fetchImpl: fetchImpl || (() => Promise.resolve({ json: () => Promise.resolve(payload) })),
     clipboard,
+    setInterval: setIntervalImpl,
+    clearInterval: clearIntervalImpl,
   })
   let tabDesc = null
   mod.apply(fakeClientCtx({ registerTab: (d) => { tabDesc = d; return () => {} } }).ctx)
@@ -1952,7 +2076,7 @@ function clickButton(tree, label) {
 /** 找某 id 的任务行外层元素（真实渲染树）。 */
 function rowById(tree, id) {
   const rows = collectByClass(tree, "tc-tasks-row")
-  return rows.find((r) => collectByClass(r, "tc-tasks-id").some((e) => treeText(e).join("") === id)) || null
+  return rows.find((r) => r.props && r.props["data-task-id"] === id) || rows.find((r) => collectByClass(r, "tc-tasks-id").some((e) => treeText(e).join("") === id)) || null
 }
 /** 点某行的行头 button（独立 button；aria-expanded 只切 expandedRowIds）。 */
 function clickRowHead(tree, id) {
@@ -1966,7 +2090,7 @@ function clickRowHead(tree, id) {
 
 // ═══════════════ T-13：复制话术（默认模板句 + 可配置，US-7） ═══════════════
 
-test("T-13（US-7）: 复制话术含默认模板句且**模板可配置**；两个复制按钮都在", async () => {
+test("T-13（US-7 → v3 FR-4）: 复制话术含默认模板句且模板可配置；展开行提供「复制话术」并在剪贴板缺席时退化为可选中文本", async () => {
   const ws = freshWs()
   try {
     seedLedger(ws, [
@@ -1979,23 +2103,22 @@ test("T-13（US-7）: 复制话术含默认模板句且**模板可配置**；两
     assert.ok(one.copyPrompt.includes("t-1") && one.copyPrompt.includes("等你拍板的一条"), "话术必须点名是哪一项")
     assert.ok(dflt.copyAllDecisions.includes(DEFAULT_COPY_TEMPLATE), "「复制全部待你决策的项」同样带模板句")
     assert.ok(dflt.copyAllDecisions.includes("t-1"), "全部话术必须逐条列出决策项")
-
-    // 可配置：改配置 ⇒ 输出随之变（腿 T-13 的关键判据：不得硬编码模板）
-    const custom = buildTasksBoardPayload({
-      ws, sessionId: "s-1", config: { ledger: { copyTemplate: "请用两句话讲清进度，并给出你的建议。" } }, drift: null,
-    })
+    const custom = buildTasksBoardPayload({ ws, sessionId: "s-1", config: { ledger: { copyTemplate: "请用两句话讲清进度，并给出你的建议。" } }, drift: null })
     assert.ok(custom.ledger.decisions[0].copyPrompt.includes("请用两句话讲清进度"), "模板必须可配置")
     assert.ok(!custom.ledger.decisions[0].copyPrompt.includes(DEFAULT_COPY_TEMPLATE), "配置生效后不得再出现默认句")
 
-    // 两个复制按钮都在**真实渲染面**上（node 内渲染 `lib/client.js` 的组件）
-    // 2026-12-16 v2.1：默认紧凑行不显示动作；先「全部展开」再验证两个复制按钮在真实渲染面。
-    const r = await renderClientBoard(dflt, { clicks: ["全部展开"] })
-    assert.ok(r.text.includes("问这一项"), "必须有「问这一项」按钮：" + r.text.slice(0, 300))
-    assert.ok(r.text.includes("复制全部待你决策的项"), "必须有「复制全部待你决策的项」按钮")
-    // 剪贴板失败 ⇒ 退化为可选中区块（行为面：把 navigator.clipboard 去掉后点「问这一项」，出现可选中文本块）
-    const noClip = await renderClientBoard(dflt, { clicks: ["全部展开", "问这一项"], clipboard: null })
-    assert.ok(noClip.text.includes("剪贴板不可用"), "剪贴板不可用时必须退化为可选中文本块：" + noClip.text.slice(-300))
-    assert.ok(noClip.text.includes(DEFAULT_COPY_TEMPLATE), "退化区块里必须是可复制的**话术全文**")
+    // v3 新 UI：展开行后出现「复制话术」；剪贴板缺席时回退为可选中文本块（仍含完整话术）
+    const r = await renderClientBoard(dflt, { clipboard: null })
+    clickRowHead(r.tree, "t-1")
+    const treeExp = r.rerender()
+    const btn = findButton(treeExp, "复制话术")
+    assert.ok(btn, "展开行必须有「复制话术」按钮")
+    btn.props.onClick()
+    const treeClip = r.rerender()
+    const textClip = treeText(treeClip).join("\n")
+    assert.ok(textClip.includes("剪贴板不可用"), "剪贴板不可用时必须退化为可选中文本块：\n" + textClip.slice(-300))
+    assert.ok(textClip.includes("要问的这一项：t-1 等你拍板的一条"), "退化区块必须含完整话术")
+    assert.ok(textClip.includes("怎么算完成"), "话术含验收判据")
   } finally {
     rmSync(ws, { recursive: true, force: true })
   }
@@ -2004,49 +2127,55 @@ test("T-13（US-7）: 复制话术含默认模板句且**模板可配置**；两
 
 // ═══════════════ T-14：决策区置顶 + 空集明确空态（US-8） ═══════════════
 
-test("T-14（US-8）: 决策分区在任务区**之前**且空集给明确空态（不渲染空分区）", async () => {
+test("T-14（US-8 → v3 FR-4）: 决策筛选可用 + 空集给明确空态（不渲染空已完成组）", async () => {
   const ws = freshWs()
   try {
-    // ① 有内容：分区顺序 + **真实渲染**顺序
-    //    ★ 批 36-补：夹具补 `owner: "s-1"`（看板默认区 = 本会话；设计档 §16.2 的「世界变了」）
     seedLedger(ws, [
       task("t-1", { kind: "decision", title: "等你拍板的一条", owner: "s-1", createdBy: "s-1" }),
       task("t-2", { status: "在做", title: "在办的一条", owner: "s-1", createdBy: "s-1" }),
     ], 2)
     const payload = buildTasksBoardPayload({ ws, sessionId: "s-1", config: {}, drift: null })
-    assert.equal(payload.sections[0].key, "decisions", "决策分区必须置顶（sections[0]）")
+    assert.equal(payload.sections[0].key, "decisions", "旧看板兼容载荷：决策分区仍置顶（sections[0]）")
     assert.equal(payload.sections[0].top, true)
     const r = await renderClientBoard(payload)
-    const iDec = r.text.indexOf("待你决策")
-    const iTask = r.text.indexOf("任务（")
-    assert.ok(iDec >= 0 && iTask >= 0, "两段都必须渲染：\n" + r.text)
-    assert.ok(iDec < iTask, "决策区必须排在任务区**之前**（T-14）")
-    assert.ok(r.text.includes("待你决策（1）"), "有内容时必须渲染决策段")
+    // 默认目标（未归属）/ 本会话：t-1 待决策待办 + t-2 在做 ⇒ 待决策计数 1（随 chip 标签渲染）。
+    const decChip = collectByClass(r.tree, "tc-filter-btn").find((b) => treeText(b).join("") === "待决策（1）")
+    assert.ok(decChip, "八档筛选包含「待决策（1）」")
+    decChip.props.onClick()
+    const treeDec = r.rerender()
+    const textDec = treeText(treeDec).join("\n")
+    assert.ok(textDec.includes("等你拍板的一条"), "筛选待决策显示决策项")
+    assert.ok(!textDec.includes("在办的一条"), "筛选待决策不显示普通在做任务")
 
-    // ② 空集：明确空态 + **不渲染空分区**
     const ws2 = freshWs()
     try {
       const empty = buildTasksBoardPayload({ ws: ws2, sessionId: "s-1", config: {}, drift: null })
-      assert.ok(typeof empty.emptyState === "string" && empty.emptyState.trim() !== "", "空集必须给明确空态文案")
       const er = await renderClientBoard(empty)
-      assert.ok(er.text.includes(empty.emptyState), "空态文案必须真的渲染出来：\n" + er.text)
-      for (const seg of ["待你决策（", "卡住（", "任务（"]) {
-        assert.ok(!er.text.includes(seg), "空集**不得**渲染空分区：" + seg + "\n" + er.text)
-      }
-      // ★ 2026-10-17 补（规则统一）：空分区规则**同样适用于 `countOnly` 分区**（「已完成」）。
-      //   ⚠ **实测教训**：最初我把这条断言写在上面的空账本分支里 —— **变异不红**，
-      //   因为**空账本走的是 `emptyState` 分支，压根不渲染任何分区**，断言恒真。
-      //   ⇒ 必须用「**有任务、但没有已完成项**」的账本，才能真验到 countOnly 分支。
+      assert.ok(er.text.includes("台账还是空的"), "空账本明确空态：\n" + er.text)
+      assert.ok(er.text.includes("新建目标"), "无目标空态显示新建目标")
+      assert.ok(!er.text.includes("已完成（0）"), "无完成项不得渲染已完成（0）")
+      // v3 终审 finding 5：读失败降级（malformed:true + trace）必须优先渲染可见警告，不得误报「台账还是空的」
+      const degraded = buildTasksBoardPayload({ ws: null, sessionId: "s-1", config: {}, drift: null })
+      assert.equal(degraded.malformed, true, "工作区不可解析 ⇒ 载荷 malformed:true")
+      assert.ok(typeof degraded.trace === "string" && degraded.trace.length > 0, "载荷必须带读取 trace")
+      const dr = await renderClientBoard(degraded)
+      const drText = treeText(dr.tree).join("\n")
+      const warnNodes = collectElements(dr.tree, (el) => el.props && el.props["data-testid"] === "malformed-warning")
+      assert.equal(warnNodes.length, 1, "malformed 读失败必须渲染一条可见警告")
+      const warnCls = String(warnNodes[0].props.className || "").split(/\s+/)
+      assert.ok(warnCls.includes("tc-msg") && warnCls.includes("error"), "警告行复用 tc-msg error 样式：" + warnNodes[0].props.className)
+      assert.ok(treeText(warnNodes[0]).join("").includes(degraded.trace), "警告行必须显示 data.trace：" + treeText(warnNodes[0]).join(""))
+      assert.ok(drText.includes(degraded.trace), "渲染文本必须包含 trace")
+      assert.ok(!drText.includes("台账还是空的"), "malformed 读失败不得落入空账本空态：\n" + drText.slice(0, 400))
+      assert.ok(!drText.includes("让模型用 task_add 记一条"), "malformed 读失败不得提示去建任务")
+      assert.ok(er.text.includes("台账还是空的") && !er.text.includes(String(degraded.trace)), "正常空账本仍保持原有空态（对照）")
       const ws3 = freshWs()
       try {
         seedLedger(ws3, [task("t-1", { status: "待办", owner: "s-1", createdBy: "s-1", title: "在办的一条", check: "看得到" })], 0)
         const one = buildTasksBoardPayload({ ws: ws3, sessionId: "s-1", config: {}, drift: null })
         const tr = await renderClientBoard(one)
-        assert.ok(tr.text.includes("任务（"), "有任务时必须渲染任务分区（否则本腿恒真）：\n" + tr.text)
-        // 变异自证：把 client.js 的 countOnly 分支里 `if ((s.count || 0) === 0) continue;` 删掉
-        // ⇒ 下面这条红（文本里重新出现「已完成（0）」）。
-        assert.ok(!tr.text.includes("已完成（"),
-          "没有已完成项时**不得**渲染「已完成（0）」（T-14 空分区规则的 countOnly 版）：\n" + tr.text)
+        assert.ok(tr.text.includes("在办的一条"), "有任务时渲染任务行")
+        assert.ok(!tr.text.includes("已完成（"), "没有已完成项时不渲染已完成分组（含 0）")
       } finally { rmSync(ws3, { recursive: true, force: true }) }
     } finally { rmSync(ws2, { recursive: true, force: true }) }
   } finally {
@@ -3578,4 +3707,858 @@ test("T-20（§16.3 · 铁律 4）: /task_done 无凭据 ⇒ 写门拒且零写�
 // `evidence-required` 断言红（拒绝码变成命令层自造的，写门的凭据门被绕过）；让命令层直接写盘
 // （绕过 applyTaskTransition）⇒ ① 的 sha256 与状态两条同时红。
 
-// ═══════════════ 腿部收口（21 条 = T-1…T-20 整 20 条 + T-4 拆 a/b 多出 1 条 = 21；**T-19 未拆**；批 43 的 T-4c/T-4d/T-4e/T-4f 并入 T-4b/T-5，批 44 的 T-9d/T-9e/T-9h/T-9f/T-9g 并入 T-9，均不新增顶层 `test(`） ═══════════════
+// ═══════════════ v3 工作台账（schema version 2 / 产品 v3）═══════════════
+
+test("v3-1（FR-1）: v1 读取不改写、首次成功写升 schema v2 保留旧字段；goal 门与归档拒绝零写入", async () => {
+  const ws = freshWs()
+  try {
+    seedLedger(ws, [task("t-7", { owner: "s-old", createdBy: "s-old", createdAt: "2026-11-01T00:00:00.000Z" })], 3)
+    const rawBefore = readFileSync(resolveTasksPath(ws), "utf8")
+    const v1 = readTasksView(ws)
+    assert.equal(v1.version, 1)
+    assert.deepEqual(v1.goals, [])
+    assert.deepEqual(v1.events, [])
+    assert.equal(v1.tasks[0].goalId, null)
+    assert.equal(v1.tasks[0].weight, 1)
+    assert.deepEqual(v1.tasks[0].progress, { done: 0, total: 1 })
+    assert.equal(readFileSync(resolveTasksPath(ws), "utf8"), rawBefore, "读 v1 不得改写文件")
+    assert.equal(LEDGER_SCHEMA_VERSION, 2, "产品 v3 落盘 schema version = 2，绝不写 3")
+
+    const beforeRev = v1.rev
+    const g = applyGoalCreate(ws, { title: "工作台账 v3", description: "目标工作台", source: "user", sessionId: "u-1", expectedRev: beforeRev, now: "2026-12-17T01:00:00.000Z" })
+    assert.equal(g.ok, true, JSON.stringify(g))
+    assert.equal(g.id, "g-1")
+    const disk = JSON.parse(readFileSync(resolveTasksPath(ws), "utf8"))
+    assert.equal(disk.version, 2, "首次成功写升级为 version 2")
+    assert.equal(disk.rev, beforeRev + 1)
+    assert.equal(disk.tasks[0].id, "t-7")
+    assert.equal(disk.tasks[0].owner, "s-old", "旧字段保留")
+    assert.equal(disk.tasks[0].createdAt, "2026-11-01T00:00:00.000Z")
+    assert.equal(disk.tasks[0].goalId, null)
+    assert.deepEqual(disk.events.map((e) => e.type), ["goal_created"])
+    assert.equal(disk.goals[0].status, "进行中")
+    assert.equal(disk.goals[0].source, "user")
+
+    // 目标状态：完成→归档需无未完成任务
+    const t = applyTaskCreate(ws, { kind: "work", title: "子任务", check: "跑通", goalId: "g-1", expectedRev: disk.rev, sessionId: "u-1", now: "2026-12-17T01:01:00.000Z" })
+    assert.equal(t.ok, true, JSON.stringify(t))
+    const t2 = applyTaskCreate(ws, { kind: "work", title: "第二项", check: "跑通", goalId: "g-1", expectedRev: t.rev, sessionId: "u-1", now: "2026-12-17T01:01:30.000Z" })
+    assert.equal(t2.ok, true)
+    const sha = tasksFileSha256(ws)
+    const openRev = readTasksView(ws).rev
+    const arch = await withZeroWrite(ws, () => applyGoalUpdate(ws, { id: "g-1", patch: { status: "已归档" }, expectedRev: openRev }))
+    assertRejectCode(arch, "goal-has-open-tasks")
+    assert.equal(readTasksView(ws).rev, openRev, "拒绝不增 rev、不增事件")
+    assert.equal(tasksFileSha256(ws), sha)
+
+    // 非法目标字段/不存在目标/坏状态全部拒绝且零写
+    assertRejectCode(await withZeroWrite(ws, () => applyGoalCreate(ws, { title: "   ", expectedRev: openRev })), "title-required")
+    assertRejectCode(await withZeroWrite(ws, () => applyGoalCreate(ws, { title: "x", status: "乱写", expectedRev: openRev })), "goal-invalid")
+    assertRejectCode(await withZeroWrite(ws, () => applyGoalUpdate(ws, { id: "g-404", patch: { title: "x" }, expectedRev: openRev })), "goal-missing")
+    assertRejectCode(await withZeroWrite(ws, () => applyGoalUpdate(ws, { id: "g-1", patch: { status: "不存在" }, expectedRev: openRev })), "goal-invalid")
+    const patchNote = await withZeroWrite(ws, () => applyGoalUpdate(ws, { id: "g-1", patch: { note: "放错层" }, expectedRev: openRev }))
+    assertRejectCode(patchNote, "field-not-updatable")
+    assert.ok(patchNote.reason.includes("顶层 note"), "patch.note 必须明确指路顶层 note：" + patchNote.reason)
+    assertRejectCode(await withZeroWrite(ws, () => applyTaskCreate(ws, { kind: "work", title: "x", check: "y", goalId: "g-404", expectedRev: openRev })), "goal-missing")
+
+    // 完成全部任务后可归档；goal_update 改名与说明
+    const tA = applyTaskTransition(ws, { id: "t-8", to: "已接手", expectedRev: openRev, now: "2026-12-17T01:02:00.000Z" })
+    let rev = tA.rev
+    assert.equal(applyTaskTransition(ws, { id: "t-8", to: "在做", expectedRev: rev, now: "2026-12-17T01:02:01.000Z" }).ok, true)
+    rev = readTasksView(ws).rev
+    const done = applyTaskTransition(ws, { id: "t-8", to: "完成", evidence: "跑了 A 看到 B", expectedRev: rev, now: "2026-12-17T01:03:00.000Z" })
+    assert.equal(done.ok, true, JSON.stringify(done))
+    rev = done.rev
+    assert.equal(applyTaskTransition(ws, { id: "t-9", to: "已接手", expectedRev: rev, now: "2026-12-17T01:03:01.000Z" }).ok, true)
+    rev = readTasksView(ws).rev
+    assert.equal(applyTaskTransition(ws, { id: "t-9", to: "在做", expectedRev: rev, now: "2026-12-17T01:03:02.000Z" }).ok, true)
+    rev = readTasksView(ws).rev
+    assert.equal(applyTaskTransition(ws, { id: "t-9", to: "完成", evidence: "跑了 C 看到 D", expectedRev: rev, now: "2026-12-17T01:04:00.000Z" }).ok, true)
+    rev = readTasksView(ws).rev
+    const upd = applyGoalUpdate(ws, { id: "g-1", patch: { title: "改名后的目标", description: "说明", status: "已完成" }, note: "收口", expectedRev: rev, now: "2026-12-17T01:05:00.000Z" })
+    assert.equal(upd.ok, true, JSON.stringify(upd))
+    assert.equal(upd.status, "已完成")
+    const gv = readTasksView(ws, { now: "2026-12-17T01:06:00.000Z" }).goals[0]
+    assert.equal(gv.title, "改名后的目标")
+    assert.equal(gv.description, "说明")
+    assert.equal(gv.progress.percent, 100, "全部完成 ⇒ 100%")
+    assert.equal(gv.progress.doneTasks, 2)
+    assert.equal(gv.progress.totalTasks, 2)
+    // D-08：同 title/description/status 且无 note 的 goal_update 是 no-op ⇒ 拒绝、零写入、rev/事件不变
+    {
+      const cur = readTasksView(ws)
+      const shaNoop = tasksFileSha256(ws)
+      const noop = await withZeroWrite(ws, () => applyGoalUpdate(ws, { id: "g-1", patch: { title: cur.goals[0].title, description: cur.goals[0].description, status: cur.goals[0].status }, expectedRev: cur.rev }))
+      assertRejectCode(noop, "no-fields")
+      assert.equal(readTasksView(ws).rev, cur.rev, "no-op 拒绝不增 rev")
+      assert.equal(readTasksView(ws).events.length, cur.events.length, "no-op 拒绝不追事件")
+      assert.equal(tasksFileSha256(ws), shaNoop)
+    }
+    const arch2 = applyGoalUpdate(ws, { id: "g-1", patch: { status: "已归档" }, expectedRev: readTasksView(ws).rev, now: "2026-12-17T01:07:00.000Z" })
+    assert.equal(arch2.ok, true, JSON.stringify(arch2))
+    const all = readTasksView(ws)
+    assert.equal(all.goals[0].status, "已归档")
+    assert.equal(all.goals[0].archivedAt, "2026-12-17T01:07:00.000Z")
+    const types = new Set(all.events.map((e) => e.type))
+    for (const tpe of ["goal_created", "task_created", "task_status_changed", "work_started", "work_stopped", "goal_updated", "goal_status_changed"]) assert.ok(types.has(tpe), "缺少事件类型 " + tpe)
+    for (const ev of all.events) assert.ok(EVENT_TYPES.includes(ev.type), "事件类型必须在闭集内")
+    const ids = all.events.map((e) => Number(e.id.slice(3)))
+    assert.deepEqual(ids, ids.slice().sort((a, b) => a - b), "事件 id 单调")
+  } finally { rmSync(ws, { recursive: true, force: true }) }
+})
+
+test("v3-2（FR-1/D2）: 进度加权递归汇总、99% 封顶、完成 100%、空目标 null、坏环读面不栈溢出", () => {
+  assert.equal(leafRatio({ status: "完成", progress: { done: 1, total: 5 } }), 1)
+  assert.equal(leafRatio({ status: "在做", progress: { done: 3, total: 5 } }), 0.6)
+  assert.equal(leafRatio({ status: "待办" }), 0, "旧任务缺省 0")
+  assert.equal(leafRatio(null), 0, "缺失不抛")
+  assert.equal(leafRatio({ status: "在做", progress: { done: 9, total: 5 } }), 1, "越界比例钳制")
+  assert.equal(leafRatio({ status: "在做", progress: { done: 1, total: 0 } }), 0, "非法分母 ⇒ 0")
+
+  const tasks = [
+    { id: "t-1", goalId: "g-1", parentId: null, status: "在做", weight: 1, progress: { done: 0, total: 1 } },
+    { id: "t-2", goalId: "g-1", parentId: "t-1", status: "在做", weight: 3, progress: { done: 2, total: 4 } },
+    { id: "t-3", goalId: "g-1", parentId: "t-1", status: "待办", weight: 1, progress: { done: 4, total: 5 } },
+    { id: "t-4", goalId: "g-1", parentId: null, status: "在做", weight: 2, progress: { done: 1, total: 2 } },
+  ]
+  const p1 = rollupTaskProgress("t-1", tasks)
+  assert.equal(p1.hasChildren, true)
+  assert.equal(p1.invalid, false)
+  assert.equal(p1.ratio, (3 * 0.5 + 1 * 0.8) / 4, "子任务按权重加权")
+  assert.equal(p1.percent, Math.round(p1.ratio * 100))
+  assert.equal(p1.percent < 100, true)
+  const g1 = rollupGoalProgress("g-1", tasks)
+  const expectedRatio = (1 * p1.ratio + 2 * 0.5) / 3
+  assert.equal(g1.percent, Math.round(expectedRatio * 100), "目标按根任务权重加权")
+  assert.equal(g1.totalTasks, 4)
+  assert.equal(g1.doneTasks, 0)
+  assert.equal(rollupGoalProgress("g-empty", tasks).percent, null, "空目标 null 而非 0/100")
+  assert.equal(rollupGoalProgress("g-missing", []).percent, null)
+
+  // 非完成封顶 99：叶子 done=total 但未完成
+  const cap = rollupTaskProgress("t-3", [{ id: "t-3", goalId: "g-1", parentId: null, status: "在做", progress: { done: 5, total: 5 } }])
+  assert.equal(cap.ratio, 1)
+  assert.equal(cap.percent, 99, "非完成项最高 99%")
+  const done = rollupTaskProgress("t-6", [{ id: "t-6", goalId: "g-1", parentId: null, status: "完成", progress: { done: 2, total: 5 } }])
+  assert.equal(done.percent, 100, "完成态强制 100%")
+  const doneParent = rollupTaskProgress("t-1", [
+    { id: "t-1", goalId: "g-1", parentId: null, status: "在做", weight: 1 },
+    { id: "t-2", goalId: "g-1", parentId: "t-1", status: "完成", weight: 1, progress: { done: 1, total: 1 } },
+  ])
+  assert.equal(doneParent.percent, 100, "全部子任务完成 ⇒ 父项 100%")
+
+  // —— 确定性种子随机性质测试（设计 §7：比例界 [0,1] / 全部完成 ⇔ 100 / 权重同乘常数不变）——
+  const mulberry32 = (seed) => {
+    let a = seed >>> 0
+    return () => {
+      a = (a + 0x6D2B79F5) >>> 0
+      let t = a
+      t = Math.imul(t ^ (t >>> 15), t | 1)
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+    }
+  }
+  const completedByTree = (id, list, seen = new Set()) => {
+    if (seen.has(id)) return false
+    const t = list.find((x) => x.id === id)
+    if (!t) return false
+    if (t.status === "完成") return true
+    const nextSeen = new Set(seen); nextSeen.add(id)
+    const kids = list.filter((x) => x.parentId === id)
+    return kids.length > 0 && kids.every((c) => completedByTree(c.id, list, nextSeen))
+  }
+  let propertySnapshots = 0
+  for (let iter = 0; iter < 80; iter++) {
+    const rand = mulberry32(0xC0FFEE + iter) // 固定种子：每次运行逐字节同一批快照
+    const n = 1 + Math.floor(rand() * 9)
+    const gen = []
+    for (let i = 0; i < n; i++) {
+      const id = "t-" + (i + 1)
+      const parentId = i > 0 && rand() < 0.6 ? "t-" + (1 + Math.floor(rand() * i)) : null
+      const total = 1 + Math.floor(rand() * 6)
+      const done = Math.floor(rand() * (total + 1))
+      const status = rand() < 0.25 ? "完成" : ["待办", "已接手", "在做"][Math.floor(rand() * 3)]
+      const weight = [0.5, 1, 1.5, 2, 3, 4.25, 7][Math.floor(rand() * 7)]
+      gen.push({ id, goalId: "g-prop", parentId, status, weight, progress: { done, total } })
+    }
+    const g = rollupGoalProgress("g-prop", gen)
+    assert.equal(g.invalid, false)
+    assert.equal(g.hasTasks, true)
+    assert.ok(Number.isFinite(g.ratio) && g.ratio >= 0 && g.ratio <= 1, "快照 " + iter + " ratio 必须在 [0,1]，实测 " + g.ratio)
+    const roots = gen.filter((t) => !t.parentId)
+    const allCompleted = roots.every((t) => completedByTree(t.id, gen))
+    assert.equal(g.percent === 100, allCompleted, "快照 " + iter + "：全部完成 ⇔ 100")
+    assert.equal(g.completed, allCompleted)
+    if (allCompleted) assert.equal(g.ratio, 1)
+    else {
+      assert.ok(g.percent <= 99, "未全部完成不得显示 100")
+      assert.equal(g.percent, Math.min(99, Math.round(g.ratio * 100)))
+    }
+    // 阳性对照：全部标完成 ⇒ 必为 100
+    const forced = gen.map((t) => ({ ...t, status: "完成" }))
+    const gf = rollupGoalProgress("g-prop", forced)
+    assert.equal(gf.ratio, 1)
+    assert.equal(gf.percent, 100)
+    assert.equal(gf.completed, true)
+    // 权重缩放不变性：所有根/子任务权重同乘正常数 ⇒ ratio 与 percent 不变
+    for (const c of [0.5, 2, 3.7, 10]) {
+      const scaled = gen.map((t) => ({ ...t, weight: t.weight * c }))
+      const gs = rollupGoalProgress("g-prop", scaled)
+      assert.ok(Math.abs(gs.ratio - g.ratio) < 1e-12, "快照 " + iter + " 权重缩放 " + c + " 后 ratio 不变")
+      assert.equal(gs.percent, g.percent)
+      assert.equal(gs.completed, g.completed)
+    }
+    propertySnapshots += 1
+  }
+  assert.equal(propertySnapshots, 80, "确定性种子快照数固定 = 80")
+
+  // 读面环守卫：自环 / 两节点环 / 深度超 64 ⇒ invalid:true 且绝不抛
+  const selfLoop = [{ id: "t-1", goalId: "g-1", parentId: "t-1", status: "在做", progress: { done: 1, total: 2 } }]
+  const rSelf = rollupTaskProgress("t-1", selfLoop)
+  assert.equal(rSelf.invalid, true)
+  assert.equal(rSelf.percent, 0)
+  const pair = [
+    { id: "t-1", goalId: "g-1", parentId: "t-2", status: "在做" },
+    { id: "t-2", goalId: "g-1", parentId: "t-1", status: "在做" },
+  ]
+  assert.equal(rollupTaskProgress("t-1", pair).invalid, true)
+  assert.equal(rollupGoalProgress("g-1", pair).percent, null, "全是环内节点 ⇒ 没有根，不伪造进度")
+  const deep = []
+  for (let i = 0; i < 70; i++) deep.push({ id: "t-" + i, goalId: "g-1", parentId: i === 0 ? null : "t-" + (i - 1), status: "在做", weight: 1 })
+  assert.equal(rollupGoalProgress("g-1", deep.map((t, i) => ({ ...t, parentId: i === 0 ? null : t.parentId }))).invalid, true, "根下深度超 64 ⇒ 目标 invalid")
+  const rDeep = rollupTaskProgress("t-0", deep)
+  assert.equal(rDeep.invalid, true, "深度 >64 ⇒ invalid")
+  assert.equal(typeof rDeep.percent, "number")
+
+  // 损坏盘面（手改 v2 JSON）读面不崩、环处 invalid
+  const ws = freshWs()
+  try {
+    const badTasks = []
+    for (let i = 0; i < 67; i++) badTasks.push({ id: "t-" + i, kind: "work", title: "深链" + i, status: "在做", check: "x", goalId: "g-1", parentId: i === 0 ? null : "t-" + (i - 1) })
+    const raw = { version: 2, rev: 1, goals: [{ id: "g-1", title: "坏目标", status: "进行中", source: "user" }], tasks: badTasks, events: [] }
+    seedRaw(ws, JSON.stringify(raw))
+    let v = null
+    assert.doesNotThrow(() => { v = readTasksView(ws) })
+    assert.equal(v.malformed, false)
+    assert.equal(v.tasks[0].invalid, true)
+    assert.equal(v.tasks[0].percent, 0)
+    assert.equal(v.goals[0].progress.percent, 0)
+    assert.equal(v.goals[0].progress.invalid, true)
+  } finally { rmSync(ws, { recursive: true, force: true }) }
+})
+
+test("v3-3（FR-1/D4）: 双时钟事件折叠、自动开停段、显式暂停继续、重开保留、拒绝零写零事件", async () => {
+  const ws = freshWs()
+  try {
+    const t0 = "2026-12-17T01:00:00.000Z"
+    const c = applyTaskCreate(ws, { kind: "work", title: "双时钟", check: "计时正确", expectedRev: 0, sessionId: "s-1", now: t0 })
+    assert.equal(c.ok, true)
+    let rev = c.rev
+    let r = applyTaskTransition(ws, { id: "t-1", to: "已接手", expectedRev: rev, now: "2026-12-17T01:05:00.000Z" })
+    assert.equal(r.ok, true); rev = r.rev
+    // 进入在做 ⇒ startedAt + work_started（同一次写，先 work_started 后 status）
+    r = applyTaskTransition(ws, { id: "t-1", to: "在做", expectedRev: rev, now: "2026-12-17T01:10:00.000Z" })
+    assert.equal(r.ok, true, JSON.stringify(r)); rev = r.rev
+    let v = readTasksView(ws, { now: "2026-12-17T01:20:00.000Z" })
+    assert.equal(v.tasks[0].startedAt, "2026-12-17T01:10:00.000Z")
+    assert.equal(v.tasks[0].workOpen, true)
+    assert.equal(v.tasks[0].effectiveMs, 10 * 60000, "有效工时实时增长（打开段）")
+    assert.equal(v.tasks[0].wallMs, 10 * 60000, "挂钟从首次开始算")
+    const endTypes = v.events.slice(-2).map((e) => e.type)
+    assert.deepEqual(endTypes, ["work_started", "task_status_changed"], "自动进入在做：先开段后状态事件")
+    const ws0 = v.events.find((e) => e.type === "work_started")
+    assert.ok(ws0.workId && ws0.taskId === "t-1" && ws0.at === "2026-12-17T01:10:00.000Z")
+
+    // 手动暂停：有效停表，状态仍在做，挂钟继续；重复暂停拒绝零写
+    const paused = applyTaskWork(ws, { id: "t-1", action: "pause", expectedRev: rev, now: "2026-12-17T01:15:00.000Z", sessionId: "s-1" })
+    assert.equal(paused.ok, true, JSON.stringify(paused)); rev = paused.rev
+    const shaPaused = tasksFileSha256(ws)
+    const revPaused = readTasksView(ws).rev
+    assertRejectCode(await withZeroWrite(ws, () => applyTaskWork(ws, { id: "t-1", action: "pause", expectedRev: revPaused })), "work-already-paused")
+    v = readTasksView(ws, { now: "2026-12-17T01:30:00.000Z" })
+    assert.equal(v.tasks[0].status, "在做")
+    assert.equal(v.tasks[0].workOpen, false)
+    assert.equal(v.tasks[0].effectiveMs, 5 * 60000, "暂停后有效工时停表")
+    assert.equal(v.tasks[0].wallMs, 20 * 60000, "挂钟不受暂停影响")
+    assert.equal(v.tasks[0].startedAt, "2026-12-17T01:10:00.000Z", "暂停不重置 startedAt")
+    const stopEv = v.events.filter((e) => e.type === "work_stopped").pop()
+    assert.equal(stopEv.reason, "paused")
+    assert.equal(stopEv.durationMs, 5 * 60000)
+
+    // 继续：新 workId，再次累加；重复继续拒绝
+    const resumed = applyTaskWork(ws, { id: "t-1", action: "resume", expectedRev: rev, now: "2026-12-17T01:20:00.000Z", sessionId: "s-1" })
+    assert.equal(resumed.ok, true, JSON.stringify(resumed)); rev = resumed.rev
+    assertRejectCode(await withZeroWrite(ws, () => applyTaskWork(ws, { id: "t-1", action: "resume", expectedRev: rev })), "work-already-running")
+    v = readTasksView(ws, { now: "2026-12-17T01:25:00.000Z" })
+    assert.equal(v.tasks[0].effectiveMs, 10 * 60000, "已闭合 5m + 新打开段 5m")
+    const starts = v.events.filter((e) => e.type === "work_started")
+    assert.equal(starts.length, 2)
+    assert.notEqual(starts[0].workId, starts[1].workId, "resume 开新 workId")
+
+    // 离开在做（完成）自动收口 + progressAfter:100；完成后有效工时停止增长；doneAt 写入
+    const done = applyTaskTransition(ws, { id: "t-1", to: "完成", evidence: "跑了计时测试：通过", expectedRev: rev, now: "2026-12-17T01:30:00.000Z" })
+    assert.equal(done.ok, true, JSON.stringify(done)); rev = done.rev
+    v = readTasksView(ws, { now: "2026-12-17T02:30:00.000Z" })
+    assert.equal(v.tasks[0].workOpen, false)
+    assert.equal(v.tasks[0].effectiveMs, 15 * 60000, "5m + 10m；完成后不增长")
+    assert.equal(v.tasks[0].wallMs, 20 * 60000, "挂钟到 doneAt 为止")
+    assert.equal(v.tasks[0].percent, 100)
+    const doneEv = v.events.filter((e) => e.type === "task_status_changed").pop()
+    assert.equal(doneEv.progressAfter, 100)
+    assert.equal(doneEv.statusBefore, "在做")
+    assert.equal(doneEv.statusAfter, "完成")
+    const stopDone = v.events.filter((e) => e.type === "work_stopped").pop()
+    assert.equal(stopDone.reason, "done")
+
+    // 重开保留部分进度与 startedAt，旧工作段保留，再次开始累加
+    const reopen = applyTaskTransition(ws, { id: "t-1", to: "待办", expectedRev: rev, now: "2026-12-17T03:00:00.000Z" })
+    assert.equal(reopen.ok, true, JSON.stringify(reopen)); rev = reopen.rev
+    v = readTasksView(ws, { now: "2026-12-17T03:10:00.000Z" })
+    assert.equal(v.tasks[0].doneAt, null)
+    assert.equal(v.tasks[0].startedAt, "2026-12-17T01:10:00.000Z", "重开不清 startedAt")
+    assert.equal(v.tasks[0].effectiveMs, 15 * 60000, "重开保留旧工作段")
+    assert.equal(v.tasks[0].percent, 0, "旧任务无部分进度，重开回到部分进度（0/1 ⇒ 0%）")
+    r = applyTaskTransition(ws, { id: "t-1", to: "已接手", expectedRev: rev, now: "2026-12-17T03:11:00.000Z" }); rev = r.rev
+    r = applyTaskTransition(ws, { id: "t-1", to: "在做", expectedRev: rev, now: "2026-12-17T03:12:00.000Z" }); rev = r.rev
+    v = readTasksView(ws, { now: "2026-12-17T03:17:00.000Z" })
+    assert.equal(v.tasks[0].effectiveMs, 20 * 60000, "重开后继续累加 15m + 5m")
+
+    // 非在做任务不能 pause/resume；零写零事件
+    const r2 = applyTaskCreate(ws, { kind: "work", title: "待办", check: "x", expectedRev: rev })
+    assert.equal(r2.ok, true)
+    const rev2 = readTasksView(ws).rev
+    const sha2 = tasksFileSha256(ws)
+    assertRejectCode(await withZeroWrite(ws, () => applyTaskWork(ws, { id: "t-2", action: "pause", expectedRev: rev2 })), "work-not-active")
+    assertRejectCode(await withZeroWrite(ws, () => applyTaskWork(ws, { id: "t-1", action: "bogus", expectedRev: rev2 })), "work-not-active")
+    assert.equal(readTasksView(ws).rev, rev2)
+    assert.equal(tasksFileSha256(ws), sha2)
+
+    // D-09：时钟回拨（结束早于打开工作段开始）⇒ 写门拒绝负时长并 warn，零写入/rev/事件不变
+    {
+      const warns = []
+      const origWarn = console.warn
+      let pauseBack = null
+      let doneBack = null
+      try {
+        console.warn = (...a) => { warns.push(a.map(String).join(" ")) }
+        pauseBack = await withZeroWrite(ws, () => applyTaskWork(ws, { id: "t-1", action: "pause", expectedRev: rev2, now: "2026-12-17T03:00:00.000Z", sessionId: "s-1" }))
+        doneBack = await withZeroWrite(ws, () => applyTaskTransition(ws, { id: "t-1", to: "完成", evidence: "回拨时不能完成", expectedRev: rev2, now: "2026-12-17T03:00:00.000Z" }))
+      } finally { console.warn = origWarn }
+      assertRejectCode(pauseBack, "clock-rollback")
+      assertRejectCode(doneBack, "clock-rollback")
+      assert.equal(warns.length, 2, "两次时钟回拨拒绝各 warn 一次")
+      assert.ok(warns.every((w) => w.includes("时钟回拨")), "warn 必须点名时钟回拨：" + JSON.stringify(warns))
+      assert.equal(readTasksView(ws).rev, rev2, "时钟回拨拒绝不增 rev")
+      assert.equal(tasksFileSha256(ws), sha2, "时钟回拨拒绝零写入")
+      assert.equal(readTasksView(ws).events.filter((e) => e.type === "work_stopped" && e.reason === "paused").length, 1, "回拨不得追加 work_stopped 事件")
+    }
+
+    // 事件折叠纯函数：乱序/未闭合/负时长防御
+    const evs = [
+      { id: "ev-1", at: "2026-12-17T01:00:00.000Z", type: "work_started", taskId: "t-1", workId: "w1" },
+      { id: "ev-2", at: "2026-12-17T01:10:00.000Z", type: "work_stopped", taskId: "t-1", workId: "w1", durationMs: 600000 },
+      { id: "ev-3", at: "2026-12-17T01:20:00.000Z", type: "work_started", taskId: "t-1", workId: "w2" },
+    ]
+    const folded = foldWorkSessions(evs, "t-1")
+    assert.equal(folded.sessions.length, 2)
+    assert.equal(folded.open.workId, "w2")
+    assert.equal(effectiveMsOf(evs, "t-1", "2026-12-17T01:25:00.000Z"), 900000, "闭合 10m + 打开 5m")
+    assert.equal(effectiveMsOf([{ id: "ev-1", at: "2026-12-17T01:00:00.000Z", type: "work_started", taskId: "t-1", workId: "w" }], "t-1", "2026-12-16T23:00:00.000Z"), 0, "时钟回拨钳 0")
+    assert.equal(wallMsOf({ startedAt: "2026-12-17T01:00:00.000Z", status: "在做" }, "2026-12-16T23:00:00.000Z"), 0, "挂钟负值钳 0")
+    assert.equal(effectiveMsOf(null, "t-1", 0), 0)
+  } finally { rmSync(ws, { recursive: true, force: true }) }
+})
+
+test("v3-4（FR-1）: 任务归属/父子/权重/进度写门；父任务禁写自身进度；仅备注合法；全部拒绝零写", async () => {
+  const ws = freshWs()
+  try {
+    const g = applyGoalCreate(ws, { title: "目标一", expectedRev: 0, now: "2026-12-17T01:00:00.000Z" })
+    const g2 = applyGoalCreate(ws, { title: "目标二", expectedRev: g.rev, now: "2026-12-17T01:00:01.000Z" })
+    assert.equal(g2.ok, true)
+    let rev = g2.rev
+    const p = applyTaskCreate(ws, { kind: "work", title: "父", check: "x", goalId: "g-1", weight: 2, progress: { done: 0, total: 1 }, expectedRev: rev, now: "2026-12-17T01:01:00.000Z" })
+    assert.equal(p.ok, true, JSON.stringify(p)); rev = p.rev
+    const ch = applyTaskCreate(ws, { kind: "work", title: "子", check: "y", goalId: "g-1", parentId: p.id, weight: 3, progress: { done: 1, total: 3 }, expectedRev: rev, now: "2026-12-17T01:02:00.000Z" })
+    assert.equal(ch.ok, true, JSON.stringify(ch)); rev = ch.rev
+    assert.equal(rev, 4, "2 goal + 2 task creates ⇒ rev 4")
+
+    let v = readTasksView(ws, { now: "2026-12-17T01:03:00.000Z" })
+    const parent = v.tasks.find((t) => t.id === p.id)
+    const child = v.tasks.find((t) => t.id === ch.id)
+    assert.equal(parent.weight, 2)
+    assert.equal(child.weight, 3)
+    assert.equal(parent.hasChildren, true)
+    assert.equal(parent.percent, 33, "父任务按子任务进度加权汇总（1/3）")
+    assert.deepEqual(parent.progress, { done: 0, total: 1 }, "父任务自身 progress 存储值不被覆盖")
+    assert.equal(v.goals[0].progress.percent, 33)
+    assert.equal(v.goals[0].progress.doneTasks, 0)
+    assert.equal(v.goals[0].progress.totalTasks, 2)
+
+    let sha = tasksFileSha256(ws)
+    let revNow = rev
+    // 父任务写自身 progress ⇒ task-has-children
+    assertRejectCode(await withZeroWrite(ws, () => applyTaskUpdate(ws, { id: p.id, patch: { progress: { done: 1, total: 2 } }, expectedRev: revNow })), "task-has-children")
+    // 进度越界/非整数
+    for (const bad of [{ done: 4, total: 3 }, { done: -1, total: 2 }, { done: 1, total: 0 }, { done: 1.5, total: 3 }, { done: "1", total: 2 }]) {
+      assertRejectCode(await withZeroWrite(ws, () => applyTaskUpdate(ws, { id: ch.id, patch: { progress: bad }, expectedRev: revNow })), "progress-invalid")
+    }
+    // 权重非法
+    for (const bad of [0, -1, "1", null, NaN]) {
+      assertRejectCode(await withZeroWrite(ws, () => applyTaskUpdate(ws, { id: ch.id, patch: { weight: bad }, expectedRev: revNow })), "weight-invalid")
+    }
+    // parentId 不存在 / 跨目标 / 父子必先有目标 / 自环 / 环
+    assertRejectCode(await withZeroWrite(ws, () => applyTaskUpdate(ws, { id: ch.id, patch: { parentId: "t-404" }, expectedRev: revNow })), "parent-invalid")
+    const other = applyTaskCreate(ws, { kind: "work", title: "目标二任务", check: "z", goalId: "g-2", expectedRev: revNow, now: "2026-12-17T01:04:00.000Z" })
+    assert.equal(other.ok, true)
+    let rv = other.rev
+    // `other` 是一次成功写：后续「全部拒绝零写」的快照必须取在它之后
+    sha = tasksFileSha256(ws)
+    revNow = rv
+    assertRejectCode(await withZeroWrite(ws, () => applyTaskUpdate(ws, { id: ch.id, patch: { parentId: other.id }, expectedRev: rv })), "parent-invalid")
+    assertRejectCode(await withZeroWrite(ws, () => applyTaskUpdate(ws, { id: ch.id, patch: { goalId: null }, expectedRev: rv })), "parent-invalid")
+    // v3 终审 finding 6：goalId 解绑只接受 null；空串/空白串被写门拒为 goal-invalid（零写）
+    for (const badGoalId of ["", "   "]) {
+      assertRejectCode(await withZeroWrite(ws, () => applyTaskUpdate(ws, { id: p.id, patch: { goalId: badGoalId }, expectedRev: rv })), "goal-invalid")
+    }
+    assertRejectCode(await withZeroWrite(ws, () => applyTaskUpdate(ws, { id: p.id, patch: { parentId: ch.id }, expectedRev: rv })), "goal-cycle", "把父挂到自己的子 ⇒ 环拒绝")
+    assertRejectCode(await withZeroWrite(ws, () => applyTaskUpdate(ws, { id: p.id, patch: { parentId: p.id }, expectedRev: rv })), "goal-cycle")
+    assertRejectCode(await withZeroWrite(ws, () => applyTaskCreate(ws, { kind: "work", title: "无目标挂父", check: "x", parentId: p.id, expectedRev: rv })), "goal-required")
+    // 只读字段仍拒
+    assertRejectCode(await withZeroWrite(ws, () => applyTaskUpdate(ws, { id: ch.id, patch: { status: "完成" }, expectedRev: rv })), "field-not-updatable")
+    assert.equal(tasksFileSha256(ws), sha, "全部拒绝零写")
+    assert.equal(readTasksView(ws).rev, revNow, "全部拒绝 rev 不变、事件不变")
+    assert.equal(readTasksView(ws).events.length, 5, "2 goal + 3 task 创建事件")
+
+    // 阳性：子任务写进度 + 备注 ⇒ task_progress 带 before/after/note；仅备注合法 ⇒ task_note
+    const up = applyTaskUpdate(ws, { id: ch.id, patch: { progress: { done: 2, total: 3 }, note: "推进到 2/3" }, expectedRev: rv, sessionId: "s-1", now: "2026-12-17T01:05:00.000Z" })
+    assert.equal(up.ok, true, JSON.stringify(up))
+    rv = up.rev
+    v = readTasksView(ws, { now: "2026-12-17T01:06:00.000Z" })
+    let last = v.events[v.events.length - 1]
+    assert.equal(last.type, "task_progress")
+    assert.deepEqual(last.progressBefore, { done: 1, total: 3 })
+    assert.deepEqual(last.progressAfter, { done: 2, total: 3 })
+    assert.equal(last.note, "推进到 2/3")
+    assert.equal(v.tasks.find((t) => t.id === ch.id).percent, 67)
+    assert.equal(v.tasks.find((t) => t.id === p.id).percent, 67)
+    const noteOnly = applyTaskUpdate(ws, { id: ch.id, patch: { note: "只记一条备注" }, expectedRev: rv, now: "2026-12-17T01:07:00.000Z" })
+    assert.equal(noteOnly.ok, true, JSON.stringify(noteOnly))
+    rv = noteOnly.rev
+    v = readTasksView(ws)
+    last = v.events[v.events.length - 1]
+    assert.equal(last.type, "task_note")
+    assert.equal(last.note, "只记一条备注")
+    assert.deepEqual(v.tasks.find((t) => t.id === ch.id).progress, { done: 2, total: 3 })
+    // 备注凭据形态拒写；空备注拒写；超长拒写
+    const shaN = tasksFileSha256(ws)
+    assertRejectCode(await withZeroWrite(ws, () => applyTaskUpdate(ws, { id: ch.id, patch: { note: "sk-1234567890abcdefgh" }, expectedRev: rv })), "secret-suspected")
+    assertRejectCode(await withZeroWrite(ws, () => applyTaskUpdate(ws, { id: ch.id, patch: { note: "  " }, expectedRev: rv })), "note-invalid")
+    assertRejectCode(await withZeroWrite(ws, () => applyTaskUpdate(ws, { id: ch.id, patch: { note: "x".repeat(2001) }, expectedRev: rv })), "note-invalid")
+    assert.equal(tasksFileSha256(ws), shaN)
+    // 改权重 / 改父 / 改归属：阳性
+    const w = applyTaskUpdate(ws, { id: ch.id, patch: { weight: 1 }, expectedRev: rv })
+    assert.equal(w.ok, true); rv = w.rev
+    const detach = applyTaskUpdate(ws, { id: ch.id, patch: { parentId: null }, expectedRev: rv })
+    assert.equal(detach.ok, true, JSON.stringify(detach)); rv = detach.rev
+    assert.equal(applyTaskUpdate(ws, { id: ch.id, patch: { goalId: "g-2" }, expectedRev: rv }).ok, true, "脱离父子后可改归属")
+    // REJECT_CODES 集中常量包含新码
+    for (const code of ["goal-required", "goal-missing", "goal-invalid", "goal-cycle", "goal-has-open-tasks", "progress-invalid", "weight-invalid", "parent-invalid", "task-has-children", "note-invalid", "work-not-active", "work-already-paused", "clock-rollback"]) {
+      assert.ok(REJECT_CODES.includes(code), "REJECT_CODES 缺 " + code)
+    }
+  } finally { rmSync(ws, { recursive: true, force: true }) }
+})
+
+test("v3-5（FR-2/D5）: 报告纯函数本地自然日/周/自定义、跨午夜切分、Markdown 稳定、只读不改盘", async () => {
+  const ws = freshWs()
+  try {
+    const local = (d, h, m) => new Date(2026, 11, d, h, m, 0, 0).toISOString()
+    assert.equal(formatDuration(0), "0ms")
+    assert.equal(formatDuration(90 * 60000), "1h 30m")
+    const dayR = reportRange("day", "2026-12-17", new Date(2026, 11, 17, 12, 0).getTime())
+    assert.equal(dayR.ok, true)
+    assert.equal(dayR.from, "2026-12-17")
+    assert.equal(dayR.to, "2026-12-17")
+    assert.equal(dayR.endMs - dayR.startMs, 24 * 3600000)
+    const weekR = reportRange("week", "2026-12-17", new Date(2026, 11, 17, 12, 0).getTime())
+    assert.equal(weekR.ok, true)
+    assert.equal(weekR.from, "2026-12-14", "周一")
+    assert.equal(weekR.to, "2026-12-20", "周日")
+    assert.equal(weekR.endMs - weekR.startMs, 7 * 24 * 3600000)
+    assert.equal(reportRange("week", "2026-12-20", 0).from, "2026-12-14", "周日属于同一自然周")
+    assert.equal(reportRange("day", "2026-13-40", 0).ok, false, "非法日期明确报错，不编造")
+    assert.equal(reportRange("custom", null, null, "2026-12-18", "2026-12-17").ok, false, "from>to 拒绝")
+    const customR = reportRange("custom", null, null, "2026-12-17", "2026-12-18")
+    assert.equal(customR.ok, true)
+    assert.equal(customR.period, "custom")
+
+    let rev = 0
+    const g = applyGoalCreate(ws, { title: "报告目标", expectedRev: rev, sessionId: "user", now: local(17, 22, 0) }); rev = g.rev
+    const c = applyTaskCreate(ws, { kind: "work", title: "跨午夜任务", check: "报告正确", goalId: g.id, expectedRev: rev, sessionId: "s-1", now: local(17, 23, 20) }); rev = c.rev
+    let r = applyTaskTransition(ws, { id: c.id, to: "已接手", expectedRev: rev, now: local(17, 23, 25) }); rev = r.rev
+    r = applyTaskTransition(ws, { id: c.id, to: "在做", expectedRev: rev, now: local(17, 23, 30) }); rev = r.rev
+    r = applyTaskUpdate(ws, { id: c.id, patch: { progress: { done: 1, total: 2 }, note: "深夜推进" }, expectedRev: rev, now: local(17, 23, 50) }); rev = r.rev
+    r = applyTaskWork(ws, { id: c.id, action: "pause", expectedRev: rev, now: local(18, 0, 30), sessionId: "s-1" }); rev = r.rev
+    r = applyTaskTransition(ws, { id: c.id, to: "完成", evidence: "跑了报告测试：通过", expectedRev: rev, now: local(18, 0, 40) }); rev = r.rev
+    // 第二个任务留未完成，进入在做未闭合（下一步/挂钟/有效工时实时）
+    const c2 = applyTaskCreate(ws, { kind: "work", title: "未完成任务", check: "继续", goalId: g.id, expectedRev: rev, sessionId: "s-1", now: local(18, 1, 0) }); rev = c2.rev
+    r = applyTaskTransition(ws, { id: c2.id, to: "已接手", expectedRev: rev, now: local(18, 1, 1) }); rev = r.rev
+    r = applyTaskTransition(ws, { id: c2.id, to: "在做", expectedRev: rev, now: local(18, 1, 2) }); rev = r.rev
+
+    const fileBefore = resolveTasksPath(ws)
+    const sha = tasksFileSha256(ws)
+    const mtime = statSync(fileBefore).mtimeMs
+    const nowMs = new Date(2026, 11, 18, 2, 0).getTime()
+    const view17 = readTasksView(ws, { now: nowMs })
+    const rep17 = buildTaskReport({ view: view17, period: "day", anchor: "2026-12-17", now: nowMs })
+    assert.equal(rep17.ok, true)
+    assert.deepEqual(rep17.degraded, { malformed: false, trace: null }, "干净读面的报告 degraded 明确为未降级")
+    assert.ok(!rep17.markdown.includes("台账读取降级"), "干净报告不得出现降级警告")
+    assert.equal(rep17.summary.effectiveMs, 30 * 60000, "跨午夜段：17 日只计 23:30→24:00 的 30 分钟")
+    assert.equal(rep17.summary.completedCount, 0, "17 日尚未完成")
+    assert.equal(rep17.summary.progressedCount, 1)
+    assert.equal(rep17.sections.progressed[0].taskId, c.id)
+    assert.deepEqual(rep17.sections.progressed[0].before, { done: 0, total: 1 })
+    assert.deepEqual(rep17.sections.progressed[0].after, { done: 1, total: 2 })
+    assert.deepEqual(rep17.sections.progressed[0].notes, ["深夜推进"])
+    assert.ok(rep17.sections.next.some((n) => n.taskId === c2.id), "下一步包含未完成任务")
+    assert.equal(rep17.goals[0].title, "报告目标")
+    assert.deepEqual(rep17.goals[0].periodProgress, { count: 1, tasks: 1, before: { done: 0, total: 1 }, after: { done: 1, total: 2 }, delta: 50 }, "目标汇总含本期首末进度对比（来自时间窗内 task_progress）")
+    assert.ok(rep17.markdown.includes("本期进展 0/1 → 1/2（+50 个百分点，1 次记录）"), "Markdown 目标汇总含本期进度变化")
+
+    const rep18 = buildTaskReport({ view: view17, period: "day", anchor: "2026-12-18", now: nowMs })
+    assert.equal(rep18.ok, true)
+    assert.equal(rep18.summary.effectiveMs, 88 * 60000, "18 日 = 跨午夜段 00:00→00:30 的 30m + 第二任务打开段 01:02→02:00 的 58m")
+    assert.equal(rep18.summary.completedCount, 1)
+    assert.equal(rep18.sections.completed[0].taskId, c.id)
+    assert.equal(rep18.sections.completed[0].evidence, "跑了报告测试：通过")
+    assert.deepEqual(rep18.goals[0].periodProgress, { count: 0, tasks: 0, before: null, after: null, delta: null }, "18 日窗口内无 task_progress ⇒ 目标本期进度为空（不是 0 个百分点）")
+    assert.ok(rep18.markdown.includes("## 完成了") && rep18.markdown.includes("跨午夜任务") && rep18.markdown.includes("报告目标"))
+    assert.equal(renderReportMarkdown(rep18), rep18.markdown, "Markdown 稳定可重渲染")
+    const repWeek = buildTaskReport({ view: view17, period: "week", anchor: "2026-12-17", now: nowMs })
+    assert.equal(repWeek.ok, true)
+    assert.equal(repWeek.summary.completedCount, 1, "同周包含 18 日完成")
+    const repCustom = buildTaskReport({ view: view17, period: "custom", from: "2026-12-17", to: "2026-12-17", now: nowMs })
+    assert.equal(repCustom.summary.completedCount, 0)
+    const repEmpty = buildTaskReport({ view: view17, period: "day", anchor: "2026-01-01", now: nowMs })
+    assert.equal(repEmpty.ok, true)
+    assert.equal(repEmpty.summary.completedCount, 0)
+    assert.equal(repEmpty.summary.effectiveMs, 0)
+    assert.ok(repEmpty.markdown.includes("（无）"), "空窗口明确空态，不编造活动")
+    const repBad = buildTaskReport({ view: view17, period: "month", now: nowMs })
+    assert.equal(repBad.ok, false)
+    assert.equal(repBad.markdown, "")
+    // 多任务/多事件按目标聚合本期首末进度；无事件目标为空；下一步按最近活动（updatedAt 与事件时刻取较大）倒序
+    const synthView = {
+      goals: [
+        { id: "g-a", title: "目标甲", status: "进行中", progress: { percent: 50, doneTasks: 0, totalTasks: 3 }, wallSpanMs: 3600000, effectiveMsTotal: 600000 },
+        { id: "g-b", title: "目标乙", status: "进行中", progress: { percent: 0, doneTasks: 0, totalTasks: 1 }, wallSpanMs: 0, effectiveMsTotal: 0 },
+      ],
+      tasks: [
+        { id: "t-1", kind: "work", title: "进展一", status: "在做", goalId: "g-a", updatedAt: local(18, 1, 0), percent: 50, blockedReason: null },
+        { id: "t-2", kind: "work", title: "进展二", status: "待办", goalId: "g-a", updatedAt: local(18, 1, 30), percent: 75, blockedReason: null },
+        { id: "t-3", kind: "work", title: "事件更新更晚", status: "卡住", goalId: "g-a", updatedAt: local(18, 0, 30), percent: 10, blockedReason: "等外部" },
+        { id: "t-4", kind: "work", title: "乙目标任务", status: "待办", goalId: "g-b", updatedAt: local(18, 2, 0), percent: 0, blockedReason: null },
+      ],
+      events: [
+        { id: "ev-1", at: local(18, 0, 10), type: "task_progress", taskId: "t-1", goalId: "g-a", progressBefore: { done: 0, total: 2 }, progressAfter: { done: 1, total: 2 } },
+        { id: "ev-2", at: local(18, 0, 20), type: "task_progress", taskId: "t-2", goalId: "g-a", progressBefore: { done: 1, total: 4 }, progressAfter: { done: 2, total: 4 } },
+        { id: "ev-3", at: local(18, 0, 25), type: "task_progress", taskId: "t-2", goalId: "g-a", progressBefore: { done: 2, total: 4 }, progressAfter: { done: 3, total: 4 } },
+        { id: "ev-4", at: local(18, 3, 0), type: "task_note", taskId: "t-3", goalId: "g-a", note: "很晚才有活动" },
+      ],
+    }
+    const synth = buildTaskReport({ view: synthView, period: "day", anchor: "2026-12-18", now: local(18, 12, 0) })
+    assert.equal(synth.ok, true)
+    assert.deepEqual(synth.goals.find((x) => x.id === "g-a").periodProgress, { count: 3, tasks: 2, before: { done: 1, total: 6 }, after: { done: 4, total: 6 }, delta: 50 }, "多任务聚合：首末进度按目标合计，delta 为百分点")
+    assert.deepEqual(synth.goals.find((x) => x.id === "g-b").periodProgress, { count: 0, tasks: 0, before: null, after: null, delta: null }, "本期无 progress 事件的目标为空对比")
+    assert.deepEqual(synth.sections.next.map((n) => n.taskId), ["t-3", "t-4", "t-2", "t-1"], "下一步按最近活动倒序")
+    assert.deepEqual(synth.sections.next.map((n) => n.lastActivityAt), [local(18, 3, 0), local(18, 2, 0), local(18, 1, 30), local(18, 1, 0)], "最近活动 = max(updatedAt, 最新事件时刻)")
+    assert.ok(synth.markdown.includes("本期进展 1/6 → 4/6（+50 个百分点，3 次记录）"), "Markdown 按目标汇总含多任务聚合的本期进展")
+    const nextPart = synth.markdown.split("## 下一步")[1].split("## 按目标汇总")[0]
+    assert.ok(nextPart.indexOf("t-3") < nextPart.indexOf("t-4") && nextPart.indexOf("t-4") < nextPart.indexOf("t-2") && nextPart.indexOf("t-2") < nextPart.indexOf("t-1"), "Markdown 下一步按最近活动倒序")
+    // 纯函数：同输入 + now 逐字稳定；不改 view；文件 hash/mtime 不变
+    const snap = JSON.stringify(view17.tasks)
+    const again = buildTaskReport({ view: view17, period: "day", anchor: "2026-12-18", now: nowMs })
+    assert.equal(again.markdown, rep18.markdown, "同输入逐字稳定")
+    assert.equal(JSON.stringify(view17.tasks), snap, "不写 view")
+    assert.equal(tasksFileSha256(ws), sha, "报告前后 tasks.json 字节不变")
+    assert.equal(statSync(fileBefore).mtimeMs, mtime, "报告前后 mtime 不变")
+    // reportRoute 同源
+    const route = buildTaskReportRoute({ ws, query: new URLSearchParams({ period: "day", anchor: "2026-12-18" }) })
+    assert.equal(route.ok, true)
+    // 时间依赖 now 的默认值：route 用真实 now，不比较具体计数；结构同源
+    assert.ok(route.markdown.includes("## 完成了"))
+    // 模型工具 task_report 与纯函数同源（相同参数下逐字一致）
+    const tools = makeTaskTools({ wsOf: () => ws, configOf: () => ({}), driftOf: () => null })
+    const trText = await tools.task_report.execute({ period: "day", anchor: "2026-12-18" }, { agent: { session: { id: "s-1" } } })
+    const tr = JSON.parse(trText)
+    assert.equal(tr.ok, true)
+    assert.ok(Array.isArray(tr.sections.completed) && typeof tr.markdown === "string")
+    assert.equal(tasksFileSha256(ws), sha, "task_report 只读")
+  } finally { rmSync(ws, { recursive: true, force: true }) }
+})
+
+test("v3-6（FR-2/FR-3）: 新工具与 onCommitted 仅确认写触发；task_list/task_report/拒写不清零提醒", async () => {
+  const ws = freshWs()
+  try {
+    assert.deepEqual([...TASK_TOOL_NAMES], ["task_add", "task_update", "task_done", "task_list", "task_claim", "goal_add", "goal_update", "task_work", "task_report"])
+    const calls = []
+    const tools = makeTaskTools({ wsOf: () => ws, configOf: () => ({}), driftOf: () => null, onCommitted: (agent, name, rev) => calls.push([name, rev]) })
+    const exec = { agent: { session: { id: "s-tools" } } }
+    const ga = await tools.goal_add.execute({ title: "工具目标", description: "来自模型" }, exec)
+    assert.ok(ga.includes("已建目标 g-1"), ga)
+    assert.deepEqual(calls.map((c) => c[0]), ["goal_add"])
+    const gu = await tools.goal_update.execute({ id: "g-1", title: "工具目标改名", note: "备注" }, exec)
+    assert.ok(gu.includes("已改目标 g-1"), gu)
+    assert.deepEqual(calls.map((c) => c[0]), ["goal_add", "goal_update"])
+    const ta = await tools.task_add.execute({ title: "工具任务", check: "跑通", goalId: "g-1", weight: 2, progress: { done: 0, total: 4 } }, exec)
+    assert.ok(ta.includes("已建 t-1"), ta)
+    const tu = await tools.task_update.execute({ id: "t-1", progress: { done: 2, total: 4 }, note: "一半了" }, exec)
+    assert.ok(tu.includes("已改 t-1"), tu)
+    const tn = await tools.task_update.execute({ id: "t-1", note: "仅备注" }, exec)
+    assert.ok(tn.includes("已改 t-1"), tn)
+    // 进度写到父任务：拒绝且不通知 onCommitted
+    const tp = await tools.task_add.execute({ title: "子任务", check: "y", goalId: "g-1", parentId: "t-1" }, exec)
+    assert.ok(tp.includes("已建 t-2"), tp)
+    const countBeforeDeny = calls.length
+    const badProg = await tools.task_update.execute({ id: "t-1", progress: { done: 1, total: 2 } }, exec)
+    assert.ok(badProg.includes("拒写") && badProg.includes("task-has-children"), badProg)
+    assert.equal(calls.length, countBeforeDeny, "拒写不触发 onCommitted")
+    // task_list / task_report 不触发 onCommitted
+    await tools.task_list.execute({}, exec)
+    const rep = await tools.task_report.execute({ period: "day" }, exec)
+    assert.equal(JSON.parse(rep).ok, true)
+    assert.equal(calls.length, countBeforeDeny, "只读工具不触发 onCommitted")
+    // 进入在做自动开段；task_work pause/resume 成功各触发一次
+    await tools.task_done.execute({ id: "t-1", to: "已接手" }, exec)
+    await tools.task_done.execute({ id: "t-1", to: "在做" }, exec)
+    const pause = await tools.task_work.execute({ id: "t-1", action: "pause" }, exec)
+    assert.ok(pause.includes("已暂停"), pause)
+    const pauseAgain = await tools.task_work.execute({ id: "t-1", action: "pause" }, exec)
+    assert.ok(pauseAgain.includes("拒写") && pauseAgain.includes("work-already-paused"), pauseAgain)
+    const resume = await tools.task_work.execute({ id: "t-1", action: "resume" }, exec)
+    assert.ok(resume.includes("已继续"), resume)
+    const denyGoal = await tools.goal_update.execute({ id: "g-404", title: "x" }, exec)
+    assert.ok(denyGoal.includes("拒写") && denyGoal.includes("goal-missing"), denyGoal)
+    assert.deepEqual(calls.map((c) => c[0]), ["goal_add", "goal_update", "task_add", "task_update", "task_update", "task_add", "task_done", "task_done", "task_work", "task_work"], "只有确认写才触发 onCommitted")
+    const v = readTasksView(ws)
+    const task = v.tasks.find((t) => t.id === "t-1")
+    assert.equal(task.status, "在做")
+    assert.equal(task.workOpen, true)
+    // 工具 schema/描述可被模型看到：新工具注册描述非空
+    for (const name of TASK_TOOL_NAMES) {
+      assert.equal(typeof tools[name].execute, "function")
+      assert.ok(tools[name].description.length > 10)
+      assert.equal(tools[name].parameters.type, "object")
+    }
+    // 畸形且无任何可解析任务：task_report 与 HTTP 报告路由同语义（ok:false + error/trace），不返回 ok:true 空报告
+    const badWs = freshWs()
+    try {
+      seedRaw(badWs, "{ not valid json")
+      const badSha = tasksFileSha256(badWs)
+      const badCalls = []
+      const badTools = makeTaskTools({ wsOf: () => badWs, configOf: () => ({}), driftOf: () => null, onCommitted: (a, n) => badCalls.push(n) })
+      const badText = await badTools.task_report.execute({ period: "day" }, exec)
+      let badReport = null
+      assert.doesNotThrow(() => { badReport = JSON.parse(badText) }, "畸形时 task_report 仍返回结构化 JSON：" + badText)
+      const badRoute = buildTaskReportRoute({ ws: badWs, query: new URLSearchParams({ period: "day" }) })
+      assert.equal(badRoute.ok, false, "HTTP 报告路由畸形 ⇒ ok:false")
+      assert.equal(badReport.ok, false, "task_report 畸形 ⇒ 与 HTTP 同语义 ok:false")
+      assert.equal(badReport.error, badRoute.error, "error 与 HTTP 同文案（含 trace）")
+      assert.equal(badReport.trace, badRoute.trace, "trace 字段同源")
+      assert.ok(typeof badReport.error === "string" && badReport.error.includes("畸形"), "error 必须点明畸形：" + badReport.error)
+      assert.equal(tasksFileSha256(badWs), badSha, "畸形台账下 task_report / 路由均只读")
+      assert.equal(badCalls.length, 0, "task_report 不触发 onCommitted")
+    } finally { rmSync(badWs, { recursive: true, force: true }) }
+    // 部分畸形（malformed:true 但仍有可解析任务）：task_report 与 HTTP 报告路由同语义透传 degraded/trace，Markdown 带警告行；仍只读零通知
+    const partialWs = freshWs()
+    try {
+      seedRaw(partialWs, JSON.stringify({
+        version: 2, rev: 4,
+        goals: [{ id: "g-1", title: "降级目标", description: "", status: "进行中", source: "user", createdBy: "s-1", createdAt: "2026-12-18T01:00:00.000Z", updatedAt: "2026-12-18T01:00:00.000Z", doneAt: null, archivedAt: null }],
+        tasks: [
+          { id: "t-1", kind: "work", title: "可解析任务", status: "完成", check: "跑通", evidence: "可解析凭据", priority: 0, createdAt: "2026-12-18T01:00:00.000Z", doneAt: "2026-12-18T02:00:00.000Z", createdBy: "s-1", owner: "s-1", claimedFrom: null, goalId: "g-1", parentId: null, weight: 1, progress: { done: 1, total: 1 }, startedAt: "2026-12-18T01:30:00.000Z", updatedAt: "2026-12-18T02:00:00.000Z" },
+          { id: "t-bad" },
+        ],
+        events: [{ id: "ev-bad", at: "not-a-date", type: "task_note" }],
+      }))
+      const pView = readTasksView(partialWs)
+      assert.equal(pView.malformed, true, "部分畸形读面必须标 malformed")
+      assert.equal(pView.tasks.length, 1, "可解析任务仍保留（读面 fail-open）")
+      assert.ok(typeof pView.trace === "string" && pView.trace.length > 0, "部分畸形读面必须有 trace")
+      const pSha = tasksFileSha256(partialWs)
+      const pCalls = []
+      const pTools = makeTaskTools({ wsOf: () => partialWs, configOf: () => ({}), driftOf: () => null, onCommitted: (a, n) => pCalls.push(n) })
+      const pArgs = { period: "day", anchor: "2026-12-18" }
+      const pText = await pTools.task_report.execute(pArgs, exec)
+      let pReport = null
+      assert.doesNotThrow(() => { pReport = JSON.parse(pText) }, "部分畸形下 task_report 仍返回结构化 JSON：" + pText.slice(0, 200))
+      const pRoute = buildTaskReportRoute({ ws: partialWs, query: new URLSearchParams(pArgs) })
+      assert.equal(pRoute.ok, true, "部分畸形报告仍可基于可解析部分生成")
+      assert.equal(pReport.ok, true)
+      assert.deepEqual(pRoute.degraded, { malformed: true, trace: pView.trace }, "HTTP 报告必须透传 malformed/trace")
+      assert.deepEqual(pReport.degraded, pRoute.degraded, "task_report 与 HTTP 同 degraded 语义")
+      assert.equal(pReport.markdown, pRoute.markdown, "task_report 与 HTTP 报告 Markdown 同源")
+      assert.ok(pRoute.markdown.includes("台账读取降级（畸形）"), "降级报告的 Markdown 必须带警告行")
+      assert.ok(pRoute.markdown.includes(pView.trace.replace(/\s+/g, " ")), "Markdown 警告行包含 trace 痕迹")
+      assert.deepEqual(pReport, pRoute, "task_report 与 HTTP 报告路由逐字段同语义")
+      assert.equal(tasksFileSha256(partialWs), pSha, "部分畸形下 task_report / 路由均只读")
+      assert.equal(pCalls.length, 0, "task_report 不触发 onCommitted")
+      assert.deepEqual(buildTaskReport({ view: readTasksView(ws), period: "day", anchor: "2026-12-18" }).degraded, { malformed: false, trace: null }, "正常读面报告不得误报降级")
+    } finally { rmSync(partialWs, { recursive: true, force: true }) }
+  } finally { rmSync(ws, { recursive: true, force: true }) }
+})
+
+test("v3-7（FR-2/FR-3）: POST /tasks/action 闭合集逐项委托写门、未知 action 拒写零写；报告路由同源", async () => {
+  assert.deepEqual([...TASK_ACTION_SET], ["goal_create", "goal_update", "task_update", "task_progress", "task_note", "task_work"])
+  const ws = freshWs()
+  try {
+    const sid = "s-ui"
+    const rawCall = (body) => buildTaskActionRoute({ ws, sessionId: sid, body: { sessionId: sid, ...body }, config: {}, drift: null })
+    // HTTP 调用方必须显式携带 expectedRev；测试 helper 只模拟客户端「每次从最新载荷取 rev 再提交」的行为
+    const call = (body) => {
+      const b = body && typeof body === "object" ? body : {}
+      return rawCall(Object.prototype.hasOwnProperty.call(b, "expectedRev") ? b : { ...b, expectedRev: readTasksView(ws).rev })
+    }
+    let r = call({ action: "goal_create", title: "人工目标", description: "面板新建" })
+    assert.equal(r.ok, true, JSON.stringify(r).slice(0, 300))
+    assert.equal(r.goalId ?? r.result.id, "g-1")
+    assert.equal(r.goals[0].source, "user")
+    r = call({ action: "goal_update", id: "g-1", title: "人工目标2", note: "改名" })
+    assert.equal(r.ok, true)
+    r = call({ action: "task_update", id: "t-404", title: "x" })
+    assert.equal(r.ok, false)
+    assert.equal(r.code, "id-missing")
+    // 没有 task_add action：只能先由工具建，再人工改
+    const tc = applyTaskCreate(ws, { kind: "work", title: "人工推进的任务", check: "看结果", goalId: "g-1", expectedRev: r.rev ?? readTasksView(ws).rev, sessionId: sid })
+    assert.equal(tc.ok, true)
+    const taskId = tc.id
+    r = call({ action: "task_update", id: taskId, weight: 2, goalId: "g-1", note: "调整权重" })
+    assert.equal(r.ok, true, JSON.stringify(r).slice(0, 200))
+    r = call({ action: "task_progress", id: taskId, progress: { done: 2, total: 5 }, note: "2/5" })
+    assert.equal(r.ok, true)
+    r = call({ action: "task_progress", id: taskId, note: "只记进展备注" })
+    assert.equal(r.ok, true)
+    r = call({ action: "task_note", id: taskId, note: "纯备注" })
+    assert.equal(r.ok, true)
+    // 未知 action / task_add / task_claim / delete 一律拒绝且零写
+    const sha = tasksFileSha256(ws)
+    const revNow = readTasksView(ws).rev
+    for (const action of ["task_add", "task_claim", "delete", "goal_delete", "task_done", "", undefined]) {
+      const res = call({ action })
+      assert.equal(res.ok, false, "未知 action 必须拒绝：" + String(action))
+      assert.equal(res.code, "action-not-allowed")
+    }
+    // 冲突 rev 拒写零写
+    const stale = call({ action: "task_note", id: taskId, note: "过期", expectedRev: revNow - 1 })
+    assert.equal(stale.ok, false)
+    assert.equal(stale.code, "rev-conflict")
+    assert.equal(tasksFileSha256(ws), sha, "拒绝路径零写入")
+    assert.equal(readTasksView(ws).rev, revNow, "拒绝路径 rev 不增")
+    // D-05：省略 expectedRev 不得由路由用当前 rev 兜底（HTTP 400 + expected-rev-invalid + 零写）
+    const omitRev = rawCall({ action: "task_note", id: taskId, note: "省略 rev 的请求" })
+    assert.equal(omitRev.ok, false)
+    assert.equal(omitRev.code, "expected-rev-invalid")
+    assert.equal(tasksFileSha256(ws), sha, "省略 rev 拒绝零写入")
+    assert.equal(readTasksView(ws).rev, revNow, "省略 rev 拒绝不增 rev")
+    {
+      const handler = makeApiHandler({ get: () => undefined }, {
+        baseConfig: {},
+        tasksActionRoute: (body) => buildTaskActionRoute({ ws, sessionId: body?.sessionId, body, config: {}, drift: null }),
+      })
+      let status = 0
+      let raw = ""
+      const res = { writeHead: (c) => { status = c }, end: (t) => { raw = String(t) } }
+      const bodyText = JSON.stringify({ sessionId: sid, action: "task_note", id: taskId, note: "HTTP 省略 rev" })
+      const req = {
+        url: "http://localhost" + CONFIG_API_PREFIX + "/tasks/action", method: "POST",
+        [Symbol.asyncIterator]: async function* () { yield bodyText },
+      }
+      await handler(req, res, { id: "peer-test" })
+      assert.equal(status, 400, "HTTP 省略 expectedRev ⇒ 400")
+      const out = JSON.parse(raw)
+      assert.equal(out.ok, false)
+      assert.equal(out.code, "expected-rev-invalid")
+      assert.equal(tasksFileSha256(ws), sha, "HTTP 省略 rev 拒绝零写入")
+      assert.equal(readTasksView(ws).rev, revNow)
+    }
+    // task_work 需要任务在做：先经写门转状态
+    let v = readTasksView(ws)
+    let w = applyTaskTransition(ws, { id: taskId, to: "已接手", expectedRev: v.rev, sessionId: sid })
+    assert.equal(w.ok, true)
+    w = applyTaskTransition(ws, { id: taskId, to: "在做", expectedRev: w.rev, sessionId: sid })
+    assert.equal(w.ok, true)
+    r = call({ action: "task_work", id: taskId, workAction: "pause" })
+    assert.equal(r.ok, true, JSON.stringify(r).slice(0, 200))
+    assert.equal(r.tasks.find((t) => t.id === taskId).workOpen, false)
+    r = call({ action: "task_work", id: taskId, workAction: "resume" })
+    assert.equal(r.ok, true)
+    assert.equal(r.tasks.find((t) => t.id === taskId).workOpen, true)
+    // 目标归档：有未完成 ⇒ 拒绝零写；完成后成功
+    const shaArch = tasksFileSha256(ws)
+    const revArch = readTasksView(ws).rev
+    r = call({ action: "goal_update", id: "g-1", status: "已归档" })
+    assert.equal(r.ok, false)
+    assert.equal(r.code, "goal-has-open-tasks")
+    assert.equal(tasksFileSha256(ws), shaArch)
+    assert.equal(readTasksView(ws).rev, revArch)
+    w = applyTaskTransition(ws, { id: taskId, to: "完成", evidence: "跑完", expectedRev: revArch })
+    assert.equal(w.ok, true)
+    r = call({ action: "goal_update", id: "g-1", status: "已归档" })
+    assert.equal(r.ok, true, JSON.stringify(r).slice(0, 200))
+    assert.equal(r.goals[0].status, "已归档")
+    // payload 扩展：goals / tasks derived / events window / eventsTotal / eventsTruncated
+    assert.ok(Array.isArray(r.goals) && Array.isArray(r.tasks) && Array.isArray(r.events))
+    const tt = r.tasks.find((t) => t.id === taskId)
+    for (const k of ["goalId", "parentId", "weight", "progress", "wallMs", "effectiveMs", "workOpen"]) assert.ok(k in tt, "任务 payload 缺派生字段 " + k)
+    assert.equal(tt.goalId, "g-1")
+    assert.equal(tt.progress.percent, 100)
+    assert.ok(r.eventsTotal >= r.events.length)
+    assert.equal(typeof r.eventsTruncated, "boolean")
+    const small = buildTasksBoardPayload({ ws, sessionId: sid, config: {}, drift: null, eventLimit: 2 })
+    assert.equal(small.events.length, 2)
+    assert.equal(small.eventsTruncated, true)
+    assert.equal(small.eventsTotal, readTasksView(ws).events.length)
+    assert.ok(small.events.at(-1).id === readTasksView(ws).events.at(-1).id, "事件窗口取最近 N 条")
+    // ?eventLimit= 空串/空白/非法 ⇒ 回落默认 200（旧实现 Number("")=0 会把事件窗口清空）；"0" 仍是显式有效值；上限 1000
+    const totalEvents = readTasksView(ws).eventsTotal
+    assert.ok(totalEvents > 0, "前置：台账必须有事件")
+    assert.equal(new URLSearchParams("eventLimit=").get("eventLimit"), "", "?eventLimit= 的 query 值就是空串")
+    for (const badLimit of ["", "   ", "abc", "-1", "NaN", "Infinity", null, undefined]) {
+      const p = buildTasksBoardPayload({ ws, sessionId: sid, config: {}, drift: null, eventLimit: badLimit })
+      assert.equal(p.eventsLimit, 200, "eventLimit=" + JSON.stringify(badLimit) + " ⇒ 回落 200")
+      assert.equal(p.events.length, Math.min(totalEvents, 200), "eventLimit=" + JSON.stringify(badLimit) + " ⇒ 不丢事件窗口")
+      assert.equal(p.eventsTruncated, totalEvents > p.events.length)
+    }
+    for (const zeroLimit of ["0", 0]) {
+      const z = buildTasksBoardPayload({ ws, sessionId: sid, config: {}, drift: null, eventLimit: zeroLimit })
+      assert.equal(z.eventsLimit, 0, "显式 0 仍是有效窗口（eventLimit=" + JSON.stringify(zeroLimit) + "）")
+      assert.equal(z.events.length, 0)
+    }
+    const capped = buildTasksBoardPayload({ ws, sessionId: sid, config: {}, drift: null, eventLimit: "99999" })
+    assert.equal(capped.eventsLimit, 1000, "eventLimit 上限 1000")
+    assert.equal(capped.events.length, Math.min(totalEvents, 1000))
+    {
+      // 经真实 HTTP GET /tasks?eventLimit= 走一遍 query → 载荷（空串不得清空事件窗口）
+      const evHandler = makeApiHandler({ get: () => undefined }, {
+        baseConfig: {},
+        tasksRoute: (q) => buildTasksBoardPayload({ ws, sessionId: sid, config: {}, drift: null, eventLimit: q.get("eventLimit") ?? undefined }),
+      })
+      let evStatus = 0
+      let evRaw = ""
+      const evRes = { writeHead: (c) => { evStatus = c }, end: (t) => { evRaw = String(t) } }
+      await evHandler({ url: "http://localhost" + CONFIG_API_PREFIX + "/tasks?sessionId=" + encodeURIComponent(sid) + "&eventLimit=", method: "GET" }, evRes, { id: "peer-test" })
+      assert.equal(evStatus, 200)
+      const evOut = JSON.parse(evRaw)
+      assert.equal(evOut.eventsLimit, 200, "GET /tasks?eventLimit= ⇒ 200 条默认窗口")
+      assert.equal(evOut.events.length, Math.min(totalEvents, 200), "GET /tasks?eventLimit= 不清空事件")
+    }
+    // 报告路由返回同源结构（含 goals/summary/sections/markdown）
+    const rep = buildTaskReportRoute({ ws, query: new URLSearchParams({ period: "week" }) })
+    assert.equal(rep.ok, true)
+    assert.ok(rep.goals.some((g) => g.title === "人工目标2"))
+    assert.ok(typeof rep.markdown === "string" && rep.markdown.includes("## 按目标汇总"))
+    assert.ok(tasksFileSha256(ws) !== shaArch, "成功的 action 真实写盘（归档）")
+  } finally { rmSync(ws, { recursive: true, force: true }) }
+})
+
+// ═══════════════ 腿部收口（28 条 = T-1…T-20 整 20 条 + T-4 拆 a/b 多出 1 条 = 21 + v3-1…v3-7 共 7 条 = 28；**T-19 未拆**；批 43 的 T-4c/T-4d/T-4e/T-4f 并入 T-4b/T-5，批 44 的 T-9d/T-9e/T-9h/T-9f/T-9g 并入 T-9，均不新增顶层 `test(`） ═══════════════

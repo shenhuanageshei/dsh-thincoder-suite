@@ -557,7 +557,7 @@ test("U3c2 (D10-10 / AC-D5 / 锚 M6): 设置页可产出的顶层键 ⊆ 服务�
   const writeCalls = [...lgClientSrc.matchAll(/apiCall\(\s*"(PUT|POST|DELETE)"\s*,\s*"([^"?#]*)/g)]
     .map((m) => m[1] + " " + m[2])
   assert.deepEqual(writeCalls.sort(), [
-    "DELETE /config", "DELETE /session", "POST /apply-session", "POST /tasks/claim", "PUT /config",
+    "DELETE /config", "DELETE /session", "POST /apply-session", "POST /tasks/action", "POST /tasks/claim", "PUT /config",
   ].sort(), "C-L4 ②：写端点闭集（设置页保存只许 PUT /config，台账**不新增第二个写盘点**）：实测 " + JSON.stringify(writeCalls))
   // ★ 批 58（D1）：载荷仍是 `PUT /config` + draftToPayload，但改为**先组 putPayload**（多带
   //   expectedRevision）——保存路径与唯一写盘点不变，故这里断言两步形态。
@@ -1326,7 +1326,9 @@ test("D-39f: 放行 ⇒ 原行为零回归；且栅栏收到的是**原始 req �
 // ★ 2026-12-13 评审 #2：批 49 的 `GET /antigravity/models` **又**漏进矩阵（10 → 11，同一缺陷类
 //   第二次）⇒ 本次除补矩阵外，把「全部 N」改成**机械断言**（矩阵长度 == `makeApiHandler` 的
 //   `if (req.method ===` 分支数）——声明与现役面从此同生共死。
-test("D-39g: 全部 11 个端点同此一门（方法 × 路径矩阵，拒绝码一律透传）", async () => {
+// ★ v3 工作台账新增 `GET /tasks/report` 与 `POST /tasks/action`（11 → 13，同一缺陷类第三次）：
+//   两条一并入矩阵，标题与机械断言同步为 13。
+test("D-39g: 全部 13 个端点同此一门（方法 × 路径矩阵，拒绝码一律透传）", async () => {
   const handler = makeApiHandler(fenceCtx(401), { baseConfig: {}, sessionExists: () => false, stateOf: () => ({}) })
   const matrix = [
     ["GET", "/config"], ["GET", "/session"], ["GET", "/codex/models"], ["GET", "/antigravity/models"], ["GET", "/catalog"],
@@ -1334,6 +1336,8 @@ test("D-39g: 全部 11 个端点同此一门（方法 × 路径矩阵，拒绝�
     // 批 36 / 批 36-补 新增的两条（栅栏在 makeApiHandler 分派之前，机制上本已覆盖，
     // 这里补进矩阵是为了让「全部 N 个」这个**声明**与现役端点数对得上）
     ["GET", "/tasks"], ["POST", "/tasks/claim"],
+    // v3 工作台账新增的两条（只读报告 + 人工写入口；同样在栅栏之后分派）
+    ["GET", "/tasks/report"], ["POST", "/tasks/action"],
   ]
   // ★ 2026-12-13 评审 #2：把「全部 N 个」从人工声明变成机械断言（该档已漂过两次：8→10、10→11）。
   const apiSrc = readFileSync(join(PLUGIN_DIR, "lib", "index.mjs"), "utf8")

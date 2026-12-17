@@ -1972,13 +1972,15 @@ test("A29-7 (D-52): 会诊只读白名单对位锁——静态成员集 = 只读
       "team_link_export", "guizang_voice"]],
     ["B 执行", ["bash", "pwsh", "terminal_open", "terminal_send", "ralph", "workflow", "cua", "cua_run_code"]],
     ["C 再委派", ["subagent", "subagent_fork", "consult_start", "escalate", "advisor", "team_link_send"]],
-    ["D 改宿主状态", ["task_add", "task_done", "create_goal", "schedule_edit", "team_link_roster", "plugin_manager",
+    ["D 改宿主状态", ["task_add", "task_done", "task_update", "goal_add", "goal_update", "task_work", "create_goal", "schedule_edit", "team_link_roster", "plugin_manager",
       "enter_worktree", "exit_worktree", "timeline_tree", "timeline_tasks", "timeline_reply"]],
     ["E 桌面/浏览器", ["ego_click", "ego_script", "ego_wait_for_url"]],
   ]) {
     for (const n of names) assert.ok(READONLY_DENY.includes(n), "批 67 名单必须覆盖 " + cls + " 的代表名：" + n)
   }
   assert.equal(READONLY_DENY.includes("run_code"), false, "N-3：run_code 不得进名单（平台禁止点名）")
+  assert.equal(READONLY_DENY.includes("task_report"), false,
+    "v3：task_report 是只读报告工具，不进 deny 名单（与 task_list 同口径）")
   for (const ro of ["read", "read_image", "glob", "grep", "skill", "web_search", "web_fetch"]) {
     assert.equal(READONLY_DENY.includes(ro), false,
       "FR-67-2 注：读侧工具不进名单（" + ro + " 是 preset 自有 scope-local 工具，restriction 挡不到它）")

@@ -2,7 +2,24 @@
 
 本插件遵循语义化版本。完整设计文档见 [`docs/`](./docs/)，工程方法论见 [METHODOLOGY.md](./METHODOLOGY.md)。
 
-**【计数行】**：`node --test` **925/925**（**基线 911 + 本批 14**）——本批为 0.3.0-rc.1 适配收口：全量 `node --test` 连跑两次均 925/925、exit 0（**实测，不再推算**）；Windows 工作树另有既存 CRLF 豁免。
+**【计数行】**：`node --test` **932/932**（**基线 925 + 本批 7**）——本批为工作台账 v3（目标工作台 / 时间脉络 / 双时钟 / 按需报告 / 原生右栏 / 筛选计数）：全量 `node --test` 932/932 实测 exit 0；Windows 工作树另有既存 CRLF 豁免。
+
+## [0.43.43] — 2026-12-17 · 工作台账 v3（目标工作台 / 时间脉络 / 双时钟 / 按需报告 / 原生侧栏 / 筛选计数）
+
+> **一句话（人话）**：工作台账从「状态清单」升级成「目标工作台」：可建目标、给任务挂目标/权重/部分进度、看挂钟跨度与有效工时、按只追加事件回放时间脉络，并按本地自然日/周即时生成可复制导出的日报周报；侧栏不再依赖 better-sidebar（有它仍默认兼容），八档筛选直接显示当前匹配数量。
+
+**实现**
+
+- 数据与写门（schema version 2 / 产品 v3）：`lib/tasks.mjs` 新增顶层 `goals`/`events` 与任务 `goalId/parentId/weight/progress/startedAt/updatedAt`；v1 读取不改写，首次成功写升 v2；事件只追加且 id 单调；新增集中拒绝码（含 `clock-rollback`、`no-fields`）；`applyGoalCreate/applyGoalUpdate/applyTaskWork` 与既有写门同事务、带 `expectedRev` 乐观锁，拒写零写入/零事件/rev 不变；`lib/task-progress.mjs` 纯函数做加权递归汇总、非完成封顶 99%、父/目标 100% 仅当完成、自环/环/深度>64 读面守卫与双时钟工作段折叠。
+- 工具 / HTTP / 报告：扩展 `task_add/task_update`；新增 `goal_add/goal_update/task_work/task_report`；新增 `GET /tasks/report` 与 `POST /tasks/action`（闭合 action：`goal_create/goal_update/task_update/task_progress/task_note/task_work`；HTTP `task_work` 用 `workAction`；必须显式整数 `expectedRev`，缺失/非法 HTTP 400 零写）；`lib/task-report.mjs` 纯函数按本地自然日/周/自定义聚合、跨午夜切分、Markdown 稳定并透传 `degraded` 痕迹；全部写工具 `r.ok===true` 才触达 `onCommitted`；常驻指令在既有硬顶内补充新能力；`consult-ro-restrict` 只读 deny 增补 `goal_add/goal_update/task_work`（`task_report` 与 `task_list` 同留白）；契约基线工具数 16→20。
+- 侧栏 / UI：共享 `TasksPanel` 含目标卡（进度 / 挂钟跨度 / 有效工时合计与并行说明）、任务 / 时间脉络 / 报告三 tab；人工建 / 改目标、分配目标 / 父任务 / 权重、记录进度 / 备注、暂停 / 继续计时、接手；任务行紧凑且展开详情，八档筛选 chips 显示当前目标 + 范围匹配计数（0 也显示，点击后可见行数=计数）；报告支持日报 / 周报切换、复制 Markdown、导出 `.md`；全部 UI 状态在内存，不写 storage，报告不落盘不调模型；原生 `sidebarRightTabs`+`sidebar.right.pane.tab` 与既有 better-sidebar 兼容（`ctx.get` 有界窗口一次性定案，单入口，迟到不改挂，cleanup 注销）；`package.json` 不加 manifest 硬 inject（运行时探测），旧 UI 锁按设计有意更新。
+- 评审修复：首轮交付经独立审计发现并修复 12 条分歧（自环守卫、未完成项误显示 100%、只读 deny 漏新写工具、HTTP 省略 rev 绕过乐观锁、旧契约矩阵、测试夹具等）；advisor 代码评审多轮 PASS 后清理随机性质测试、报告本期进展 / 下一步最近活动排序、畸形台账同判、事件窗口空串、目标无变化中性提示、malformed trace 与任务 schema 措辞等。
+
+**测试与真机验收**
+
+- `test/tasks.test.mjs` 顶层 21→28（新增 v3-1…v3-7；覆盖 schema/写门/双时钟/报告/动作路由/工具/真实 node:vm 客户端与适配器 stub；T-12 含筛选 chips 计数与点击行数一致、99% 封顶、目标表单等）；`config-api` 矩阵 11→13、`consult` deny 新写工具已登记；全量 `node --test` **932/932**（基线 925 + 本批 7）；文档三闸 **41/41**。
+- 2026-12-17 真机验收 t-48（运行中的 DSH Web；用户实际重启后复核）：右栏唯一「工作台账」入口正常；八档 chips 计数与点选行数逐项相等（全部 23/未完成 2/待决策 0/待办 0/待接手 0/在做 2/卡住 0/完成 21）；手动建/改目标 `g-1`、分配 `t-48` 权重 3、记进展 1/2→2/2+备注、暂停/继续计时、无变化保存中性提示；在做 2/2 实时显示 99% 封顶；日报/周报切换、复制 Markdown、导出 `.md` 21141 字节；DSH 重启后 `version:2`、`rev`、`g-1`、`t-48` 进度/事件全部保留；完成后目标 100%（1/1）。
+- 边界：better-sidebar 同装的真机分支未单独实测（本机仅原生入口；共存/单入口由 stub 矩阵与真实 `node:vm` 测试覆盖）；README 版本表已补 v0.43.44/v0.43.43，v0.33–v0.43 的详细历史见 CHANGELOG。
 
 ## [0.43.43] — 2026-12-17 · 任务台账增强 + dsh-lore 可选联动 v2.1（A0/A3/A1/A2/B1/B2）+ .lore 生成物入库
 

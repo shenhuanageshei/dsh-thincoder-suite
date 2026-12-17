@@ -6,6 +6,8 @@
 
 | 文档 | 日期 | 主题 |
 |---|---|---|
+| [2026-12-17-task-ledger-v3-workbench-requirements.md](2026-12-17-task-ledger-v3-workbench-requirements.md) | 2026-12-17 | **工作台账 v3 · 需求 v3.1（已按设计评审建议修订）**：目标工作台（人工/模型目标、部分进度、父子与加权汇总）；双时钟（挂钟 + 明确工作段的有效工时）；只追加事件与时间脉络；日报/周报按需生成/导出/模型读同源事实不存储；原生侧栏且 better-sidebar 默认兼容；旧账本兼容 |
+| [2026-12-17-task-ledger-v3-workbench-design.md](2026-12-17-task-ledger-v3-workbench-design.md) | 2026-12-17 | **工作台账 v3 · 设计 v3.1（已按设计评审建议修订）**：schema v2（goals/tasks/events、派生进度/双时钟）、写门扩展、工具与 HTTP 面、task-progress/task-report 纯函数、目标卡 + 三 tab 视觉交互、原生侧栏与 better-sidebar 双挂载器、测试/边界/受影响文件 |
 | [2026-12-16-task-ledger-timeline-enhancement-requirements.md](2026-12-16-task-ledger-timeline-enhancement-requirements.md) | 2026-12-16 | **任务台账增强 · 需求 v2.1（会诊 #262 + 设计评审建议已修订）**：A0 修复唯一 context 接线（context.agent / required / interpolate:false）；看板紧凑层级/五态计数含 unknown/分段进度/八档筛选/单行渐进展开；常驻指令 + `agent/pre-step` 跨 turn 24 步提醒（成功写回调才清零、Timeline 可见暂停）；预算数值以设计 D-A8 为唯一权威；不做存储/时间线同步/新工具/新依赖 |
 | [2026-12-16-task-ledger-timeline-enhancement-design.md](2026-12-16-task-ledger-timeline-enhancement-design.md) | 2026-12-16 | **任务台账增强 · 设计 v2.1（会诊 #262 + 设计评审建议已修订）**：D-A0 修线 + `interpolate:false/required:true`；D-A8 为预算唯一权威（共享叶子 runtime-injection）；D-A6 `agent/pre-step` + onCommitted + `hasOpenTasks` 公式；补齐目标/受影响文件/注入侧旧锁清单；实施顺序 A0→A3→A1→A2→B |
 | [2026-12-16-dsh-lore-optional-integration-requirements.md](2026-12-16-dsh-lore-optional-integration-requirements.md) | 2026-12-16 | **dsh-lore 可选只读联动 · 需求 v2.1（会诊 #262 + 设计评审建议已修订）**：按当前 agent `tools.get(name, agent)` 逐工具探测、地图组/wiki 组独立、原生直连可见（PTC 静默）；只查 cwd 根 `.lore`（保守子集）、stat 普通可读文件；仅工程模式主代理、与 ledger.mode 独立；上限以任务设计 D-A8 为唯一权威；明确 graph/page/glossary 有意排除；探测零写 |
