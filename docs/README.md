@@ -6,6 +6,8 @@
 
 | 文档 | 日期 | 主题 |
 |---|---|---|
+| [2026-12-18-terminal-goal-filter-requirements.md](2026-12-18-terminal-goal-filter-requirements.md) | 2026-12-18 | **终态会话目标过滤 · 需求（t-52 / 0.43.47）**：已完成/归档的会话目标不再当活跃目标；防漂移注入/侧栏/看板/判据绑定不再显示或报缺判据欠账；active/paused/blocked/缺 phase 保持兼容；无 schema 变更 |
+| [2026-12-18-terminal-goal-filter-design.md](2026-12-18-terminal-goal-filter-design.md) | 2026-12-18 | **终态会话目标过滤 · 设计（t-52 / 0.43.47）**：D1/D2 决策与备选否决；`goalViewOf`/`resolveCurrentGoal` 按终态 phase 过滤；下游自动继承；流程图/伪代码/负控/T-52 测试矩阵/边界 |
 | [2026-12-17-session-ledger-goal-bridge-requirements.md](2026-12-17-session-ledger-goal-bridge-requirements.md) | 2026-12-17 | **会话目标 ⇄ 工作台账目标自动桥接 · 需求（t-51 / 0.43.46）**：两套目标身份区分；create_goal 成功自动建关联台账目标（幂等/fail-open）；台账目标只读投影到防漂移注入与侧栏底部；不合并存储、不做双向镜像、不自动升级执行目标 |
 | [2026-12-17-session-ledger-goal-bridge-design.md](2026-12-17-session-ledger-goal-bridge-design.md) | 2026-12-17 | **会话目标 ⇄ 工作台账目标自动桥接 · 设计（t-51 / 0.43.46）**：D1–D5 决策、ensureLedgerGoalForSessionGoal 写门幂等/重试、renderLedgerGoalsLine 投影、renderAntiDriftLine 可选行与 512 预算截断、context/post-execute 接线、DriftBlock 分列、T-51a/b 测试与边界 |
 | [2026-12-17-task-ledger-v3-workbench-requirements.md](2026-12-17-task-ledger-v3-workbench-requirements.md) | 2026-12-17 | **工作台账 v3 · 需求 v3.1（已按设计评审建议修订）**：目标工作台（人工/模型目标、部分进度、父子与加权汇总）；双时钟（挂钟 + 明确工作段的有效工时）；只追加事件与时间脉络；日报/周报按需生成/导出/模型读同源事实不存储；原生侧栏且 better-sidebar 默认兼容；旧账本兼容 |

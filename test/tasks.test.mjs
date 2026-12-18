@@ -4784,4 +4784,62 @@ test("T-51b（只读投影）: 台账目标自动显示在防漂移状态区/注
   }
 })
 
-// ═══════════════ 腿部收口（31 条 = T-1…T-20 整 20 条 + T-4 拆 a/b 多出 1 条 = 21 + v3-1…v3-7 共 7 条 = 28 + T-50 口径回归 1 条 = 29 + T-51a/T-51b 目标桥接 2 条 = 31；**T-19 未拆**；批 43 的 T-4c/T-4d/T-4e/T-4f 并入 T-4b/T-5，批 44 的 T-9d/T-9e/T-9h/T-9f/T-9g 并入 T-9，均不新增顶层 `test(`） ═══════════════
+// ═══════════════ T-52（t-52 · 已完成/归档会话目标不算活跃目标）═══════════════
+
+test("T-52（已完成会话目标过滤）: phase=complete/archived 不算活跃目标；注入/看板不再显示或报缺判据欠账，台账投影仍在", async () => {
+  const ws = freshWs()
+  const prevHome = process.env.DSH_HOME
+  try {
+    const sid = "sess-t52-terminal"
+    process.env.DSH_HOME = ws
+    const agent = { session: { id: sid, header: { cwd: ws } } }
+    const mkGoalCtx = (g) => ({ get(name) { if (name !== "goals") return undefined; return { get(an) { return an === agent ? g : null } } } })
+    assert.deepEqual(resolveCurrentGoal(mkGoalCtx({ id: "g-1", objective: "已完成目标", phase: "complete" }), agent), { ok: false, why: "no-goal" }, "phase=complete 不再算活跃当前目标")
+    assert.deepEqual(resolveCurrentGoal(mkGoalCtx({ id: "g-1", objective: "已归档目标", phase: "archived" }), agent), { ok: false, why: "no-goal" }, "phase=archived 不再算活跃当前目标")
+    assert.deepEqual(resolveCurrentGoal(mkGoalCtx({ id: "g-1", objective: "进行中", phase: "active" }), agent), { ok: true, id: "g-1" })
+    assert.deepEqual(resolveCurrentGoal(mkGoalCtx({ id: "g-1", objective: "暂停", phase: "paused" }), agent), { ok: true, id: "g-1" }, "paused 仍显示（只有终态被过滤）")
+    assert.deepEqual(resolveCurrentGoal(mkGoalCtx({ id: "g-1", objective: "阻塞", phase: "blocked" }), agent), { ok: true, id: "g-1" }, "blocked 仍显示")
+    assert.deepEqual(resolveCurrentGoal(mkGoalCtx({ id: "g-1", objective: "旧夹具无 phase" }), agent), { ok: true, id: "g-1" }, "缺 phase 的旧夹具/旧宿主按活跃兼容")
+
+    mkdirSync(join(ws, ".thincoder"), { recursive: true })
+    writeFileSync(join(ws, ".thincoder", "tasks.json"), JSON.stringify({
+      version: 2, rev: 1,
+      goals: [{ id: "g-1", title: "验收夹具", description: "", status: "进行中", source: "user", createdBy: sid, createdAt: "2026-12-18T00:00:00.000Z", updatedAt: "2026-12-18T00:00:00.000Z" }],
+      tasks: [], events: [],
+    }, null, 2) + "\n", "utf8")
+    const completedGoal = { id: "goal-done-1", objective: "已完成的验收临时目标", phase: "complete" }
+    const captured = []
+    const registered = new Map()
+    const tools = { register(t) { registered.set(t.name, t); return () => {} }, get() { return undefined }, getAll() { return [] } }
+    const events = {}
+    const ctx = {
+      on(ev, fn, opts) { (events[ev] ??= []).push({ fn, opts }); return () => {} },
+      effect(fn) { const d = fn(); return () => {} },
+      systemPrompt: { section: () => () => {}, context(o) { captured.push(o); return () => {} } },
+      tools,
+      get(n) {
+        if (n === "tools") return tools
+        if (n === "goals") return { get: (a) => (a === agent ? completedGoal : null) }
+        if (n === "agents") return { get: (id) => (id === sid ? agent : null) }
+        return null
+      },
+    }
+    applyPlugin(ctx, {})
+    const injected = captured[0].text({ agent })
+    assert.ok(!injected.includes("已完成的验收临时目标"), "已完成目标不得出现在注入：\n" + injected)
+    assert.ok(!injected.includes("目标缺判据"), "已完成目标不得再产生『目标缺判据』欠账：\n" + injected)
+    assert.ok(injected.includes("（无会话执行目标）"), "无活跃会话目标时用正确占位：" + injected)
+    assert.ok(injected.includes("工作台账目标：g-1「验收夹具」进行中 · 在办 0（待办 0·已接手 0·在做 0）"), "台账只读投影仍应出现：" + injected)
+    const tl = registered.get("task_list")
+    assert.ok(tl && typeof tl.execute === "function", "真实注册的 task_list 必须可调用")
+    const board = await tl.execute({ view: "board" }, { agent })
+    assert.ok(!board.includes("已完成的验收临时目标"), "看板防漂移区块不得显示已完成目标：\n" + board.slice(0, 600))
+    assert.ok(!board.includes("目标缺判据"), "看板防漂移区块不得报缺判据欠账：\n" + board.slice(0, 600))
+    assert.ok(board.includes("当前目标：（无活跃目标）"), "看板防漂移区块应回到无活跃目标：\n" + board.slice(0, 600))
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = prevHome
+    rmSync(ws, { recursive: true, force: true })
+  }
+})
+
+// ═══════════════ 腿部收口（32 条 = T-1…T-20 整 20 条 + T-4 拆 a/b 多出 1 条 = 21 + v3-1…v3-7 共 7 条 = 28 + T-50 口径回归 1 条 = 29 + T-51a/T-51b 目标桥接 2 条 = 31 + T-52 终态目标过滤 1 条 = 32；**T-19 未拆**；批 43 的 T-4c/T-4d/T-4e/T-4f 并入 T-4b/T-5，批 44 的 T-9d/T-9e/T-9h/T-9f/T-9g 并入 T-9，均不新增顶层 `test(`） ═══════════════

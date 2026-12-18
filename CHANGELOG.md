@@ -2,8 +2,30 @@
 
 本插件遵循语义化版本。完整设计文档见 [`docs/`](./docs/)，工程方法论见 [METHODOLOGY.md](./METHODOLOGY.md)。
 
-**【计数行】**：`node --test` **935/935**（**基线 933 + 本批 2**）——本批为会话目标⇄工作台账目标自动桥接（t-51）：create_goal 成功自动建关联台账目标（幂等/fail-open）+ 台账目标只读投影到防漂移注入与侧栏底部；全量 `node --test` 935/935 实测 exit 0；Windows 工作树另有既存 CRLF 豁免。
+**【计数行】**：`node --test` **936/936**（**基线 935 + 本批 1**）——本批为终态会话目标过滤（t-52）：`goalViewOf`/`resolveCurrentGoal` 过滤 `phase=complete/completed/archived/cancelled/canceled`，注入/侧栏/看板不再显示已完成目标或报『目标缺判据』欠账；全量 `node --test` 936/936 实测 exit 0；Windows 工作树另有既存 CRLF 豁免。
 
+## [0.43.46] — 2026-12-18 · 修复：已完成/归档的会话目标不再当作活跃目标（t-52）
+
+> **一句话（人话）**：真机验收时发现会话目标完成后仍被插件当成活跃目标显示，还多报一条『目标缺判据』；现在读目标时识别 `phase`，已结束的目标不再算当前目标，无 schema 变更。
+
+**问题与根因**
+
+- 2026-12-18 v0.43.46 真机验收：真实调用 `create_goal` → `goal_verify(passed)` → `update_goal(complete)` 后 `get_goal` 已是 `phase=complete / disarmed`，但系统注入仍显示该已完成 objective 并产生 `欠账：目标缺判据`，侧栏底部仍把它显示为『会话执行目标』。
+- 根因：`lib/index.mjs` 的 `goalViewOf` 与 `resolveCurrentGoal` 只读 `id/objective`，不检查宿主返回的 `phase`；`driftStatusOf`、注入、推回/开工接管都走 `goalViewOf`；`update_goal complete` 清掉判据后 `outstandingDebts` 因 goalId 非空而产生 `criteriaMissing`。历史 backlog 2026-12-05 已记过同现象，本次为真机复现后修复。
+
+**修复**
+
+- `lib/index.mjs` 新增内部 `TERMINAL_HOST_GOAL_PHASES = {complete, completed, archived, cancelled, canceled}` 与 `isTerminalHostGoal(g)`（取 `phase ?? state.phase ?? status`，小写 trim；非对象/缺 phase/非字符串 ⇒ 非终态，兼容旧夹具与旧宿主）。
+- `goalViewOf(ctx, agent)`：读到宿主对象后若为终态直接返回 `null`；非终态保持原 `{id, objective}`。
+- `resolveCurrentGoal(ctx, agent)`：形状检查后若为终态返回 `{ok:false, why:"no-goal"}`（`goal_criteria` 当前目标校验随之拒绝『没有活跃目标』）。
+- 自动生效面：`renderAntiDriftLine` 注入、`onTurnStopping` 回合推回、`onAgentCreated` 开工接管、`driftStatusOf` 侧栏与 `task_list view=board`/HTTP 载荷、`goal_criteria` 校验；`active`/`paused`/`blocked`/缺 phase 行为不变。
+- 不改宿主 goal 服务/Timeline、不删除历史目标、不改 `goal-criteria.json`/`tasks.json` schema；t-51 的台账目标只读投影继续显示。
+
+**测试与验收**
+
+- `test/tasks.test.mjs` 新增顶层 **T-52**（tasks 31 → 32）：`resolveCurrentGoal` 对 complete/archived 返回 no-goal，active/paused/blocked/缺 phase 保持 ok；真实 `applyPlugin` 假宿主注入不含已完成 objective/『目标缺判据』、仍含『（无会话执行目标）』与台账投影；真实注册的 `task_list view=board` 防漂移区显示『当前目标：（无活跃目标）』且无该目标/欠账。
+- 全量 `npm test` **936/936**、文档三闸 **41/41**（均实测）；新增需求/设计两档 `docs/2026-12-18-terminal-goal-filter-*.md` 已登记 `docs/README.md`；`docs/test-lifecycle.md` 与 `docs/2026-09-17-scope-alignment-design.md` 绑定值同批更新。
+- 真机生效需用户重启 DSH：重启后本会话应不再显示已完成目标 objective/『目标缺判据』，侧栏底部会话执行目标为『（无会话执行目标）』并保留 `工作台账目标：g-1…`。
 ## [0.43.46] — 2026-12-17 · 会话目标 ⇄ 工作台账目标自动桥接（t-51）
 
 > **一句话（人话）**：以前用 `create_goal` 建了会话目标，工作台账里还得再喊一次 `goal_add`；反过来在台账里建了目标，防漂移区和侧栏底部还写「无活跃目标」。现在两件事自动衔接：会话目标成功即自动生成关联台账目标；台账目标自动只读投影到防漂移注入与侧栏底部，并明确分清「会话执行目标」和「工作台账目标」。
