@@ -2,8 +2,30 @@
 
 本插件遵循语义化版本。完整设计文档见 [`docs/`](./docs/)，工程方法论见 [METHODOLOGY.md](./METHODOLOGY.md)。
 
-**【计数行】**：`node --test` **936/936**（**基线 935 + 本批 1**）——本批为终态会话目标过滤（t-52）：`goalViewOf`/`resolveCurrentGoal` 过滤 `phase=complete/completed/archived/cancelled/canceled`，注入/侧栏/看板不再显示已完成目标或报『目标缺判据』欠账；全量 `node --test` 936/936 实测 exit 0；Windows 工作树另有既存 CRLF 豁免。
+**【计数行】**：`node --test` **937/937**（**基线 936 + 本批 1**）——本批为侧栏任务行可读性与排序订正（t-53）：常显 t-xxx 编号、在做实心强调徽标+左侧色条、侧栏任务列表按最近活动时间倒序；全量 `node --test` 937/937 实测 exit 0；Windows 工作树另有既存 CRLF 豁免。
 
+## [0.43.47] — 2026-12-19 · 改进：侧栏任务行常显编号、在做强调与时间线排序（t-53）
+
+> **一句话（人话）**：看板上每行现在都会显示 `t-xxx` 编号，一眼对应到任务；正在做的行有实心蓝色「在做」徽标和左侧强调条；列表不再被优先级数字打乱，而是按最近活动时间倒序（最新的事在最上面）。
+
+**问题与根因（用户 2026-12-19 附 `threat-intel` rev=2607 截图反馈）**
+
+- 任务行不显示 `t-xxx`：`lib/client.js` 的 `TaskRow` 只渲染状态点/标题/进度/双时钟；`.tc-tasks-id` 只剩旧 CSS 没渲染 DOM，无法把看板行对应到工具调用/时间脉络中的任务编号。
+- 「在做」不显眼：状态仅以 `.tc-tasks-meta` 灰色小字呈现，和挂钟/工时同层级；7px 小圆点难以一眼识别。
+- 排序像随机：`TasksPanel` 直接沿用服务端 `compareTasks` 的 `priority` 降序 → id 升序 → createdAt 升序（摘要 Top-N 用的全序）。真实数据中 `priority=0` 的待办 t-459 排在 `priority=-1` 的在做 t-456 前；已完成把 priority 95/90 的 t-462/t-461 排最前，而 t-455 实际 06:52 才完成。
+
+**修复（仅客户端展示层，不改服务端排序/schema）**
+
+- **编号常显**：`TaskRow` 行头在状态点后渲染 `.tc-tasks-id` 文本 `t.id`（等宽、中性小徽标）；标题加 `title` 悬停看完整标题；保留 `data-task-id`/key。
+- **在做强调**：状态文字改为 `.tc-tasks-status is-<slug>` 胶囊；`is-doing` 用强调色实心背景+加粗+外圈；在做行 `.tc-tasks-row.is-doing` 加 3px 左侧内阴影强调条、强调色边框与 6% 轻底色。其它状态低饱和：已接手指强调淡底、卡住暖色淡底、完成绿色淡底、待办中性。
+- **时间线排序**：新增 `taskTimelineMs`（`updatedAt`→`doneAt`→`startedAt`→`createdAt` 首个可解析时间）、`taskIdNum`、`compareTasksByTimeline`（时间降序，同刻 id 数值降序）、`sortTasksByTimeline`；`TasksPanel` 对 `activeFiltered` 与 `doneFiltered` 分别排序后再交 `orderTasksTree`，其子节点也按同一比较器；未完成/已完成各自最新在前。
+- **不改**：服务端 `compareTasks`、`readTasksView` 顺序、摘要 Top-N、`task_list` 文本顺序与优先级语义；筛选/计数/写门/持久化/详情/时间脉络/报告不变。
+
+**测试与验证**
+
+- `test/tasks.test.mjs` 新增顶层 **T-53**（tasks 32→33）：用截图同构夹具（t-456 在做 priority -1 updatedAt 06:54、t-459 待办 priority 0 updatedAt 03:32:10.643、t-458 待办 priority -1 updatedAt 03:32:10.557；完成 t-462 priority 95、t-451 priority 0、t-455 priority -1 updatedAt 06:52）渲染真实客户端，断言未完成顺序 `t-456 → t-459 → t-458`、点「完成（3）」后完成顺序 `t-455 → t-462 → t-451`；每行 `.tc-tasks-id` 文案=id 且在行头可见文本中；t-456 行与状态胶囊带 `is-doing` 且文案「在做」，t-459 不带。
+- 既有 T-17 待接手点击夹具按新排序补 `updatedAt`（t-1=02:00、t-2=01:00），使各会话待接手首行仍为 t-2/t-1，语义断言不变。
+- 全量 `npm test` **937/937**、文档三闸 **41/41**（均实测）；需求/设计 v3 档已追加 §七 / §11。真机效果需用户重启 DSH 加载 0.43.48 后查看。
 ## [0.43.47] — 2026-12-18 · 修复：已完成/归档的会话目标不再当作活跃目标（t-52）
 
 > **一句话（人话）**：真机验收时发现会话目标完成后仍被插件当成活跃目标显示，还多报一条『目标缺判据』；现在读目标时识别 `phase`，已结束的目标不再算当前目标，无 schema 变更。

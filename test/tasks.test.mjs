@@ -2651,8 +2651,9 @@ test("T-17（§16.2 · US-12）: 两会话各看各的（本会话 / 待接手 /
   const ws = freshWs()
   try {
     seedLedger(ws, [
-      task("t-1", { status: "在做", owner: "s-A", createdBy: "s-A", title: "A 会话的活" }),
-      task("t-2", { status: "在做", owner: "s-B", createdBy: "s-B", title: "B 会话的活" }),
+      // t-53：侧栏任务行改为按最近活动时间倒序 → 给 t-1 最新、t-2 次之的 updatedAt，使各会话待接手区第一条仍分别是 t-2 / t-1（原按 id 升序的夹具前提）。
+      task("t-1", { status: "在做", owner: "s-A", createdBy: "s-A", title: "A 会话的活", updatedAt: "2026-12-17T02:00:00.000Z" }),
+      task("t-2", { status: "在做", owner: "s-B", createdBy: "s-B", title: "B 会话的活", updatedAt: "2026-12-17T01:00:00.000Z" }),
       task("t-3", { status: "完成", owner: "s-B", createdBy: "s-B", title: "B 会话做完的", evidence: "跑过了" }),
       task("t-4", { status: "待办", title: "旧台账里无归属的一条" }),
       // ★ 「待接手区不判会话活性」的直接证据：这个 owner **从未存在过**（没有这个会话），
@@ -4842,4 +4843,58 @@ test("T-52（已完成会话目标过滤）: phase=complete/archived 不算活�
   }
 })
 
-// ═══════════════ 腿部收口（32 条 = T-1…T-20 整 20 条 + T-4 拆 a/b 多出 1 条 = 21 + v3-1…v3-7 共 7 条 = 28 + T-50 口径回归 1 条 = 29 + T-51a/T-51b 目标桥接 2 条 = 31 + T-52 终态目标过滤 1 条 = 32；**T-19 未拆**；批 43 的 T-4c/T-4d/T-4e/T-4f 并入 T-4b/T-5，批 44 的 T-9d/T-9e/T-9h/T-9f/T-9g 并入 T-9，均不新增顶层 `test(`） ═══════════════
+// ═══════════════ T-53（t-53 · 任务行显示编号/在做强调 + 时间线排序）═══════════════
+
+test("T-53（任务行可读性与排序）: 每行常显 t-xxx；在做有实心徽标与左侧强调条；侧栏按最近活动时间倒序（不按 priority）", async () => {
+  const ws = freshWs()
+  try {
+    seedLedger(ws, [
+      task("t-459", { status: "待办", priority: 0, owner: "s-1", createdBy: "s-1", updatedAt: "2026-12-19T03:32:10.643Z", createdAt: "2026-12-18T17:34:26.856Z", title: "待办高优先但较旧" }),
+      task("t-456", { status: "在做", priority: -1, owner: "s-1", createdBy: "s-1", updatedAt: "2026-12-19T06:54:19.686Z", createdAt: "2026-12-18T17:13:37.210Z", startedAt: "2026-12-18T21:04:22.716Z", title: "正在做的任务" }),
+      task("t-458", { status: "待办", priority: -1, owner: "s-1", createdBy: "s-1", updatedAt: "2026-12-19T03:32:10.557Z", createdAt: "2026-12-18T17:14:22.877Z", title: "另一个待办" }),
+      task("t-462", { status: "完成", priority: 95, owner: "s-1", createdBy: "s-1", updatedAt: "2026-12-19T03:32:10.776Z", createdAt: "2026-12-19T02:54:17.222Z", doneAt: "2026-12-19T03:31:37.138Z", evidence: "ok", title: "高优先完成但较早" }),
+      task("t-451", { status: "完成", priority: 0, owner: "s-1", createdBy: "s-1", updatedAt: "2026-12-19T03:32:09.978Z", createdAt: "2026-12-18T16:22:52.721Z", doneAt: "2026-12-18T20:25:55.897Z", evidence: "ok", title: "更早完成" }),
+      task("t-455", { status: "完成", priority: -1, owner: "s-1", createdBy: "s-1", updatedAt: "2026-12-19T06:52:36.280Z", createdAt: "2026-12-18T17:13:37.160Z", doneAt: "2026-12-19T06:52:36.280Z", evidence: "ok", title: "最近完成" }),
+    ], 7)
+    const p = buildTasksBoardPayload({ ws, sessionId: "s-1", config: {}, drift: null })
+    const r = await renderClientBoard(p, { sessionId: "s-1" })
+    const rows = collectByClass(r.tree, "tc-tasks-row")
+    assert.deepEqual(rows.map((x) => x.props["data-task-id"]), ["t-456", "t-459", "t-458"],
+      "未完成行按最近活动时间倒序：在做 t-456 最新排第一；priority=0 的 t-459 不得因优先级插到最前")
+    for (const row of rows) {
+      const id = row.props["data-task-id"]
+      const idEl = collectByClass(row, "tc-tasks-id")[0]
+      assert.ok(idEl, "每行必须有编号元素 t-53：" + id)
+      assert.equal(treeText(idEl).join(""), id, "编号文案必须等于任务 id：" + id)
+      const head = collectByClass(row, "tc-tasks-rowhead")[0]
+      assert.ok(treeText(head).join(" ").includes(id), "编号必须在紧凑行头内可见（不是只在 title/aria/data 属性）：" + treeText(head).join(" "))
+      const st = collectByClass(row, "tc-tasks-status")[0]
+      assert.ok(st, "每行必须有状态胶囊：" + id)
+    }
+    const doingRow = rows.find((x) => x.props["data-task-id"] === "t-456")
+    assert.ok(doingRow.props.className.split(/\s+/).includes("is-doing"), "在做行必须带 is-doing（左侧强调条/边框高亮）")
+    const doingBadge = collectByClass(doingRow, "tc-tasks-status")[0]
+    assert.ok(doingBadge.props.className.split(/\s+/).includes("is-doing"), "在做状态必须用强调胶囊 is-doing")
+    assert.equal(treeText(doingBadge).join(""), "在做", "在做标识文案保持「在做」")
+    const todoRow = rows.find((x) => x.props["data-task-id"] === "t-459")
+    assert.ok(!todoRow.props.className.split(/\s+/).includes("is-doing"), "非在做行不得套用在做强调")
+    assert.equal(treeText(collectByClass(todoRow, "tc-tasks-status")[0]).join(""), "待办")
+    assert.ok(r.defaultText.includes("在办 3（待办 2·已接手 0·在做 1）"), "既有在办明细仍在：" + r.defaultText.slice(0, 800))
+
+    // 已完成组：默认折叠；点「完成（3）」展开后同样按最近活动时间倒序（最新在前）
+    const doneChip = collectByClass(r.tree, "tc-filter-btn").find((b) => treeText(b).join("") === "完成（3）")
+    assert.ok(doneChip, "必须存在 完成（3） 筛选 chip")
+    doneChip.props.onClick()
+    for (let i = 0; i < 8; i++) await Promise.resolve()
+    const r2Tree = r.rerender()
+    const doneRows = collectByClass(r2Tree, "tc-tasks-row")
+    assert.deepEqual(doneRows.map((x) => x.props["data-task-id"]), ["t-455", "t-462", "t-451"],
+      "已完成行也按最近活动时间倒序：t-455(06:52) → t-462(03:31 done / 03:32 updated) → t-451；不按 priority(95/0/-1)；实际树：" + treeText(r2Tree).join("\n").slice(-900))
+    for (const row of doneRows) {
+      assert.equal(treeText(collectByClass(row, "tc-tasks-id")[0]).join(""), row.props["data-task-id"], "已完成行也常显编号")
+      assert.equal(treeText(collectByClass(row, "tc-tasks-status")[0]).join(""), "完成", "已完成行状态胶囊")
+    }
+  } finally { rmSync(ws, { recursive: true, force: true }) }
+})
+
+// ═══════════════ 腿部收口（33 条 = T-1…T-20 整 20 条 + T-4 拆 a/b 多出 1 条 = 21 + v3-1…v3-7 共 7 条 = 28 + T-50 口径回归 1 条 = 29 + T-51a/T-51b 目标桥接 2 条 = 31 + T-52 终态目标过滤 1 条 = 32 + T-53 行编号/在做强调/时间线排序 1 条 = 33；**T-19 未拆**；批 43 的 T-4c/T-4d/T-4e/T-4f 并入 T-4b/T-5，批 44 的 T-9d/T-9e/T-9h/T-9f/T-9g 并入 T-9，均不新增顶层 `test(`） ═══════════════

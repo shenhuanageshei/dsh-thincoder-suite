@@ -4,7 +4,7 @@
 count-marks: 项|处|条|档|值|步|腿
 -->
 
-> **状态**：2026-12-17 需求口径与交互预览已获用户确认；本档已按 advisor 设计评审 #1–#11 修订（v3.1）并通过复评 PASS（#12 状态图已按迁移表订正）。**实施状态**：产品 v3（落盘 schema v2）代码与静态/stub 测试已落地；首轮交付分歧审计 D-01…D-12 修复后本机验收命令全绿（精确计数见修复轮交付报告），真机验收 t-48 于 2026-12-17 在用户重启 DSH 后通过：原生右栏单入口可见、八档筛选计数与点选后行数一致、手动建/改目标/分配/进度/备注/暂停继续往返、复制 Markdown 与导出 .md、重启后旧账本字段/事件/进度保留（详见台账 t-48 凭据）；better-sidebar 同装分支仍由 stub 矩阵覆盖。D7 的 manifest inject 前置核实结论见 §2 D7（未改 package.json inject，纯运行时探测）。2026-12-17 用户反馈补充：筛选 chips 显示计数（见 §6.2/§7）。2026-12-17 下游反馈订正（t-50，0.43.45）：统一在办/在做口径并补状态明细（见 §10）。
+> **状态**：2026-12-17 需求口径与交互预览已获用户确认；本档已按 advisor 设计评审 #1–#11 修订（v3.1）并通过复评 PASS（#12 状态图已按迁移表订正）。**实施状态**：产品 v3（落盘 schema v2）代码与静态/stub 测试已落地；首轮交付分歧审计 D-01…D-12 修复后本机验收命令全绿（精确计数见修复轮交付报告），真机验收 t-48 于 2026-12-17 在用户重启 DSH 后通过：原生右栏单入口可见、八档筛选计数与点选后行数一致、手动建/改目标/分配/进度/备注/暂停继续往返、复制 Markdown 与导出 .md、重启后旧账本字段/事件/进度保留（详见台账 t-48 凭据）；better-sidebar 同装分支仍由 stub 矩阵覆盖。D7 的 manifest inject 前置核实结论见 §2 D7（未改 package.json inject，纯运行时探测）。2026-12-17 用户反馈补充：筛选 chips 显示计数（见 §6.2/§7）。2026-12-17 下游反馈订正（t-50，0.43.45）：统一在办/在做口径并补状态明细（见 §10）。2026-12-19 用户真机反馈订正（t-53，0.43.48）：任务行常显编号、在做实心徽标+左侧强调条、侧栏列表按最近活动时间倒序（见 §11）。
 > **需求**：[2026-12-17-task-ledger-v3-workbench-requirements.md](2026-12-17-task-ledger-v3-workbench-requirements.md)
 > **基线**：v2.1 / 0.43.43（提交 f1b2d9d）；本档只改工作台账视角及必要的数据/工具/侧栏面，不重做注入接线、提醒与 dsh-lore。
 
@@ -469,4 +469,94 @@ stateDiagram-v2
 - scope 头数字包含完成/决策/卡住是既有事实，用「共 N 条」显式区分；不把它误标为在办。
 - 决策项的 `status=待办/在做` 仍计入 chip「待办/在做」（既有筛选用例口径按原始 status）；摘要/看板的在办明细明确排除决策项，二者用途不同，已在 §10.1 记录，不视为回归。
 - `ledger.mode=off`：摘要不输出，侧栏仅显示关闭说明，不受本次修改影响。
+
+## §11 后续订正（2026-12-19，t-53 / 0.43.48）：任务行编号、在做强调与时间线排序
+
+### 11.1 背景与根因
+
+- 2026-12-19 用户真机验收 t-52 后反馈，附 `threat-intel` 台账（`rev=2607`，g-1 的 11 条任务）。对同一磁盘数据的只读核对：
+  - 未完成三行顺序为 t-459（待办，`priority=0`，`updatedAt=2026-12-19T03:32:10.643Z`）→ t-456（在做，`priority=-1`，`06:54:19.686Z`）→ t-458（待办，`priority=-1`，`03:32:10.557Z`）；
+  - 已完成前几行为 t-462（`priority=95`，`updatedAt=03:32:10.776Z`，`doneAt=03:31:37.138Z`）→ t-461（`priority=90`）→ t-451（`priority=0`，`doneAt=2026-12-18T20:25:55.897Z`）→ t-452…，而 t-455 实际在 `06:52:36.280Z` 才完成。
+- **根因**：① `lib/client.js` 的 `TaskRow` 只渲染状态点/标题/进度/双时钟，没有渲染 `.tc-tasks-id`（CSS 仍留有旧样式但 DOM 已不用）；② 状态仍是 `.tc-tasks-meta` 灰色小字，和挂钟等次要读数同级；③ `TasksPanel` 的 `orderedActive = orderTasksTree(activeFiltered)` 直接沿用服务端 `readTasksView` 的 `compareTasks` 顺序（`priority` 降序 → id 升序 → createdAt 升序），这是摘要 Top-N 的全序，不是用户读任务列表时预期的时间线。
+
+### D10 · 编号常显、状态胶囊化，仅「在做」高强调（选定）
+
+- 每行在状态点后固定显示 `t-xxx` 等宽中性小徽标（`.tc-tasks-id`），始终可见，不依赖 hover/展开/`title`；仍保留 `data-task-id` 与 key。
+- 状态统一渲染为 `.tc-tasks-status is-<slug>`：在做用强调色实心（`.is-doing`，`background: var(--tc-accent)` + 加粗 + 外圈），所在行 `.tc-tasks-row.is-doing` 加 3px 内阴影左侧条、强调色边框和轻底色；已接手/卡住/完成用低饱和同色系轻底，待办中性。
+- 被否决：① 只在展开详情显示编号（列表层仍无法定位）；② 只改 `title` tooltip/`aria-label`（不算可见，用户要能直接读）；③ 所有状态都上高饱和实心（满屏彩虹，违 §6.5 低饱和方向；只对需要一眼看出的「在做」高强调）；④ 只靠状态点颜色（7px 圆点识别弱，用户明确说没有显眼标识）。
+
+### D11 · 侧栏列表按「最近活动时间」倒序（选定）
+
+- 排序键按优先级取任务的时间戳：`updatedAt`（最新写入/进展/状态变化）→ 缺失依次回落 `doneAt` / `startedAt` / `createdAt`；直接 `Date.parse` 比较毫秒，倒序（最新在前）。同毫秒按任务 id 的数值部分降序，再按 id 字典序兜底。与「时间脉络」tab 的「最新在前」同向。
+- 应用范围：仅客户端任务列表渲染；`sortTasksByTimeline(activeFiltered)` 与 `sortTasksByTimeline(doneFiltered)` 后交 `orderTasksTree`，其子节点也按同一比较器（仍是父在前、子缩进在后）。未完成组/已完成组分别排序。
+- 被否决：
+  - **B1 改服务端 `compareTasks`**：摘要 Top-N / 注入行 / `task_list` 文本 / 既有全部优先级测试都锁该全序；为了列表观感改全库排序会越界。保留服务端优先级全序，客户端只改展示顺序。
+  - **B2 按 `createdAt` 或 id 升序（最早在前）**：最新发生的在做/刚完成会被压到下面，需要滚动找当前工作；也与时间脉络默认倒序不一致。
+  - **B3 按 `doneAt` 只排已完成、按 createdAt 排未完成**：键不统一且 `doneAt` 缺失时退化；统一用最近活动戳更简单稳定。
+  - **B4 由用户点排序控件**：用户要的是合理默认，不要求新控件；新增控件还会引入 UI 内存状态与持久化边界，收益低。
+
+### 11.2 机制伪代码与数据流
+
+```mermaid
+flowchart LR
+  S["服务端 readTasksView\ncompareTasks: priority↓, id↑, createdAt↑"] --> P["buildTasksBoardPayload.tasks\n原序保留（摘要/Top-N/task_list 不变）"]
+  P --> C["客户端 TasksPanel:\nscoped → filtered → activeFiltered / doneFiltered"]
+  C --> T["sortTasksByTimeline:\nupdatedAt (→doneAt→startedAt→createdAt)↓, id 数值↓"]
+  T --> O["orderTasksTree（父在前，子按同比较器）"]
+  O --> R["TaskRow 渲染\n• .tc-tasks-id 常显 t-xxx\n• .tc-tasks-status is-<slug>\n• .is-doing 行左侧强调条"]
+```
+
+```js
+// lib/client.js（新增，不改服务端）
+function taskTimelineMs(t) {
+  for (const k of ["updatedAt", "doneAt", "startedAt", "createdAt"]) {
+    const ms = Date.parse(t?.[k])
+    if (isFinite(ms)) return ms
+  }
+  return 0
+}
+function taskIdNum(t) { const m = /(\d+)$/.exec(String(t?.id || "")); return m ? Number(m[1]) : -1 }
+function compareTasksByTimeline(a, b) {
+  const ta = taskTimelineMs(a), tb = taskTimelineMs(b)
+  if (tb !== ta) return tb - ta
+  const na = taskIdNum(a), nb = taskIdNum(b)
+  return nb !== na ? nb - na : String(b?.id || "").localeCompare(String(a?.id || ""), "en", { numeric: true })
+}
+function sortTasksByTimeline(list) { return (Array.isArray(list) ? list : []).slice().sort(compareTasksByTimeline) }
+
+// TasksPanel
+const orderedActive = orderTasksTree(sortTasksByTimeline(activeFiltered))
+const orderedDone = orderTasksTree(sortTasksByTimeline(doneFiltered))
+// orderTasksTree: kids.sort(compareTasksByTimeline)（之前按 createdAt 升序）
+```
+
+- 后置：`sortTasksByTimeline` 纯函数、不改原数组；无时间字段的任务回落到 id 数值降序；相同输入同输出（确定性）。
+- TaskRow DOM 顺序：状态点 → `.tc-tasks-id`（`t.id`）→ `.tc-tasks-name`（标题）→ minibar → 百分比 → `.tc-tasks-status is-<slug>`（状态胶囊）→ 进度单位 → 挂钟 → 有效工时；展开详情/动作按钮位置不变。
+
+### 11.3 状态与 schema
+
+- 无新增/变更持久化字段、无服务端 API 变更、无新依赖；所有排序/强调由既有 payload 的 `tasks[]` 字段派生。
+- `priority` 仍保留在服务端排序/摘要选条与任务数据中，本批只让它不再决定侧栏行顺序。
+
+### 11.4 防偏离与测试
+
+- `test/tasks.test.mjs` 新增顶层 **T-53**（tasks 32→33，全套 936→937）：用截图同构夹具渲染真实客户端；断言未完成顺序 `t-456 → t-459 → t-458`（priority=0 的 t-459 不得提前）、点「完成（3）」后已完成顺序 `t-455 → t-462 → t-451`；每行 `.tc-tasks-id` 文案=id 且在行头可见文本；t-456 行/胶囊含 `is-doing` 且文案「在做」；t-459 不具 `is-doing`。
+- T-17 待接手点击夹具按新排序补 `t-1 updatedAt=02:00`、`t-2 updatedAt=01:00`，使 A 会话待接手首行仍为 t-2、B 会话（t-2 被接手后）首行仍为 t-1；其余断言不改。
+- **负控/变异**：不渲染 `.tc-tasks-id` ⇒ 编号断言红；去掉 `.is-doing` 行/胶囊类名 ⇒ T-53 在做断言红；排序退回原 `priority` 序 ⇒ 未完成（t-459 会提前）/已完成（t-462/t-451 顺序不对）断言红。
+- 发布批实跑全量测试与三闸；真机需重启 DSH 后看实际侧栏（用户决定时机）。
+
+### 11.5 边界与影响
+
+- 任务无 `updatedAt`（旧账本/旧夹具）：依次回落 `doneAt/startedAt/createdAt`；都无则同 ms=0，按 id 数值降序。
+- 父子任务：父仍是根顺序的一部分；子保持缩进挂在父下，子之间按同一时间线比较器（不再按 createdAt 升序）。
+- 正在做但长时间未更新的任务可能被最近更新的待办排在前面：这是时间线语义的结果，靠实心「在做」徽标+左侧条识别；不把优先级混回列表。
+- 已完成组默认折叠规则不变；展开后最新完成/更新者在最上。筛选/计数/写门/详情/时间脉络/报告完全不变。
+- 窄侧栏：新增编号徽标与状态胶囊约占 45–55px，标题可收缩省略（`min-width:60px`）；完整标题可通过标题元素的 `title` 悬停提示查看（与编号徽标 title 同）；展开详情/动作等交互不变。
+
+### 11.6 受影响文件
+
+- `lib/client.js`：`taskTimelineMs`/`taskIdNum`/`compareTasksByTimeline`/`sortTasksByTimeline`、`orderTasksTree` 子排序、`TasksPanel` 两组排序入口、`TaskRow` 编号+状态胶囊、`is-doing` 行类、相关 CSS。
+- `test/tasks.test.mjs`：T-53 新增；T-17 夹具 updatedAt。
+- `docs/2026-12-17-task-ledger-v3-workbench-{requirements,design}.md` 追加 §七/§11；`README.md`/`CHANGELOG.md`/`docs/test-lifecycle.md`/`docs/2026-09-17-scope-alignment-design.md` 随发版更新。
+
 
