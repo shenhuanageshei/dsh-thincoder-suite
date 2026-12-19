@@ -4,7 +4,7 @@
 count-marks: 项|处|条|档|值|步|腿
 -->
 
-> **状态**：2026-12-17 需求口径与交互预览已获用户确认；本档已按 advisor 设计评审 #1–#11 修订（v3.1）并通过复评 PASS（#12 状态图已按迁移表订正）。**实施状态**：产品 v3（落盘 schema v2）代码与静态/stub 测试已落地；首轮交付分歧审计 D-01…D-12 修复后本机验收命令全绿（精确计数见修复轮交付报告），真机验收 t-48 于 2026-12-17 在用户重启 DSH 后通过：原生右栏单入口可见、八档筛选计数与点选后行数一致、手动建/改目标/分配/进度/备注/暂停继续往返、复制 Markdown 与导出 .md、重启后旧账本字段/事件/进度保留（详见台账 t-48 凭据）；better-sidebar 同装分支仍由 stub 矩阵覆盖。D7 的 manifest inject 前置核实结论见 §2 D7（未改 package.json inject，纯运行时探测）。2026-12-17 用户反馈补充：筛选 chips 显示计数（见 §6.2/§7）。2026-12-17 下游反馈订正（t-50，0.43.45）：统一在办/在做口径并补状态明细（见 §10）。2026-12-19 用户真机反馈订正（t-53，0.43.48）：任务行常显编号、在做实心徽标+左侧强调条、侧栏列表按最近活动时间倒序（见 §11）。
+> **状态**：2026-12-17 需求口径与交互预览已获用户确认；本档已按 advisor 设计评审 #1–#11 修订（v3.1）并通过复评 PASS（#12 状态图已按迁移表订正）。**实施状态**：产品 v3（落盘 schema v2）代码与静态/stub 测试已落地；首轮交付分歧审计 D-01…D-12 修复后本机验收命令全绿（精确计数见修复轮交付报告），真机验收 t-48 于 2026-12-17 在用户重启 DSH 后通过：原生右栏单入口可见、八档筛选计数与点选后行数一致、手动建/改目标/分配/进度/备注/暂停继续往返、复制 Markdown 与导出 .md、重启后旧账本字段/事件/进度保留（详见台账 t-48 凭据）；better-sidebar 同装分支仍由 stub 矩阵覆盖。D7 的 manifest inject 前置核实结论见 §2 D7（未改 package.json inject，纯运行时探测）。2026-12-17 用户反馈补充：筛选 chips 显示计数（见 §6.2/§7）。2026-12-17 下游反馈订正（t-50，0.43.45）：统一在办/在做口径并补状态明细（见 §10）。2026-12-19 用户真机反馈订正（t-53，0.43.48）：任务行常显编号、在做实心徽标+左侧强调条、侧栏列表按最近活动时间倒序（见 §11）。2026-12-20 用户反馈订正（t-54，0.43.49）：目标菜单显示各目标/未归属任务数；空目标但存在未归属任务时给可点击提示（见 §12）。
 > **需求**：[2026-12-17-task-ledger-v3-workbench-requirements.md](2026-12-17-task-ledger-v3-workbench-requirements.md)
 > **基线**：v2.1 / 0.43.43（提交 f1b2d9d）；本档只改工作台账视角及必要的数据/工具/侧栏面，不重做注入接线、提醒与 dsh-lore。
 
@@ -557,6 +557,86 @@ const orderedDone = orderTasksTree(sortTasksByTimeline(doneFiltered))
 
 - `lib/client.js`：`taskTimelineMs`/`taskIdNum`/`compareTasksByTimeline`/`sortTasksByTimeline`、`orderTasksTree` 子排序、`TasksPanel` 两组排序入口、`TaskRow` 编号+状态胶囊、`is-doing` 行类、相关 CSS。
 - `test/tasks.test.mjs`：T-53 新增；T-17 夹具 updatedAt。
+
+## §12 后续订正（2026-12-20，t-54 / 0.43.49）：目标菜单任务数 + 空目标下的未归属任务提示
+
+### 12.1 背景、实测与根因
+
+- 用户 2026-12-20 截图：助手称已把 `t-463`～`t-475` 登记进 `threat-intel` 台账，但看板显示「尚无任务 0/0」。只读核对 `threat-intel/.thincoder/tasks.json`（`rev=2635`）：
+  - `t-463`～`t-475` 共 13 条：`owner/createdBy=session-482f1120…`，**全部 `goalId: null`**；
+  - `goals`: `g-1` 已完成（11 条任务）；`g-2` 进行中、`updatedAt=2026-12-19T17:05:13.128Z` 最近更新、**0 条任务**；
+  - 全库 475 条中 464 条未归属；本会话名下 55 条 = g-1 的 11 条 + 未归属 44 条（含新 13 条）。
+- 根因（`lib/client.js` TasksPanel）：① 默认 `defaultGoalId(data)` 按既有规则选最近更新的进行中目标 `g-2`，任务只按 `goalId===selected` 过滤，未归属任务不在其中；② `scoped.length===0` 的空态只显示「这个范围下还没有任务。」，未提示未归属存在与入口；③ 目标菜单项只显示标题，不显示各目标/未归属的任务数；模型在 `task_add` 漏写 `goalId` 时用户无法从看板看出任务去向。
+- 另注：宿主会话目标被暂停后，t-51 的自动关联只在创建时建台账目标，不回写状态，所以 `g-2` 在台账仍是「进行中」而被默认选中；本批不改该边界，只让空目标下的未归属任务可见。
+
+### D13 · 目标菜单选项显示当前 scope 全状态任务数（选定）
+
+- 在 TasksPanel 渲染前按 `allTasks.filter(t => taskInScope(t, activeScope, sessionId))` 算 `goalTaskCounts[goalId]++` 与 `unassignedScopedAll[]`；菜单中每个目标项渲染 `title`（`.tc-goalitem-title`，单行省略 + `title` 全文）与右侧 `.tc-goalitem-count` 文本 `N 条`；「未归属」同样显示 `unassignedScopedAll.length + ' 条'`。计数包含该 scope 下全部状态（完成/卡住/决策等），与 chip 的状态筛选无关；scope 切换后自动重算。
+- 被否决：① 只把未归属任务数加到空态而不改菜单（用户在其他目标有任务时仍看不到未归属入口）；② 计数按 statusFilter 变化（会让「有多少任务」随筛选跳动，不利于目标总览；空态提示才按筛选计数保证可落地）；③ 合并显示所有目标任务（破坏目标进度/卡片语义）。
+
+### D14 · 空目标空态给「查看未归属」一键入口（选定）
+
+- 条件：`selected !== UNASSIGNED_GOAL && scoped.length === 0 && unassignedMatching.length > 0`，其中 `unassignedMatching = unassignedScopedAll.filter(t => taskMatchesFilter(t, activeFilter, sessionId))`。
+- 渲染在任务列表 body 空态后：`.tc-unassigned-hint`（`role=status`，`data-testid=unassigned-hint`）文字 `当前目标在当前范围下暂无任务；另有 N 条未归属任务。` + 按钮 `.tc-unassigned-hint-btn`「查看未归属」。
+- 点击按钮仅 `setSelectedGoalId(UNASSIGNED_GOAL); setGoalMenuOpen(false); setEditingGoal(null)`；保持当前 scope 与 activeFilter（N 已按 activeFilter 计数，切后能看到对应任务）。切到未归属后提示消失。
+- 被否决：① 自动把未归属任务绑定到当前目标（擅改归属、可能绑错目标；用户明确「不需要你帮我写入目标」）；② 自动改默认目标为未归属（违背 §6.1 默认最近更新进行中目标，且会影响有任务的目标）；③ 把未归属任务混进每个目标的列表/进度（污染目标口径）；④ 在无归属任务时也显示提示（噪音）。
+
+### 12.2 机制伪代码与数据流
+
+```mermaid
+flowchart LR
+  A["allTasks（payload.tasks）"] --> B["按当前 scope 过滤\ntaskInScope(t, activeScope, sessionId)"]
+  B --> C["goalTaskCounts[goalId]++\nunassignedScopedAll[]"]
+  C --> D["目标菜单：每项/未归属右侧 N 条"]
+  B --> E["scoped = 当前目标 + scope"]
+  C --> F["unassignedMatching = unassignedScopedAll\n.filter(activeFilter)"]
+  E --> G{"selected ≠ 未归属 ∧ scoped=0\n∧ unassignedMatching>0 ?"}
+  G -- 是 --> H["空态提示：另有 N 条未归属任务 + 查看未归属"]
+  H -- 点击 --> I["setSelectedGoalId(未归属)（保留 scope/filter）"]
+  G -- 否 --> J["既有空态/正常行渲染"]
+```
+
+```js
+// 计数（scope 全状态；不随 activeFilter）
+const scopeTasksAll = allTasks.filter(t => taskInScope(t, activeScope, sessionId))
+const goalTaskCounts = {}; const unassignedScopedAll = []
+for (const t of scopeTasksAll) {
+  if (t.goalId) goalTaskCounts[t.goalId] = (goalTaskCounts[t.goalId] || 0) + 1
+  else unassignedScopedAll.push(t)
+}
+// 菜单项：<span class='tc-goalitem-title' title='full title'>title</span><span class='tc-goalitem-count'>N 条</span>
+// 空目标提示（filter 口径计数）
+const unassignedMatching = unassignedScopedAll.filter(t => taskMatchesFilter(t, activeFilter, sessionId))
+const showUnassignedHint = selected !== UNASSIGNED_GOAL && scoped.length === 0 && unassignedMatching.length > 0
+// 按钮 onClick: setSelectedGoalId(UNASSIGNED_GOAL); setGoalMenuOpen(false); setEditingGoal(null)
+```
+
+- 后置：不写任何文件/不调用 HTTP；仅派生渲染与本地 UI state。`selected === UNASSIGNED_GOAL` 或 `scoped.length > 0` 时提示恒不出现。
+
+### 12.3 状态与 schema
+
+- 无持久化字段/后端载荷变更；仅在 TasksPanel 渲染期计算临时映射；新增 CSS 类 `.tc-goalitem-title`/`.tc-goalitem-count`/`.tc-unassigned-hint`/`.tc-unassigned-hint-btn`。
+
+### 12.4 防偏离与测试
+
+- `test/tasks.test.mjs` 新增顶层 **T-54**（tasks 33→34，全套 937→938）：夹具 g-1（进行中，1 条任务）、g-2（进行中、最近更新、0 条）、g-3（已完成）；未归属 t-10 在做 / t-11 待办 / t-12 完成属 s-1，t-13 属 s-other。默认选 g-2/本会话：提示文案 `另有 3 条未归属任务`（不含 t-13）；菜单计数 g-1=`1 条`、g-2=`0 条`、未归属=`3 条`；点「查看未归属」后提示消失、可见未归属任务、未完成行序 `t-11 → t-10`；scope=全部 后未归属=`4 条`；切到 g-1 不再显示提示且显示其任务。
+- 既有 chip 测试的 `clickGoal` 辅助按 `.tc-goalitem-title` 匹配（菜单项文本现含计数 `N 条`），其余断言不变。
+- **负控/变异**：去掉空态提示块 ⇒ 首屏提示断言红；计数固定不随 scope ⇒ 菜单 `3 条/4 条` 断言红；提示条件漏 `selected !== UNASSIGNED` ⇒ 未归属视图仍显提示断言红；把 `taskInScope` 去掉 ⇒ 本会话计数会含 t-13（4 而非 3）断言红。
+
+### 12.5 边界与影响
+
+- 选中真实目标在当前 scope 下 0 条、但有符合当前筛选的未归属任务 ⇒ 显示提示；若当前筛选下未归属匹配为 0（如筛选「在做」而本会话未归属都非在做）⇒ 不显示，避免点了看不到。
+- 当前目标自身有任务（即使筛选后暂时 0 条）⇒ 不显示未归属提示，保留既有「当前筛选无匹配」文案。
+- 归属该会话的任务若 `goalId` 指向不存在目标：不计入任何菜单项；既有行为不变。
+- 未归属任务不会自动改变归属/默认目标；用户可在提示入口一键查看后自行展开行「保存归属」，或由模型后续 `task_update goalId` 绑定。
+- 长目标标题在菜单里单行省略（`title` 保留全文），计数固定在右侧不被挤压。
+
+### 12.6 受影响文件
+
+- `lib/client.js`：TasksPanel 目标菜单计数、空态提示与按钮、相关 CSS。
+- `test/tasks.test.mjs`：T-54；T-50 系列 chip 测试的菜单项匹配从整项文本改为 `.tc-goalitem-title`。
+- `docs/2026-12-17-task-ledger-v3-workbench-{requirements,design}.md` 追加 §八/§12；`README.md`/`CHANGELOG.md`/`docs/test-lifecycle.md`/`docs/2026-09-17-scope-alignment-design.md` 随发版更新。
+
 - `docs/2026-12-17-task-ledger-v3-workbench-{requirements,design}.md` 追加 §七/§11；`README.md`/`CHANGELOG.md`/`docs/test-lifecycle.md`/`docs/2026-09-17-scope-alignment-design.md` 随发版更新。
 
 

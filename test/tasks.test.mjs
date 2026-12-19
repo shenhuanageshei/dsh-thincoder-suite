@@ -1739,7 +1739,10 @@ test("T-12（US-6 → v3 FR-4）: tab 注册不抛 + 点击载荷三要素 + 真
         assert.ok(pick, "目标选择器必须存在")
         pick.props.onClick()
         tree = r.rerender()
-        const item = collectByClass(tree, "tc-goalitem").find((b) => treeText(b).join("") === title)
+        const item = collectByClass(tree, "tc-goalitem").find((b) => {
+          const tt = collectByClass(b, "tc-goalitem-title")[0]
+          return (tt ? treeText(tt).join("") : treeText(b).join("")) === title || treeText(b).join("") === title
+        })
         assert.ok(item, "目标菜单必须列出「" + title + "」")
         item.props.onClick()
         return r.rerender()
@@ -4897,4 +4900,81 @@ test("T-53（任务行可读性与排序）: 每行常显 t-xxx；在做有实�
   } finally { rmSync(ws, { recursive: true, force: true }) }
 })
 
-// ═══════════════ 腿部收口（33 条 = T-1…T-20 整 20 条 + T-4 拆 a/b 多出 1 条 = 21 + v3-1…v3-7 共 7 条 = 28 + T-50 口径回归 1 条 = 29 + T-51a/T-51b 目标桥接 2 条 = 31 + T-52 终态目标过滤 1 条 = 32 + T-53 行编号/在做强调/时间线排序 1 条 = 33；**T-19 未拆**；批 43 的 T-4c/T-4d/T-4e/T-4f 并入 T-4b/T-5，批 44 的 T-9d/T-9e/T-9h/T-9f/T-9g 并入 T-9，均不新增顶层 `test(`） ═══════════════
+// ═══════════════ T-54（t-54 · 目标菜单任务数 + 空目标下的未归属任务提示）═══════════════
+
+test("T-54（未归属可见性）: 目标菜单每个目标/未归属显示当前范围任务数；选中空目标时提示另有未归属任务并可一键查看", async () => {
+  const ws = freshWs()
+  try {
+    mkdirSync(join(ws, ".thincoder"), { recursive: true })
+    writeFileSync(join(ws, ".thincoder", "tasks.json"), JSON.stringify({
+      version: 2, rev: 9,
+      goals: [
+        { id: "g-1", title: "旧目标（有任务）", description: "", status: "进行中", source: "user", createdBy: "s-1", createdAt: "2026-12-19T00:00:00.000Z", updatedAt: "2026-12-19T12:00:00.000Z" },
+        { id: "g-2", title: "新目标（空）", description: "", status: "进行中", source: "agent", createdBy: "s-1", createdAt: "2026-12-20T00:50:00.000Z", updatedAt: "2026-12-20T01:00:00.000Z" },
+        { id: "g-3", title: "已完成目标", description: "", status: "已完成", source: "user", createdBy: "s-1", createdAt: "2026-12-18T00:00:00.000Z", updatedAt: "2026-12-18T12:00:00.000Z", doneAt: "2026-12-18T12:00:00.000Z" },
+      ],
+      tasks: [
+        task("t-1", { title: "旧目标下的任务", goalId: "g-1", status: "待办", owner: "s-1", createdBy: "s-1", updatedAt: "2026-12-19T11:00:00.000Z" }),
+        task("t-10", { title: "新登记的未归属任务", goalId: null, status: "在做", owner: "s-1", createdBy: "s-1", updatedAt: "2026-12-20T01:05:00.000Z" }),
+        task("t-11", { title: "未归属待办", goalId: null, status: "待办", owner: "s-1", createdBy: "s-1", updatedAt: "2026-12-20T01:06:00.000Z" }),
+        task("t-12", { title: "未归属已完成", goalId: null, status: "完成", owner: "s-1", createdBy: "s-1", updatedAt: "2026-12-20T01:07:00.000Z", doneAt: "2026-12-20T01:07:00.000Z", evidence: "跑过" }),
+        task("t-13", { title: "别人的未归属", goalId: null, status: "待办", owner: "s-other", createdBy: "s-other", updatedAt: "2026-12-20T01:08:00.000Z" }),
+      ],
+      events: [],
+    }, null, 2) + "\n", "utf8")
+    const p = buildTasksBoardPayload({ ws, sessionId: "s-1", config: {}, drift: null })
+    const r = await renderClientBoard(p, { sessionId: "s-1" })
+    // 默认选中最近更新的进行中目标 g-2（0 条任务）；本会话有 3 条未归属任务（t-10/t-11/t-12），t-13 属他人不在本会话 scope
+    assert.ok(r.defaultText.includes("新目标（空）"), "默认仍按既有规则选中最近更新的进行中目标：" + r.defaultText.slice(0, 500))
+    const hintEls = collectByClass(r.tree, "tc-unassigned-hint")
+    assert.equal(hintEls.length, 1, "空目标 + 当前范围有未归属任务 ⇒ 必须渲染未归属提示")
+    assert.equal(treeText(hintEls[0]).join("").replace(/查看未归属$/, ""), "当前目标在当前范围下暂无任务；另有 3 条未归属任务。", "提示必须写明未归属条数（按当前范围 + 当前筛选）")
+    const hintBtn = findButton(r.tree, "查看未归属")
+    assert.ok(hintBtn, "提示必须带「查看未归属」按钮")
+    assert.equal(collectByClass(r.tree, "tc-tasks-row").length, 0, "选中空目标 g-2 时任务行应为 0")
+
+    // 目标菜单：每个目标项 / 未归属右侧显示当前范围任务数
+    const itemTitle = (b) => treeText(collectByClass(b, "tc-goalitem-title")[0] || []).join("")
+    const itemCount = (b) => treeText(collectByClass(b, "tc-goalitem-count")[0] || []).join("")
+    const itemByTitle = (tree, title) => collectByClass(tree, "tc-goalitem").find((b) => itemTitle(b) === title)
+    const openMenuCounts = (render, tree) => {
+      const pick = collectByClass(tree, "tc-goalpick-btn")[0]
+      assert.ok(pick, "目标选择器必须存在")
+      pick.props.onClick()
+      const mt = render.rerender()
+      const g1 = itemByTitle(mt, "旧目标（有任务）")
+      const g2 = itemByTitle(mt, "新目标（空）")
+      const un = itemByTitle(mt, "未归属")
+      assert.ok(g1 && g2 && un, "菜单必须列出进行中目标与未归属")
+      return { g1: itemCount(g1), g2: itemCount(g2), un: itemCount(un) }
+    }
+    assert.deepEqual(openMenuCounts(r, r.tree), { g1: "1 条", g2: "0 条", un: "3 条" }, "本会话 scope 下：g-1 1 条、g-2 0 条、未归属 3 条（不含他人 t-13）")
+    // 关菜单（再点目标按钮）避免状态影响后续；直接点提示按钮
+    const rFresh = await renderClientBoard(p, { sessionId: "s-1" })
+    findButton(rFresh.tree, "查看未归属").props.onClick()
+    const treeUn = rFresh.rerender()
+    const txtUn = treeText(treeUn).join("\n")
+    assert.ok(txtUn.includes("未归属待办") && txtUn.includes("新登记的未归属任务"), "点提示后必须切换到未归属并看到新登记任务：\n" + txtUn.slice(0, 900))
+    assert.ok(!txtUn.includes("当前目标在当前范围下暂无任务"), "切到未归属后提示应消失")
+    assert.equal(collectByClass(treeUn, "tc-unassigned-hint").length, 0, "未归属视图不再显示未归属提示")
+    assert.deepEqual(collectByClass(treeUn, "tc-tasks-row").map((x) => x.props["data-task-id"]), ["t-11", "t-10"], "未归属未完成行按最近活动倒序：t-11 → t-10（已完成组默认折叠）")
+    // 范围切到「全部」：未归属计数应含他人 t-13 → 4 条；目标 g-1 仍 1 条、g-2 仍 0 条
+    const allScopeBtn = collectByClass(treeUn, "tc-scope-btn").find((b) => treeText(b).join("").startsWith("全部"))
+    assert.ok(allScopeBtn, "必须存在全部 scope 按钮")
+    allScopeBtn.props.onClick()
+    for (let i = 0; i < 8; i++) await Promise.resolve()
+    const treeAll = rFresh.rerender()
+    assert.deepEqual(openMenuCounts(rFresh, treeAll), { g1: "1 条", g2: "0 条", un: "4 条" }, "scope=全部 时未归属含他人 t-13 → 4 条；计数随范围更新")
+    // 带任务的目标不显示未归属提示（g-1 有 1 条）：从菜单点 g-1
+    const mt = rFresh.rerender()
+    const g1Item = itemByTitle(mt, "旧目标（有任务）")
+    assert.ok(g1Item, "菜单中应有旧目标（菜单已由 openMenuCounts 打开）")
+    g1Item.props.onClick()
+    const treeG1 = rFresh.rerender()
+    const txtG1 = treeText(treeG1).join("\n")
+    assert.ok(txtG1.includes("旧目标下的任务"), "切到 g-1 后应看到其任务")
+    assert.equal(collectByClass(treeG1, "tc-unassigned-hint").length, 0, "目标自身有任务时不显示未归属提示")
+  } finally { rmSync(ws, { recursive: true, force: true }) }
+})
+
+// ═══════════════ 腿部收口（34 条 = T-1…T-20 整 20 条 + T-4 拆 a/b 多出 1 条 = 21 + v3-1…v3-7 共 7 条 = 28 + T-50 口径回归 1 条 = 29 + T-51a/T-51b 目标桥接 2 条 = 31 + T-52 终态目标过滤 1 条 = 32 + T-53 行编号/在做强调/时间线排序 1 条 = 33 + T-54 未归属可见性 1 条 = 34；**T-19 未拆**；批 43 的 T-4c/T-4d/T-4e/T-4f 并入 T-4b/T-5，批 44 的 T-9d/T-9e/T-9h/T-9f/T-9g 并入 T-9，均不新增顶层 `test(`） ═══════════════
