@@ -4,7 +4,7 @@
 count-marks: 项|处|条|档|值|步|腿
 -->
 
-> **状态**：2026-12-17 需求口径与交互预览已获用户确认；本档已按 advisor 设计评审 #1–#11 修订（v3.1）并通过复评 PASS（#12 状态图已按迁移表订正）。**实施状态**：产品 v3（落盘 schema v2）代码与静态/stub 测试已落地；首轮交付分歧审计 D-01…D-12 修复后本机验收命令全绿（精确计数见修复轮交付报告），真机验收 t-48 于 2026-12-17 在用户重启 DSH 后通过：原生右栏单入口可见、八档筛选计数与点选后行数一致、手动建/改目标/分配/进度/备注/暂停继续往返、复制 Markdown 与导出 .md、重启后旧账本字段/事件/进度保留（详见台账 t-48 凭据）；better-sidebar 同装分支仍由 stub 矩阵覆盖。D7 的 manifest inject 前置核实结论见 §2 D7（未改 package.json inject，纯运行时探测）。2026-12-17 用户反馈补充：筛选 chips 显示计数（见 §6.2/§7）。2026-12-17 下游反馈订正（t-50，0.43.45）：统一在办/在做口径并补状态明细（见 §10）。2026-12-19 用户真机反馈订正（t-53，0.43.48）：任务行常显编号、在做实心徽标+左侧强调条、侧栏列表按最近活动时间倒序（见 §11）。2026-12-20 用户反馈订正（t-54，0.43.49）：目标菜单显示各目标/未归属任务数；空目标但存在未归属任务时给可点击提示（见 §12）。2026-12-20 用户反馈订正（t-55，0.43.50）：默认全部目标会话视角、卡片/底栏/注入对齐当前会话目标、compact 载荷与刷新修复（见 §13）。
+> **状态**：2026-12-17 需求口径与交互预览已获用户确认；本档已按 advisor 设计评审 #1–#11 修订（v3.1）并通过复评 PASS（#12 状态图已按迁移表订正）。**实施状态**：产品 v3（落盘 schema v2）代码与静态/stub 测试已落地；首轮交付分歧审计 D-01…D-12 修复后本机验收命令全绿（精确计数见修复轮交付报告），真机验收 t-48 于 2026-12-17 在用户重启 DSH 后通过：原生右栏单入口可见、八档筛选计数与点选后行数一致、手动建/改目标/分配/进度/备注/暂停继续往返、复制 Markdown 与导出 .md、重启后旧账本字段/事件/进度保留（详见台账 t-48 凭据）；better-sidebar 同装分支仍由 stub 矩阵覆盖。D7 的 manifest inject 前置核实结论见 §2 D7（未改 package.json inject，纯运行时探测）。2026-12-17 用户反馈补充：筛选 chips 显示计数（见 §6.2/§7）。2026-12-17 下游反馈订正（t-50，0.43.45）：统一在办/在做口径并补状态明细（见 §10）。2026-12-19 用户真机反馈订正（t-53，0.43.48）：任务行常显编号、在做实心徽标+左侧强调条、侧栏列表按最近活动时间倒序（见 §11）。2026-12-20 用户反馈订正（t-54，0.43.49）：目标菜单显示各目标/未归属任务数；空目标但存在未归属任务时给可点击提示（见 §12）。2026-12-20 用户反馈订正（t-55，0.43.50）：默认全部目标会话视角、卡片/底栏/注入对齐当前会话目标、compact 载荷与刷新修复（见 §13）。2026-12-20 用户追加（t-56，0.43.51）：全部目标视图标注本会话目标；宿主目标 pause/resume/complete 自动回写台账状态，新增「已暂停」（见 §14）。
 > **需求**：[2026-12-17-task-ledger-v3-workbench-requirements.md](2026-12-17-task-ledger-v3-workbench-requirements.md)
 > **基线**：v2.1 / 0.43.43（提交 f1b2d9d）；本档只改工作台账视角及必要的数据/工具/侧栏面，不重做注入接线、提醒与 dsh-lore。
 
@@ -738,6 +738,117 @@ const active = ownGoals.filter(g => g.status === "进行中") // 再按 updatedA
 - `lib/index.mjs`：任务路由 compact、claim compact、注入 sessionId 过滤。
 - `test/tasks.test.mjs`：T-55a/T-55b 新增；T-12/T-54 适配。
 - 文档：本需求/设计 v3 追加 §九/§13；`README.md`/`CHANGELOG.md`/`docs/test-lifecycle.md`/`docs/2026-09-17-scope-alignment-design.md` 随发版。
+
+## §14 后续订正（2026-12-20，t-56 / 0.43.51）：全部目标视图本会话目标标注 + 宿主目标状态自动回写
+
+### 14.1 背景与目标
+
+- 用户看到 v0.43.50 的「全部目标」视图后要求：视图里应标注哪些目标属于本会话；同时同意做「宿主目标完成/暂停 → 自动回写台账目标状态」。
+- 目标：① 目标菜单/任务行/卡片说明明确 `本会话` vs `其他会话`；② 宿主 `update_goal` 的 pause/resume/complete 成功后，把同会话 `sessionGoalId` 配对的已有台账目标状态自动更新，台账新增「已暂停」。
+- 非目标：不反向写宿主 goal 服务；不自动新建链接目标；不同步 blocked/edit（无明确映射不猜）；不改历史其他工作区台账；不改写门/任务归属/进度口径。
+
+### D19 · 归属标注：同一判定源 `goalBelongsToSession`
+
+- 判定：`goalBelongsToSession(g,sid) = g.sessionId ? g.sessionId===sid : g.createdBy===sid`（优先关联会话，缺省创建者）。
+- 目标菜单：每个真实目标项 `.tc-goalitem-own` → `本会话`（`.own` 强调色）或 `其他会话`（默认弱色）；全部目标/未归属不标；无 sessionId 不标。
+- 任务行：全部目标视图 `TaskRow` 在 `g-X` 后渲染 `.tc-tasks-goal-own`（`本会话`/`其他会话`）；`未归属` 任务不标；单目标聚焦/未归属聚焦不显示（原有 `.tc-tasks-goal` 仅在全部目标视图显示）。
+- 卡片 caption 追加「本会话的目标以『本会话』徽标标注」。
+- 否决：按任务 owner 推断目标归属（t-464 任务 owner=B 但目标 g-2 属旧会话——应显示其他会话）；按 goalId 是否在「本会话 scope 有任务」推断（会把目标归属与会话数据混淆）；只标菜单不标行（行内仍难判断）。
+
+### D20 · 台账状态新增「已暂停」
+
+- `lib/tasks.mjs`：`GOAL_STATUSES = ["进行中","已暂停","已完成","已归档"]`；`normalizeGoal`/`applyGoalUpdate` 自动接受新枚举；`applyGoalUpdate` 进入 else 分支清 doneAt/archivedAt；状态变化照常写 `goal_status_changed`。
+- 客户端：`TASKS_GOAL_GROUPS` 顺序改为 `进行中 / 已暂停 / 已完成 / 已归档`；默认折叠仅 `已完成/已归档`（已暂停组展开可见）；GoalForm 下拉加「已暂停」。
+- 活跃判定不变：默认目标、进行中投影、卡片回落仅把 `进行中` 当活跃；已暂停目标不再出现在「进行中」投影，但可在菜单「已暂停」组查看；防漂移配对的 paused 当前目标仍由 `primarySessionGoal` 按 sessionGoalId 匹配到并展示其 `已暂停` 状态。
+- 否决：把 paused 映射成「进行中」（与宿主状态对不上，还是误报活跃）；映射成「已归档」（语义错且归档校验要求无未完成任务，会挡写回）；只在描述/note 写暂停不改状态（看板仍显示进行中）。
+
+### D21 · 宿主 → 台账单向状态同步（写回复用唯一写门）
+
+- 纯映射 `ledgerStatusForHostPhase(raw)`：active/running/in_progress/in-progress→进行中；paused/pause→已暂停；complete/completed→已完成；archived/archive→已归档；其余（含 blocked、空）→ null。
+- `syncLedgerGoalStatusForHost({ws,sessionId,sessionGoalId,hostPhase,now})`：
+  1. sid/gid 非空，否则 `{ok:false,code:"sync-invalid"}`；phase 无映射 → `{ok:true,changed:false,skipped:true,code:"phase-not-mapped"}`（零写）；
+  2. 读 `readTasksView(ws)`；按 `g.sessionGoalId===gid && (g.sessionId?g.sessionId===sid:g.createdBy===sid)` 找已有链接目标；无 → `{ok:true,changed:false,skipped:true,code:"goal-not-linked"}`（零写、不新建）；
+  3. 所有链接目标都已是目标状态 → `{ok:true,changed:false,...}`（零写、rev 不增）；否则挑第一个不一致目标调 `applyGoalUpdate(ws,{id, patch:{status:target}, note:"自动同步宿主目标状态："+hostPhase, expectedRev, sessionId:sid, actor:sid, now})`；`rev-conflict` 最多重试一次；成功返回 `{ok:true,changed:true,goalId,from,status,rev}`；写门拒绝原样回 `{ok:false,code,error}`。
+- 接线：`lib/index.mjs` 的 `tools/post-execute`（仅在成功结果且非 `isError` 后）对 `update_goal`：`action` 归一化为小写，仅 `pause|resume|complete` 触发同步；`gid` 取 `arguments.goal_id || extractGoalId(result) || beforeGoalId`；`beforeGoalId` 在 `await next()` 前由 `hostGoalRawOf(ctx, agent)` 捕获（用于无 goal_id 且结果无 id 的真实调用）。
+- 调用前检查 `ledgerWsOf(agent)` 与 `resolveLedgerConfig(effectiveGlobalConfig(config)).mode !== "off"`；无 ws/off 跳过；同步失败/异常只 `console.warn`（绝不阻断宿主 update_goal 返回值/决定；永不改 `d`）；`syncLedgerGoalStatusForHost` 内零宿主调用（单向）。
+- 否决：在 GET /tasks 或注入读取时写台账（GET 应只读；且跨会话旧目标无可靠宿主来源）；直接改 tasks.json 绕过写门（失去 rev/事件/校验）；在 blocked/edit 也猜状态（blocked 非暂停/完成，edit 无状态变化）；在同步父级直接 throw 影响宿主工具（自动化不能拖垮宿主）。
+
+### 14.2 数据流与伪代码
+
+```mermaid
+flowchart LR
+  A["宿主 update_goal 成功\naction=pause|resume|complete"] --> B["tools/post-execute\n非 isError"]
+  B --> C["gid = args.goal_id\n|| extractGoalId(result)\n|| beforeGoalId(执行前宿主当前goal)"]
+  C --> D{"ws && ledger.mode!=off ?"}
+  D -- 否 --> Z["跳过（不写）"]
+  D -- 是 --> E["syncLedgerGoalStatusForHost\nphase paused/active/complete"]
+  E --> F{"ledgerStatusForHostPhase\n映射存在?"}
+  F -- 否 --> Z2["零写 skipped"]
+  F -- 是 --> G["找同会话 sessionGoalId 配对的已有目标"]
+  G --> H{"存在且状态不同?"}
+  H -- 否 --> Z3["零写（幂等/无链接）"]
+  H -- 是 --> I["applyGoalUpdate 唯一写门\nstatus+note+event+rev/doneAt"]
+  I --> J["看板/注入下次刷新/poll 自动读到新状态"]
+```
+
+```js
+// lib/index.mjs post-execute (update_goal branch)
+const act = String(exec?.arguments?.action ?? "").trim().toLowerCase()
+const gid = String(exec?.arguments?.goal_id ?? "").trim() || extractGoalId(result) || beforeGoalId || ""
+if (act === "pause" || act === "resume" || act === "complete") {
+  const hostPhase = act === "pause" ? "paused" : act === "resume" ? "active" : "complete"
+  try { syncLedgerGoalStatusForHost({ ws, sessionId: sid, sessionGoalId: gid, hostPhase }) } catch (e) { console.warn(...) }
+}
+
+// lib/tasks.mjs
+export const GOAL_STATUSES = Object.freeze(["进行中", "已暂停", "已完成", "已归档"])
+export function ledgerStatusForHostPhase(rawPhase) {
+  // active/running/in_progress→进行中; paused/pause→已暂停; complete/completed→已完成; archived/archive→已归档; else null
+}
+export function syncLedgerGoalStatusForHost({ ws, sessionId, sessionGoalId, hostPhase, now } = {}) {
+  const target = ledgerStatusForHostPhase(hostPhase)
+  if (!target) return { ok: true, changed: false, skipped: true, code: "phase-not-mapped" }
+  const view = readTasksView(ws)
+  const linked = view.goals.filter(g => g.sessionGoalId === gid && (g.sessionId ? g.sessionId === sid : g.createdBy === sid))
+  if (!linked.length) return { ok: true, changed: false, skipped: true, code: "goal-not-linked" }
+  const goal = linked.find(g => g.status !== target)
+  if (!goal) return { ok: true, changed: false, goalId: linked[0].id, status: target, rev: view.rev }
+  return applyGoalUpdate(ws, { id: goal.id, patch: { status: target }, note: "自动同步宿主目标状态：" + hostPhase, expectedRev: view.rev, sessionId: sid, actor: sid, now })
+}
+
+// lib/client.js (归属标注)
+const ownNow = !!sessionId && goalBelongsToSession(g, sessionId)
+// 菜单: <span class="tc-goalitem-own own|other">本会话|其他会话</span>
+// 行(全部目标视图): <span class="tc-tasks-goal-own own|other">本会话|其他会话</span>（未归属任务不标）
+```
+
+### 14.3 状态与 schema
+
+- 持久化：`goals[].status` 枚举新增 `"已暂停"`（仍为字符串，无新必填字段/迁移；已暂停时 `doneAt=null`、`archivedAt=null`）；`applyGoalUpdate` 是唯一写门；事件 `goal_status_changed` 记录 before/after/note。
+- 读面：`readTasksView`/`goalRows` 透传新状态；`renderLedgerGoalsLine` 与 `ledgerGoalBrief` 仅投影 `进行中`；客户端 `TASKS_GOAL_GROUPS` 含已暂停组；`primarySessionGoal` 可按 host 配对取到 paused 目标并在卡片展示 `已暂停`。
+- 无新增服务端点、无 schema 版本升级、无写宿主 goal 服务。
+
+### 14.4 防偏离与测试
+
+- `test/tasks.test.mjs` 新增 **T-56**（tasks 36→37，全量 940→941）：纯映射 active/paused/complete/archived 与 blocked=null；GOAL_STATUSES 含已暂停；sync helper pause 改已暂停（rev+1、goal_status_changed、note 含 paused）、重复 pause 零写、resume→进行中、complete→已完成且 doneAt；blocked/错会话/无链接均零写且不改无关目标；真实 applyPlugin post-execute：pause 无 goal_id 兜底 beforeGoalId、resume 显式 goal_id、complete 从 result 取 id，均自动回写；`isError:true`/`ledger.mode=off` 零写。
+- T-55a 扩展 UI 归属断言：t-482(g-4)/t-487(g-5) 徽标本会话 + own 类；t-900 无归属徽标；已完成 t-464(g-2 旧会话) 徽标其他会话；目标菜单 g-5/g-4 本会话、g-6 其他会话；caption 含「本会话的目标以『本会话』徽标标注」。
+- 负控/变异：删掉菜单/行归属渲染 ⇒ T-55a own 断言红；`goalBelongsToSession` 错按 createdBy 导致 t-464 标本会话 ⇒ T-55a 其他会话断言红；映射去掉 paused ⇒ helper pause 断言红；同状态仍写门 ⇒ 重复 pause rev 不变断言红；sync 不校验 sessionId ⇒ 错会话零写断言红；hook 去掉 isError 早退/mode off 判断 ⇒ 零写断言红。
+
+### 14.5 边界
+
+- 宿主 phase `blocked` 不映射（台账保持原状态；用户未定义其语义，后续可单独决定）；`edit/pause` 之外不触发。
+- 历史遗留：本批上线前已发生暂停/完成且之后没有新的 update_goal 调用的旧目标（如当前 threat-intel 中 g-2/g-4）无法凭空得知宿主历史 phase，不会自动回写；需要对应宿主再次触发 pause/resume/complete，或人工把台账目标改为已暂停/已完成。本批不修改该工作区台账。
+- 同一 sessionGoalId 存在多条历史链接目标时：更新第一个状态不一致者；都一致则零写；不为未来重复目标去重。
+- 写门拒写/rev 冲突重试仍失败：返回 `{ok:false}`，hook 只 warn 不阻断宿主工具；下次更新可再同步。
+- `ledger.mode=off`、无 ws、无绑定目标、工具结果 isError：一律不写，零副作用。
+
+### 14.6 受影响文件
+
+- `lib/tasks.mjs`：GOAL_STATUSES + 已暂停、ledgerStatusForHostPhase、syncLedgerGoalStatusForHost。
+- `lib/index.mjs`：import、hostGoalRawOf、post-execute update_goal pause/resume/complete 回写接线与 beforeGoalId 兜底。
+- `lib/client.js`：目标分组加已暂停、菜单/行归属徽标（.tc-goalitem-own/.tc-tasks-goal-own）、caption、GoalForm 状态下拉。
+- `test/tasks.test.mjs`：T-56；T-55a 归属断言；imports。
+- 文档：本需求/设计 v3 追加 §十/§14；`README.md`/`CHANGELOG.md`/`docs/test-lifecycle.md`/`docs/2026-09-17-scope-alignment-design.md` 随发版。
 
 - `docs/2026-12-17-task-ledger-v3-workbench-{requirements,design}.md` 追加 §七/§11；`README.md`/`CHANGELOG.md`/`docs/test-lifecycle.md`/`docs/2026-09-17-scope-alignment-design.md` 随发版更新。
 

@@ -101,7 +101,7 @@ import {
   TASK_STATUSES, UPDATABLE_FIELDS, applyGoalCreate, applyGoalUpdate, applyTaskClaim, applyTaskCreate, applyTaskTransition, applyTaskUpdate, applyTaskWork,
   detectSecretShape, isClaimableBy, isOwnedBy, isValidDocPathList, ownerOf, parseChecklistDoc, readTasksView,
   renderTaskDigest, resolveLedgerConfig, resolveTasksPath, serializeLedger, tasksFileSha256, workspaceRootOf,
-  ensureLedgerGoalForSessionGoal, renderLedgerGoalsLine,
+  ensureLedgerGoalForSessionGoal, renderLedgerGoalsLine, syncLedgerGoalStatusForHost, ledgerStatusForHostPhase,
 } from "../lib/tasks.mjs"
 import { renderAntiDriftLine, resolveAntiDriftConfig } from "../lib/anti-drift.mjs"
 import { CONFIG_API_PREFIX, INJECT_TOTAL_MAX_CHARS, assembleInjection, apply as applyPlugin, makeApiHandler, resolveCurrentGoal } from "../lib/index.mjs"
@@ -5043,6 +5043,7 @@ test("T-55a（会话视角）: 默认全部目标跨目标+未归属全部可见
     assert.ok(txtB.includes("B 当前后续目标"), "卡片必须取与防漂移 host-B 配对的台账目标 g-5（即使 g-6 全局更新更晚）")
     assert.ok(!txtB.includes("A 当前目标（全局最新）"), "卡片不得被其他会话全局更新的 g-6 抢占")
     assert.ok(txtB.includes("与防漂移状态区对齐") && txtB.includes("g-5"), "默认视图说明卡片与防漂移对齐：" + txtB.slice(0, 900))
+    assert.ok(txtB.includes("本会话的目标以「本会话」徽标标注"), "t-56：全部目标视图说明必须标注本会话目标：" + txtB.slice(0, 900))
     // 默认卡片 g-5；列表包含 g-4、g-5 与未归属；行内显示所属目标
     const rowsB = collectByClass(rB.tree, "tc-tasks-row")
     const idsB = rowsB.map((x) => x.props["data-task-id"])
@@ -5052,6 +5053,12 @@ test("T-55a（会话视角）: 默认全部目标跨目标+未归属全部可见
     assert.equal(treeText(collectByClass(rowById(rB.tree, "t-482"), "tc-tasks-goal")[0]).join(""), "g-4", "行内目标徽标 g-4")
     assert.equal(treeText(collectByClass(rowById(rB.tree, "t-487"), "tc-tasks-goal")[0]).join(""), "g-5", "行内目标徽标 g-5")
     assert.equal(treeText(collectByClass(rowById(rB.tree, "t-900"), "tc-tasks-goal")[0]).join(""), "未归属", "行内目标徽标 未归属")
+    // t-56：全部目标视图下标注目标归属——本会话目标（g-4/g-5）带「本会话」徽标；未归属任务不带归属徽标
+    const ownBadge = (row) => collectByClass(row, "tc-tasks-goal-own")[0]
+    assert.equal(treeText(ownBadge(rowById(rB.tree, "t-482"))).join(""), "本会话", "g-4 属于会话 B ⇒ 本会话")
+    assert.ok(ownBadge(rowById(rB.tree, "t-482")).props.className.includes("own"), "本会话徽标带 own 样式")
+    assert.equal(treeText(ownBadge(rowById(rB.tree, "t-487"))).join(""), "本会话", "g-5 属于会话 B ⇒ 本会话")
+    assert.equal(ownBadge(rowById(rB.tree, "t-900")), undefined, "未归属任务不标会话归属徽标")
     // 已完成组同样跨目标：筛选完成可见 g-2 下的 t-464
     const doneChipB = collectByClass(rB.tree, "tc-filter-btn").find((b) => treeText(b).join("") === "完成（1）")
     assert.ok(doneChipB, "本会话已完成 chip 计数 1（t-464）")
@@ -5060,6 +5067,7 @@ test("T-55a（会话视角）: 默认全部目标跨目标+未归属全部可见
     const doneRow = rowById(treeBdone, "t-464")
     assert.ok(doneRow, "已完成组跨目标可见旧 g-2 的 t-464")
     assert.equal(treeText(collectByClass(doneRow, "tc-tasks-goal")[0]).join(""), "g-2")
+    assert.equal(treeText(collectByClass(doneRow, "tc-tasks-goal-own")[0]).join(""), "其他会话", "旧 g-2 属旧会话，即使任务 owner 是 B 也标其他会话目标")
     // 底栏只投影本会话目标：B 含 g-5/g-4，不含 A 的 g-6
     assert.ok(txtB.includes("工作台账目标：g-5「B 当前后续目标」进行中；g-4「B 旧目标（全局可靠性）」进行中"), "B 底栏只列本会话进行中目标：" + txtB.slice(-600))
     assert.ok(!txtB.includes("g-6「A 当前目标"), "B 底栏不得混入 A 的 g-6")
@@ -5078,6 +5086,11 @@ test("T-55a（会话视角）: 默认全部目标跨目标+未归属全部可见
     collectByClass(rFocus.tree, "tc-goalpick-btn")[0].props.onClick()
     let mtFocus = rFocus.rerender()
     const pickItem = (tree, title) => collectByClass(tree, "tc-goalitem").find((b) => treeText(collectByClass(b, "tc-goalitem-title")[0] || []).join("") === title)
+    // t-56：目标菜单逐项标注归属（本会话 / 其他会话）
+    const menuOwn = (b) => treeText(collectByClass(b, "tc-goalitem-own")[0] || []).join("")
+    assert.equal(menuOwn(pickItem(mtFocus, "B 当前后续目标")), "本会话", "菜单 g-5 标注本会话")
+    assert.equal(menuOwn(pickItem(mtFocus, "B 旧目标（全局可靠性）")), "本会话", "菜单 g-4 标注本会话（即使宿主已完成）")
+    assert.equal(menuOwn(pickItem(mtFocus, "A 当前目标（全局最新）")), "其他会话", "菜单 g-6 标注其他会话")
     pickItem(mtFocus, "B 当前后续目标").props.onClick()
     const treeFocus = rFocus.rerender()
     assert.deepEqual(collectByClass(treeFocus, "tc-tasks-row").map((x) => x.props["data-task-id"]).sort(), ["t-487", "t-488", "t-489"], "目标聚焦 g-5 只显示 g-5 未完成任务")
@@ -5188,4 +5201,115 @@ test("T-55b（刷新）: 看板请求走 compact + no-store；刷新按钮立即
   } finally { rmSync(ws, { recursive: true, force: true }) }
 })
 
-// ═══════════════ 腿部收口（36 条 = T-1…T-20 整 20 条 + T-4 拆 a/b 多出 1 条 = 21 + v3-1…v3-7 共 7 条 = 28 + T-50 口径回归 1 条 = 29 + T-51a/T-51b 目标桥接 2 条 = 31 + T-52 终态目标过滤 1 条 = 32 + T-53 行编号/在做强调/时间线排序 1 条 = 33 + T-54 未归属可见性 1 条 = 34 + T-55a/T-55b 会话视角/刷新 2 条 = 36；**T-19 未拆**；批 43 的 T-4c/T-4d/T-4e/T-4f 并入 T-4b/T-5，批 44 的 T-9d/T-9e/T-9h/T-9f/T-9g 并入 T-9，均不新增顶层 `test(`） ═══════════════
+// ═══════════════ T-56（t-56 · 宿主目标完成/暂停/恢复自动回写台账目标状态）═══════════════
+
+test("T-56（目标状态回写）: 宿主 update_goal 暂停/恢复/完成自动回写关联台账目标；幂等/失败不阻断/不越权/不改无关目标", async () => {
+  const ws = freshWs()
+  try {
+    // 1) 纯映射 + 同步助手：新增台账状态「已暂停」，只更新已有链接目标，走唯一写门
+    assert.equal(ledgerStatusForHostPhase("active"), "进行中", "active → 进行中")
+    assert.equal(ledgerStatusForHostPhase("paused"), "已暂停", "paused → 已暂停")
+    assert.equal(ledgerStatusForHostPhase("complete"), "已完成", "complete → 已完成")
+    assert.equal(ledgerStatusForHostPhase("archived"), "已归档", "archived → 已归档")
+    assert.equal(ledgerStatusForHostPhase("blocked"), null, "blocked 未定义映射 ⇒ 不写（不猜）")
+    assert.ok(GOAL_STATUSES.includes("已暂停"), "台账 GOAL_STATUSES 包含已暂停")
+    const sid = "sess-t56-helper"
+    const ensured = ensureLedgerGoalForSessionGoal({ ws, sessionId: sid, sessionGoalId: "host-t56-1", title: "宿主状态同步测试" })
+    assert.equal(ensured.ok, true)
+    const gid = ensured.id
+    const otherGoal = ensureLedgerGoalForSessionGoal({ ws, sessionId: sid, sessionGoalId: "host-t56-other", title: "无关目标" })
+    assert.equal(otherGoal.ok, true)
+    let v = readTasksView(ws)
+    const rev0 = v.rev
+    // 暂停：进行中 → 已暂停，写门事件/rev 原子递增
+    let s = syncLedgerGoalStatusForHost({ ws, sessionId: sid, sessionGoalId: "host-t56-1", hostPhase: "paused" })
+    assert.equal(s.ok, true); assert.equal(s.changed, true); assert.equal(s.status, "已暂停"); assert.equal(s.goalId, gid)
+    v = readTasksView(ws)
+    assert.equal(v.goals.find((g) => g.id === gid).status, "已暂停")
+    assert.equal(v.goals.find((g) => g.id === otherGoal.id).status, "进行中", "无关目标不得被改")
+    assert.equal(v.rev, rev0 + 1, "状态变化恰递增一次 rev")
+    const evPaused = v.events.at(-1)
+    assert.equal(evPaused.type, "goal_status_changed")
+    assert.equal(evPaused.goalId, gid); assert.equal(evPaused.statusBefore, "进行中"); assert.equal(evPaused.statusAfter, "已暂停")
+    assert.ok(String(evPaused.note || "").includes("自动同步宿主目标状态：paused"), "事件 note 说明来自宿主 paused：" + evPaused.note)
+    // 幂等：已暂停再 paused ⇒ 零写入（rev 不变、事件不增）
+    const revPaused = v.rev; const evLen = v.events.length
+    s = syncLedgerGoalStatusForHost({ ws, sessionId: sid, sessionGoalId: "host-t56-1", hostPhase: "paused" })
+    assert.equal(s.ok, true); assert.equal(s.changed, false)
+    v = readTasksView(ws)
+    assert.equal(v.rev, revPaused, "同状态重复同步不写盘")
+    assert.equal(v.events.length, evLen, "同状态重复同步不追加事件")
+    // 恢复：已暂停 → 进行中
+    s = syncLedgerGoalStatusForHost({ ws, sessionId: sid, sessionGoalId: "host-t56-1", hostPhase: "active" })
+    assert.equal(s.ok, true); assert.equal(s.changed, true); assert.equal(s.status, "进行中")
+    v = readTasksView(ws); assert.equal(v.goals.find((g) => g.id === gid).status, "进行中")
+    // 完成：进行中 → 已完成，写 doneAt
+    s = syncLedgerGoalStatusForHost({ ws, sessionId: sid, sessionGoalId: "host-t56-1", hostPhase: "complete" })
+    assert.equal(s.ok, true); assert.equal(s.changed, true); assert.equal(s.status, "已完成")
+    v = readTasksView(ws)
+    const doneGoal = v.goals.find((g) => g.id === gid)
+    assert.equal(doneGoal.status, "已完成"); assert.ok(doneGoal.doneAt, "完成同步写 doneAt")
+    // 拒绝/跳过方向：未知 phase、错会话、无链接目标均零写入
+    const revEnd = v.rev
+    s = syncLedgerGoalStatusForHost({ ws, sessionId: sid, sessionGoalId: "host-t56-1", hostPhase: "blocked" })
+    assert.equal(s.ok, true); assert.equal(s.changed, false); assert.equal(s.skipped, true); assert.equal(s.code, "phase-not-mapped")
+    s = syncLedgerGoalStatusForHost({ ws, sessionId: "sess-other", sessionGoalId: "host-t56-1", hostPhase: "paused" })
+    assert.equal(s.ok, true); assert.equal(s.changed, false); assert.equal(s.code, "goal-not-linked", "错会话不得改别人的关联目标")
+    s = syncLedgerGoalStatusForHost({ ws, sessionId: sid, sessionGoalId: "host-no-such", hostPhase: "paused" })
+    assert.equal(s.ok, true); assert.equal(s.changed, false); assert.equal(s.code, "goal-not-linked", "不自动新建目标")
+    assert.equal(readTasksView(ws).rev, revEnd, "所有跳过/拒绝分支零写入")
+
+    // 2) 真实 applyPlugin post-execute 接线：update_goal pause/resume/complete 成功 ⇒ 回写；失败工具不回写
+    const sidHook = "sess-t56-hook"
+    const hookGoal = ensureLedgerGoalForSessionGoal({ ws, sessionId: sidHook, sessionGoalId: "host-live-t56", title: "Hook 同步目标" })
+    assert.equal(hookGoal.ok, true)
+    const hostGoal = { id: "host-live-t56", objective: "Hook 同步目标", phase: "active" }
+    const events = {}
+    const tools = { register() { return () => {}; }, get() { return undefined; }, getAll() { return [] } }
+    const ctx = {
+      on(ev, fn, opts) { (events[ev] ??= []).push({ fn, opts }); return () => {}; },
+      effect(fn) { fn(); return () => {}; },
+      systemPrompt: { section: () => () => {}, context() { return () => {}; } },
+      tools,
+      get(n) { if (n === "tools") return tools; if (n === "goals") return { get: () => hostGoal }; return null; },
+    }
+    applyPlugin(ctx, {})
+    const agent = { session: { id: sidHook, header: { cwd: ws } } }
+    const runPost = async (name, args, result) => {
+      for (const h of events["tools/post-execute"] ?? []) await h.fn({ agent, name, arguments: args }, result, async () => ({ kind: "accept" }))
+    }
+    const linked = () => readTasksView(ws).goals.find((g) => g.sessionGoalId === "host-live-t56")
+    assert.equal(linked().id, hookGoal.id)
+    // pause：不带 goal_id、结果也无 id ⇒ 执行前宿主当前 goal id 兜底；台账状态自动变已暂停
+    await runPost("update_goal", { action: "pause" }, { isError: false, value: {} })
+    assert.equal(linked().status, "已暂停", "真实 update_goal pause 成功后自动回写已暂停")
+    // resume：显式 goal_id
+    await runPost("update_goal", { action: "resume", goal_id: "host-live-t56" }, { isError: false, value: {} })
+    assert.equal(linked().status, "进行中", "真实 update_goal resume 成功后自动回写进行中")
+    // complete：无 goal_id，结果带 id（extractGoalId 二级回落）
+    await runPost("update_goal", { action: "complete" }, { isError: false, value: { goal: { id: "host-live-t56", phase: "complete" } } })
+    assert.equal(linked().status, "已完成", "真实 update_goal complete 成功后自动回写已完成")
+    assert.ok(linked().doneAt, "完成回写写 doneAt")
+    // 失败的 update_goal（isError=true）不触发回写
+    const revBeforeBad = readTasksView(ws).rev
+    await runPost("update_goal", { action: "pause", goal_id: "host-live-t56" }, { isError: true, value: {} })
+    assert.equal(linked().status, "已完成", "失败工具不改台账状态")
+    assert.equal(readTasksView(ws).rev, revBeforeBad, "失败工具零写入")
+    // ledger.mode=off：不自动回写
+    const eventsOff = {}
+    const ctxOff = {
+      on(ev, fn, opts) { (eventsOff[ev] ??= []).push({ fn, opts }); return () => {}; },
+      effect(fn) { fn(); return () => {}; },
+      systemPrompt: { section: () => () => {}, context() { return () => {}; } },
+      tools,
+      get(n) { if (n === "tools") return tools; if (n === "goals") return { get: () => hostGoal }; return null; },
+    }
+    applyPlugin(ctxOff, { ledger: { mode: "off" } })
+    const revBeforeOff = readTasksView(ws).rev
+    for (const h of eventsOff["tools/post-execute"] ?? []) await h.fn({ agent, name: "update_goal", arguments: { action: "pause", goal_id: "host-live-t56" } }, { isError: false, value: {} }, async () => ({ kind: "accept" }))
+    assert.equal(readTasksView(ws).rev, revBeforeOff, "ledger.mode=off 时宿主工具不触发台账写")
+    assert.equal(linked().status, "已完成", "mode=off 不改状态")
+  } finally { rmSync(ws, { recursive: true, force: true }) }
+})
+
+// ═══════════════ 腿部收口（37 条 = T-1…T-20 整 20 条 + T-4 拆 a/b 多出 1 条 = 21 + v3-1…v3-7 共 7 条 = 28 + T-50 口径回归 1 条 = 29 + T-51a/T-51b 目标桥接 2 条 = 31 + T-52 终态目标过滤 1 条 = 32 + T-53 行编号/在做强调/时间线排序 1 条 = 33 + T-54 未归属可见性 1 条 = 34 + T-55a/T-55b 会话视角/刷新 2 条 = 36 + T-56 目标状态回写 1 条 = 37；**T-19 未拆**；批 43 的 T-4c/T-4d/T-4e/T-4f 并入 T-4b/T-5，批 44 的 T-9d/T-9e/T-9h/T-9f/T-9g 并入 T-9，均不新增顶层 `test(`） ═══════════════

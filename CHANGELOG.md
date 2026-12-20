@@ -2,8 +2,30 @@
 
 本插件遵循语义化版本。完整设计文档见 [`docs/`](./docs/)，工程方法论见 [METHODOLOGY.md](./METHODOLOGY.md)。
 
-**【计数行】**：`node --test` **940/940**（**基线 938 + 本批 2**）——本批为看板会话视角/目标对齐/刷新性能订正（t-55）：默认全部目标跨目标+未归属可见；卡片/底栏/注入与本会话防漂移目标对齐；compact 载荷 + no-store + 刷新反馈/序号守卫；全量 `node --test` 940/940 实测 exit 0；Windows 工作树另有既存 CRLF 豁免。
+**【计数行】**：`node --test` **941/941**（**基线 940 + 本批 1**）——本批为全部目标视图本会话目标标注 + 宿主目标状态自动回写（t-56）：菜单/行标注本会话/其他会话；update_goal pause/resume/complete 回写台账为已暂停/进行中/已完成；全量 `node --test` 941/941 实测 exit 0；Windows 工作树另有既存 CRLF 豁免。
 
+## [0.43.50] — 2026-12-20 · 改进：全部目标视图标注本会话目标 + 宿主目标状态自动回写台账（t-56）
+
+> **一句话（人话）**：全部目标视图里的目标菜单和任务行，现在会在 `g-X` 旁标「本会话 / 其他会话」，一眼知道哪个是自己的目标；宿主目标暂停/恢复/完成，台账目标会自动变「已暂停 / 进行中 / 已完成」，不用再靠人猜或手动改。
+
+**用户 2026-12-20 追加要求**
+
+- 全部目标视图下应标注本会话的目标。
+- 宿主目标完成/暂停 → 自动回写台账目标状态可以做（纳入本批）。
+
+**修复**
+
+- **归属标注**：`goalBelongsToSession(g,sid)`（`sessionId` 优先，缺省 `createdBy`）同源判定：目标菜单每个真实目标 `.tc-goalitem-own` 标「本会话（own 强调）/其他会话（弱色）」；全部目标视图任务行在 `.tc-tasks-goal` 后加 `.tc-tasks-goal-own`（本会话/其他会话；未归属任务不标；单目标/未归属聚焦不显示）；卡片 caption 追加「本会话的目标以『本会话』徽标标注」。
+- **台账状态新增「已暂停」**：`GOAL_STATUSES = ["进行中","已暂停","已完成","已归档"]`；客户端目标分组顺序 进行中/已暂停/已完成/已归档（已暂停组默认展开）；GoalForm 下拉加已暂停；活跃判定/进行中投影仍只看「进行中」，host 配对的 paused 目标仍可卡片显示已暂停状态。
+- **宿主 → 台账单向自动回写**：`lib/tasks.mjs` 新增 `ledgerStatusForHostPhase`（active/running/in_progress→进行中；paused/pause→已暂停；complete/completed→已完成；archived/archive→已归档；其余包括 blocked→null 不写）与 `syncLedgerGoalStatusForHost`：只找同会话 `sessionGoalId` 配对的**已有**台账目标；无映射/无链接/同状态⇒零写（rev 不变、不追加事件）；状态变化经 `applyGoalUpdate` 唯一写门（`goal_status_changed` + note `自动同步宿主目标状态：<phase>` + rev+1 + doneAt），rev 冲突最多重试一次。
+- **update_goal 接线**：`lib/index.mjs` 的 `tools/post-execute` 在成功结果（非 `isError`）上监听 `update_goal` 的 `pause|resume|complete`；goal id 取 `arguments.goal_id → extractGoalId(result) → 执行前 hostGoalRawOf 当前 goal id`；`ledger.mode=off`/无 ws 时跳过；同步失败只 warn 不阻断宿主工具、不改宿主决定；不回写宿主 goal 服务、不新建台账目标。
+- **未做边界**：blocked/edit 不同步（语义未定义，后续可单独定）；本批上线前已暂停/完成且之后没有新 update_goal 的历史旧目标（如当前 threat-intel 的 g-2/g-4）缺少宿主事件，不会自动回写，需对应宿主再次触发状态变化或人工调整；本补丁不修改任何其他工作区台账。
+
+**测试与验证**
+
+- `test/tasks.test.mjs` 新增顶层 **T-56**（tasks 36→37）：纯映射 active/paused/complete/archived/blocked=null；GOAL_STATUSES 含已暂停；同步助手 pause 改已暂停（rev+1、goal_status_changed、note 含 paused）、重复 pause 零写、resume 回进行中、complete 改已完成+doneAt；blocked/错会话/无链接零写且不改无关目标；真实 `applyPlugin` post-execute：pause 不带 goal_id 走 beforeGoalId 兜底、resume 显式 id、complete 结果 id 均回写；`isError:true` 与 `ledger.mode=off` 零写不抛。
+- T-55a 扩展归属断言：t-482(g-4)/t-487(g-5) 徽标本会话+own 类；t-900 未归属无徽标；已完成 t-464（g-2 属旧会话）标其他会话；菜单 g-5/g-4 本会话、g-6 其他会话；caption 含本会话徽标说明。
+- 全量 `npm test` **941/941**、文档三闸 **41/41**（实测）；需求/设计 v3 追加 §十/§14。真机需重启 DSH 加载 0.43.51 后复验。
 ## [0.43.50] — 2026-12-20 · 改进：会话视角默认「全部目标」、防漂移目标对齐与看板刷新/载荷性能（t-55）
 
 > **一句话（人话）**：看板默认不再只盯一个目标（而且可能还是别的会话的目标）——打开就是你本会话名下跨所有目标 + 未归属的全部任务；卡片、底栏、注入都对齐防漂移里的当前会话目标；同时侧栏载荷从 10.2MB 压到 1.22MB，刷新按钮会立刻重新请求、显示「刷新中…」并防止旧慢响应盖住新数据。
