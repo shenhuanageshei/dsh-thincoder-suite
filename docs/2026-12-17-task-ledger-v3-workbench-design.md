@@ -4,7 +4,7 @@
 count-marks: 项|处|条|档|值|步|腿
 -->
 
-> **状态**：2026-12-17 需求口径与交互预览已获用户确认；本档已按 advisor 设计评审 #1–#11 修订（v3.1）并通过复评 PASS（#12 状态图已按迁移表订正）。**实施状态**：产品 v3（落盘 schema v2）代码与静态/stub 测试已落地；首轮交付分歧审计 D-01…D-12 修复后本机验收命令全绿（精确计数见修复轮交付报告），真机验收 t-48 于 2026-12-17 在用户重启 DSH 后通过：原生右栏单入口可见、八档筛选计数与点选后行数一致、手动建/改目标/分配/进度/备注/暂停继续往返、复制 Markdown 与导出 .md、重启后旧账本字段/事件/进度保留（详见台账 t-48 凭据）；better-sidebar 同装分支仍由 stub 矩阵覆盖。D7 的 manifest inject 前置核实结论见 §2 D7（未改 package.json inject，纯运行时探测）。2026-12-17 用户反馈补充：筛选 chips 显示计数（见 §6.2/§7）。2026-12-17 下游反馈订正（t-50，0.43.45）：统一在办/在做口径并补状态明细（见 §10）。2026-12-19 用户真机反馈订正（t-53，0.43.48）：任务行常显编号、在做实心徽标+左侧强调条、侧栏列表按最近活动时间倒序（见 §11）。2026-12-20 用户反馈订正（t-54，0.43.49）：目标菜单显示各目标/未归属任务数；空目标但存在未归属任务时给可点击提示（见 §12）。
+> **状态**：2026-12-17 需求口径与交互预览已获用户确认；本档已按 advisor 设计评审 #1–#11 修订（v3.1）并通过复评 PASS（#12 状态图已按迁移表订正）。**实施状态**：产品 v3（落盘 schema v2）代码与静态/stub 测试已落地；首轮交付分歧审计 D-01…D-12 修复后本机验收命令全绿（精确计数见修复轮交付报告），真机验收 t-48 于 2026-12-17 在用户重启 DSH 后通过：原生右栏单入口可见、八档筛选计数与点选后行数一致、手动建/改目标/分配/进度/备注/暂停继续往返、复制 Markdown 与导出 .md、重启后旧账本字段/事件/进度保留（详见台账 t-48 凭据）；better-sidebar 同装分支仍由 stub 矩阵覆盖。D7 的 manifest inject 前置核实结论见 §2 D7（未改 package.json inject，纯运行时探测）。2026-12-17 用户反馈补充：筛选 chips 显示计数（见 §6.2/§7）。2026-12-17 下游反馈订正（t-50，0.43.45）：统一在办/在做口径并补状态明细（见 §10）。2026-12-19 用户真机反馈订正（t-53，0.43.48）：任务行常显编号、在做实心徽标+左侧强调条、侧栏列表按最近活动时间倒序（见 §11）。2026-12-20 用户反馈订正（t-54，0.43.49）：目标菜单显示各目标/未归属任务数；空目标但存在未归属任务时给可点击提示（见 §12）。2026-12-20 用户反馈订正（t-55，0.43.50）：默认全部目标会话视角、卡片/底栏/注入对齐当前会话目标、compact 载荷与刷新修复（见 §13）。
 > **需求**：[2026-12-17-task-ledger-v3-workbench-requirements.md](2026-12-17-task-ledger-v3-workbench-requirements.md)
 > **基线**：v2.1 / 0.43.43（提交 f1b2d9d）；本档只改工作台账视角及必要的数据/工具/侧栏面，不重做注入接线、提醒与 dsh-lore。
 
@@ -636,6 +636,108 @@ const showUnassignedHint = selected !== UNASSIGNED_GOAL && scoped.length === 0 &
 - `lib/client.js`：TasksPanel 目标菜单计数、空态提示与按钮、相关 CSS。
 - `test/tasks.test.mjs`：T-54；T-50 系列 chip 测试的菜单项匹配从整项文本改为 `.tc-goalitem-title`。
 - `docs/2026-12-17-task-ledger-v3-workbench-{requirements,design}.md` 追加 §八/§12；`README.md`/`CHANGELOG.md`/`docs/test-lifecycle.md`/`docs/2026-09-17-scope-alignment-design.md` 随发版更新。
+
+## §13 后续订正（2026-12-20，t-55 / 0.43.50）：会话视角默认视图、目标对齐与载荷/刷新性能
+
+### 13.1 背景、实测与根因
+
+- 用户 2026-12-20 反馈（附并行会话台账）：目标与防漂移状态区对不上；待办要么看不到要么只能看未归属；刷新按钮基本无效、加载极慢，只能关掉侧栏重开。
+- 对 `D:/workspace/threat-intel/.thincoder/tasks.json`（`rev=2821`）只读实测：6 个目标（g-1 已完成、g-2 进行中但 8 条任务全完成且宿主目标已暂停、g-3 已归档、g-4 进行中 7 完成+3 待办但宿主目标已完成、g-5/g-6 分别为会话 B/A 的当前目标）、450 条未归属。会话 B（`session-a10ceb09…`）15 条分布在 g-4(10)、g-5(3)、未归属(2 完成)，6 条未完成全在 g-4/g-5；会话 A（`session-ac8e3f05…`）15 条在 g-2(8 完成)、g-6(7 未完成)。
+- **根因 A（默认目标错位）**：`lib/client.js` 的 `defaultGoalId(data)` 取工作区全局最近更新的进行中目标。g-6 全局更新最晚但属于会话 A；会话 B 默认被带到 g-6，本会话 scope 下 0 条 → 看不到 g-4/g-5 的 6 条待办；切待接手仍按 g-6 过滤 → 看不到其他会话任务。
+- **根因 B（投影不按会话）**：`renderLedgerGoalsLine(view)` 与客户端 `ledgerGoalBrief(goals)` 按全局 updatedAt 取前 2 个进行中目标；会话 B 的防漂移宿主目标是 g-5，但底栏/注入先出现 g-6，卡片默认也是全局目标，和防漂移区对不上。
+- **根因 C（刷新慢/无效）**：`buildTasksBoardPayload` 为兼容旧版同时返回 `ledger`（4.39MB）+ `views`（4.57MB）+ `sections`（75KB）+ `tasks`（1.15MB）等，实测 490 条任务整份 JSON **10,218,028 字节**，每次刷新/15s 轮询都传；GET 无 `cache:"no-store"`；`load` 无请求序号（慢响应可覆盖新响应）、刷新按钮无忙碌反馈、`refreshing` 不可见；用户感知为点刷新没用。
+
+### 目标与非目标
+
+- **目标**：默认「全部目标」会话视角；目标聚焦仍可选；卡片与防漂移宿主目标配对；底栏/注入只投影本会话目标；compact 载荷 + no-store + 刷新反馈 + 序号守卫。
+- **非目标**：不改其他工作区台账、不写 goalId、不同步宿主目标状态到台账 goal.status（g-2/g-4 仍为进行中，作为已知边界）；不改写门/schema/服务端 compareTasks；旧调用方完整载荷保留。
+
+### D15 · 默认视图 = 全部目标（跨目标 + 未归属），目标筛选降级为可选聚焦
+
+- `selectedGoalId` 初值/非法值 → `ALL_GOALS ("__all_goals__")`；菜单首项「全部目标」显示当前 scope 总数；`scoped` 在全部目标下只按 `taskInScope` 过滤。
+- 全部目标视图下每行加 `.tc-tasks-goal` 徽标（`g-X` / `未归属`）；单目标聚焦时省略。
+- 为什么：旧版整块看板能直接看到本会话名下所有任务；目标应是组织/筛选维度，不应成为默认视野的墙。会话 B 默认即见 g-4 3 待办 + g-5 2 在做 1 待办 + 未归属；待接手/全部 scope 同样跨目标。
+- 否决：① 仅把 defaultGoalId 改为按会话选最新目标——仍只看到一个目标（B 只看到 g-5 3 条，漏 g-4 3 条）；② 把未归属/其他目标混入每个目标进度——污染目标统计；③ 保持目标强制筛选，只在空态提示——多目标时永远靠人猜；④ 改服务端默认目标/删除旧目标——破坏兼容与历史。
+
+### D16 · 卡片主目标与防漂移宿主目标配对；底栏/注入只投影自己的目标
+
+- 服务端 `goalRows` 暴露只读 `sessionGoalId`/`sessionId`（来自 t-51 关联元数据；旧目标可空）。
+- `primarySessionGoal(data, sid)`：先找 `data.drift.goal.id === goal.sessionGoalId` 且 `goal.sessionId` 为空或等于 sid 的台账目标（`via:"host"`）；无则取 `goalBelongsToSession(g,sid)` 的进行中目标按 updatedAt 最新（`via:"own"`）；再退无会话默认。全部目标视图的 GoalCard 显示该主目标并带 `goal-card-caption` 说明「全部目标视图…卡片显示与防漂移状态区对齐的当前会话执行目标（g-X）」。
+- `goalBelongsToSession(g,sid)`：`g.sessionId ? g.sessionId===sid : g.createdBy===sid`（优先关联会话，回退创建者）。
+- 服务端 `renderLedgerGoalsLine(view,{sessionId})` 与客户端 `ledgerGoalBrief(goals,sid)` 同规则过滤进行中目标；`index.mjs` 注入传 sid，`DriftBlock` 传 sessionId。未传 sid 的旧调用保持全量。
+- 否决：① 直接按 updatedAt 全局排名——正是 B 被 A 的 g-6 抢占的原因；② 改宿主 goal 服务或删除兄弟会话目标——越权；③ 自动把宿主暂停/完成写回台账状态——涉及多会话共享目标/待办保留，另案评估。
+
+### D17 · compact 载荷与刷新可靠性
+
+- 服务端 `buildTasksBoardPayload({..., compact:true})`：在旧 `ledger/views/sections` 构建前提前返回 `{...base, scopes, defaultScope}`；`scopes` 只按 `tasksInScope(view.tasks,key,sid).length` 轻算。旧调用不传 compact 保持原样。
+- 路由：`GET /tasks?compact=1` → compact；`POST /tasks/claim` 与 `POST /tasks/action` 的 body `compact:true` → 响应 compact（`buildTaskClaimResult`/`buildTaskActionRoute` 透传）。实测 threat-intel rev2821：完整 **10,218,028 B / 构建 108–128ms** → compact **1,217,157 B / 构建 24–26ms**（体积 11.9%，约 1/8.4）；含 tasks 490、goals 6、scopes。
+- 客户端 `fetchTasks` → `/tasks?sessionId=…&compact=1`；`apiCall` GET → `cache:"no-store"`；claim/action body 加 `compact:true`。
+- TasksPanel 刷新：`reqSeqRef = useRef(0)`；`load()` 取 `seq=++reqSeqRef.current` 并 `setRefreshing(true)`，响应仅在 `seq===reqSeqRef.current` 时落地并 `setRefreshing(false)`，旧慢响应/旧失败直接丢弃；按钮 `data-testid="tasks-refresh"` 在 refreshing 时文案「刷新中…」且 `disabled`。首屏/手动刷新/15s 轮询共用 load。
+- 否决：① 删除旧载荷字段——旧渲染/测试/外部消费者兼容破坏；② 只在客户端删减已到达的 10MB——传输/JSON.parse 成本仍在；③ 降低轮询频率掩盖问题——手动刷新仍慢；（可选后续）再对 tasks 行瘦身/服务端缓存/增量修订未在本批做。
+
+### 13.2 数据流与伪代码
+
+```mermaid
+flowchart LR
+  A["客户端 TasksPanel\nsessionId=sid"] --> B["GET /tasks?sessionId=sid&compact=1\ncache:no-store"]
+  B --> C["buildTasksBoardPayload compact\nbase(goals含关联键/tasks/events/drift)+scopes"]
+  C --> D["selected 默认 ALL_GOALS\nscoped = scope 过滤（跨目标+未归属）"]
+  D --> E["卡片主目标 primarySessionGoal:\ndrift.goal.id ↔ goal.sessionGoalId\n→ 本会话 updatedAt 最新 → 默认"]
+  D --> F["列表：未完成按最近活动倒序 + 行内目标徽标\n已完成折叠；待接手/全部同默认跨目标"]
+  C --> G["DriftBlock ledgerGoalBrief(goals,sid)\n→ 只投影本会话目标"]
+  C --> H["注入 renderLedgerGoalsLine(view,{sessionId:sid})\n→ 只投影本会话目标"]
+  B --> I["load: seq=++reqSeq; refreshing=true\n仅最新 seq 落地；过期响应丢弃"]
+```
+
+```js
+// 默认选择
+let selected = selectedGoalId || ALL_GOALS
+if (selected !== ALL_GOALS && selected !== UNASSIGNED_GOAL && !goals.some(g => g.id === selected)) selected = ALL_GOALS
+// 卡片主目标（仅全部目标视图）
+const primaryInfo = selectedIsAll ? primarySessionGoal(data, sessionId) : { goal: null, via: "specific" }
+const cardGoalId = selectedIsAll ? (primaryInfo.goal ? primaryInfo.goal.id : UNASSIGNED_GOAL) : selected
+const scoped = allTasks.filter(t => (selectedIsAll ? true : selected === UNASSIGNED_GOAL ? !t.goalId : t.goalId === selected) && taskInScope(t, activeScope, sessionId))
+
+// 服务端 compact
+if (compact === true) {
+  const scopes = BOARD_SCOPES.map(s => ({ key: s.key, title: s.title, count: tasksInScope(view.tasks, s.key, sid).length }))
+  return { ...base, scopes, defaultScope: sid === null ? "all" : "mine" }
+}
+
+// 会话投影（服务端/客户端同规则）
+const ownGoals = sid ? goals.filter(g => g && (g.sessionId ? g.sessionId === sid : g.createdBy === sid)) : goals
+const active = ownGoals.filter(g => g.status === "进行中") // 再按 updatedAt desc 取前 2
+```
+
+### 13.3 载荷与状态
+
+- `goalRows[]` 新增只读字段 `sessionGoalId: string|null`、`sessionId: string|null`；无持久化 schema 变更、无写盘。
+- compact 载荷字段：保留 `ok/generatedFrom/mode/sessionId/workspace/path/rev/malformed/trace/counts/drift/copyTemplate/docPaths/goals/tasks/events/eventsTotal/eventsTruncated/eventsLimit/scopes/defaultScope`；省略 `ledger/views/sections/emptyState/copyAllDecisions/docs`（新版客户端 TasksPanel 不消费；旧调用不传 compact 完整保留）。
+- 会话 goal 过滤为纯读，不修改任何目标/任务归属；宿主目标暂停/完成与台账状态未同步的边界继续存在（g-2/g-4 仍在目标菜单显示进行中，但不再遮挡默认视图）。
+
+### 13.4 防偏离与测试
+
+- `test/tasks.test.mjs` 新增顶层 **T-55a**（会话视角）：镜像两并行会话夹具；默认全部目标显示本会话 g-4/g-5/未归属与旧 g-2 完成项；卡片按 host-B 配 g-5 而非全局更新的 g-6；底栏/`renderLedgerGoalsLine`/真实 `applyPlugin` 注入只列 own 目标；待接手跨目标显示其他会话；目标聚焦仍只显示该目标；compact 无 ledger/views/sections、体积不到完整一半。
+- 新增 **T-55b**（刷新）：客户端请求 URL compact=1、GET `cache:"no-store"`；刷新立即发请求、进行中按钮显示「刷新中…」且 disabled；模拟轮询响应先返回、旧刷新响应后返回，只应用新 rev、不回退。
+- T-12 默认断言改为先验证「全部目标」再点选目标甲继续既有目标内断言；T-54 改为验证默认全目标可见后从菜单选空目标 g-2 验证未归属提示与一键切换；T-50/T-51/T-52/T-53 保持通过。全量 938 → **940**（tasks 34 → 36）。
+- 负控/变异：默认仍是单目标或只按会话挑一个目标 ⇒ T-55a 默认跨目标 g-4 可见断言红；卡片按全局 updatedAt 或底栏/注入不过滤 ⇒ host-B 配对/不含 g-6 断言红；compact 不生效 ⇒ 体积断言红；GET 无 no-store/无 compact ⇒ T-55b 请求断言红；去掉 seq 守卫 ⇒ 旧 rev 覆盖断言红。
+
+### 13.5 边界
+
+- 无 `drift.goal` 或宿主目标未配对：卡片退本会话最近更新的进行中目标（caption 写 own）；无会话时沿用旧默认；仍无则显示未归属伪目标卡。
+- 旧目标链接缺失（无 sessionId/sessionGoalId）：归属回退 `createdBy`；`renderLedgerGoalsLine`/`ledgerGoalBrief` 同规则；若两者都无且传了 sid，则该目标不投影（不冒认）。
+- 旧台账/旧宿主 `compact` 缺省：完整旧载荷不变；新版客户端与服务端可独立灰度——服务端不认 `compact` 时返回完整载荷，客户端 `tasksOf` 仍可用（只是性能退化）。
+- 多请求并发：手动刷新进行中按钮 disabled；轮询仍可能触发新 seq，旧响应即使成功/失败都丢弃；请求失败且是最新 seq 时才显示错误。
+- 其他工作区数据未被本补丁改写；真实 `threat-intel` 数据只读；本轮未重启 DSH，需刷新/重启加载 0.43.50 后真机复验。
+
+### 13.6 受影响文件
+
+- `lib/client.js`：ALL_GOALS 默认、primarySessionGoal/goalBelongsToSession/goalMatchesHostGoal、会话过滤 ledgerGoalBrief、GoalCard caption、TaskRow 目标徽标、DriftBlock sessionId、compact/no-store、seq/refreshing/刷新按钮、CSS。
+- `lib/tool-tasks.mjs`：goalRows 关联键、compact 早返回、claim/action compact 透传。
+- `lib/tasks.mjs`：renderLedgerGoalsLine session 过滤。
+- `lib/index.mjs`：任务路由 compact、claim compact、注入 sessionId 过滤。
+- `test/tasks.test.mjs`：T-55a/T-55b 新增；T-12/T-54 适配。
+- 文档：本需求/设计 v3 追加 §九/§13；`README.md`/`CHANGELOG.md`/`docs/test-lifecycle.md`/`docs/2026-09-17-scope-alignment-design.md` 随发版。
 
 - `docs/2026-12-17-task-ledger-v3-workbench-{requirements,design}.md` 追加 §七/§11；`README.md`/`CHANGELOG.md`/`docs/test-lifecycle.md`/`docs/2026-09-17-scope-alignment-design.md` 随发版更新。
 

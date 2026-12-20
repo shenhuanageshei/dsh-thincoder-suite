@@ -1764,8 +1764,14 @@ test("T-12（US-6 → v3 FR-4）: tab 注册不抛 + 点击载荷三要素 + 真
         setInterval: (fn) => { chipIntervals.push(fn); return chipIntervals.length }, clearInterval: () => {},
       })
       let treeChips = rChips.rerender()
+      // t-55：默认目标视图 = 全部目标（跨目标+未归属）；先验证默认全目标视图，再切回目标甲继续既有目标内断言。
+      const pickDefault = collectByClass(treeChips, "tc-goalpick-btn")[0]
+      assert.ok(treeText(pickDefault).join("").includes("目标：全部目标"), "t-55：默认目标视图必须是全部目标")
+      assert.ok(treeText(treeChips).join("\n").includes("全部目标视图"), "t-55：默认全部目标视图应有说明")
+      assert.ok(!treeText(pickDefault).join("").includes("目标甲"), "默认不再被单个目标（且非当前会话）占满视图")
+      treeChips = clickGoal(rChips, "目标甲")
       const pickInit = collectByClass(treeChips, "tc-goalpick-btn")[0]
-      assert.ok(treeText(pickInit).join("").includes("目标甲"), "默认选中最近更新的进行中目标甲")
+      assert.ok(treeText(pickInit).join("").includes("目标甲"), "切到目标甲后显示目标甲（目标聚焦仍可用）")
       const activeScopeInit = collectByClass(treeChips, "tc-scope-btn").find((b) => b.props["aria-pressed"] === "true")
       assert.ok(activeScopeInit && treeText(activeScopeInit).join("").startsWith("本会话"), "默认范围 = 本会话")
       // 默认「全部」首渲染：已完成组仍默认折叠（既有行为不变），chip 计数仍含已完成任务
@@ -4924,14 +4930,14 @@ test("T-54（未归属可见性）: 目标菜单每个目标/未归属显示当�
     }, null, 2) + "\n", "utf8")
     const p = buildTasksBoardPayload({ ws, sessionId: "s-1", config: {}, drift: null })
     const r = await renderClientBoard(p, { sessionId: "s-1" })
-    // 默认选中最近更新的进行中目标 g-2（0 条任务）；本会话有 3 条未归属任务（t-10/t-11/t-12），t-13 属他人不在本会话 scope
-    assert.ok(r.defaultText.includes("新目标（空）"), "默认仍按既有规则选中最近更新的进行中目标：" + r.defaultText.slice(0, 500))
-    const hintEls = collectByClass(r.tree, "tc-unassigned-hint")
-    assert.equal(hintEls.length, 1, "空目标 + 当前范围有未归属任务 ⇒ 必须渲染未归属提示")
-    assert.equal(treeText(hintEls[0]).join("").replace(/查看未归属$/, ""), "当前目标在当前范围下暂无任务；另有 3 条未归属任务。", "提示必须写明未归属条数（按当前范围 + 当前筛选）")
-    const hintBtn = findButton(r.tree, "查看未归属")
-    assert.ok(hintBtn, "提示必须带「查看未归属」按钮")
-    assert.equal(collectByClass(r.tree, "tc-tasks-row").length, 0, "选中空目标 g-2 时任务行应为 0")
+    // t-55：默认「全部目标」视图——本会话跨 g-1 与未归属的任务全部可见；卡片主目标仍取本会话最近更新的进行中目标 g-2
+    const defText = r.defaultText
+    assert.ok(defText.includes("目标：全部目标"), "默认目标视图必须是全部目标：\n" + defText.slice(0, 400))
+    assert.ok(defText.includes("全部目标视图"), "默认视图必须说明全部目标/卡片关系：\n" + defText.slice(0, 600))
+    assert.ok(defText.includes("新目标（空）"), "卡片默认显示本会话最近更新的进行中目标 g-2")
+    assert.ok(defText.includes("新登记的未归属任务") && defText.includes("未归属待办") && defText.includes("旧目标下的任务"), "默认全部目标视图必须同时看到 g-1 与未归属任务：\n" + defText.slice(0, 1200))
+    assert.ok(!defText.includes("别人的未归属"), "本会话 scope 仍不含他人未归属 t-13")
+    assert.equal(collectByClass(r.tree, "tc-tasks-row").map((x) => x.props["data-task-id"]).includes("t-10"), true, "未归属 t-10 默认可见")
 
     // 目标菜单：每个目标项 / 未归属右侧显示当前范围任务数
     const itemTitle = (b) => treeText(collectByClass(b, "tc-goalitem-title")[0] || []).join("")
@@ -4945,14 +4951,28 @@ test("T-54（未归属可见性）: 目标菜单每个目标/未归属显示当�
       const g1 = itemByTitle(mt, "旧目标（有任务）")
       const g2 = itemByTitle(mt, "新目标（空）")
       const un = itemByTitle(mt, "未归属")
-      assert.ok(g1 && g2 && un, "菜单必须列出进行中目标与未归属")
-      return { g1: itemCount(g1), g2: itemCount(g2), un: itemCount(un) }
+      const all = itemByTitle(mt, "全部目标")
+      assert.ok(g1 && g2 && un && all, "菜单必须列出全部目标、进行中目标与未归属")
+      return { all: itemCount(all), g1: itemCount(g1), g2: itemCount(g2), un: itemCount(un) }
     }
-    assert.deepEqual(openMenuCounts(r, r.tree), { g1: "1 条", g2: "0 条", un: "3 条" }, "本会话 scope 下：g-1 1 条、g-2 0 条、未归属 3 条（不含他人 t-13）")
-    // 关菜单（再点目标按钮）避免状态影响后续；直接点提示按钮
-    const rFresh = await renderClientBoard(p, { sessionId: "s-1" })
-    findButton(rFresh.tree, "查看未归属").props.onClick()
-    const treeUn = rFresh.rerender()
+    assert.deepEqual(openMenuCounts(r, r.tree), { all: "4 条", g1: "1 条", g2: "0 条", un: "3 条" }, "本会话 scope 下：全部目标 4 条（g-1 的 t-1 + 未归属 t-10/t-11/t-12）、g-1 1 条、g-2 0 条、未归属 3 条（不含他人 t-13）")
+    // 目标聚焦仍可用：从菜单选空目标 g-2 ⇒ 空态提示另有 3 条未归属任务，可一键切到未归属
+    const rMenu = await renderClientBoard(p, { sessionId: "s-1" })
+    collectByClass(rMenu.tree, "tc-goalpick-btn")[0].props.onClick()
+    let treeMenu = rMenu.rerender()
+    const g2Item = itemByTitle(treeMenu, "新目标（空）")
+    assert.ok(g2Item, "菜单必须列出 g-2")
+    g2Item.props.onClick()
+    const treeG2 = rMenu.rerender()
+    const hintEls = collectByClass(treeG2, "tc-unassigned-hint")
+    assert.equal(hintEls.length, 1, "选中空目标 + 当前范围有未归属任务 ⇒ 必须渲染未归属提示")
+    assert.equal(treeText(hintEls[0]).join("").replace(/查看未归属$/, ""), "当前目标在当前范围下暂无任务；另有 3 条未归属任务。", "提示必须写明未归属条数（按当前范围 + 当前筛选）")
+    const hintBtn = findButton(treeG2, "查看未归属")
+    assert.ok(hintBtn, "提示必须带「查看未归属」按钮")
+    assert.equal(collectByClass(treeG2, "tc-tasks-row").length, 0, "选中空目标 g-2 时任务行应为 0")
+    // 直接点 g-2 空态里的提示按钮 ⇒ 一键切到未归属（同一 harness 状态）
+    hintBtn.props.onClick()
+    const treeUn = rMenu.rerender()
     const txtUn = treeText(treeUn).join("\n")
     assert.ok(txtUn.includes("未归属待办") && txtUn.includes("新登记的未归属任务"), "点提示后必须切换到未归属并看到新登记任务：\n" + txtUn.slice(0, 900))
     assert.ok(!txtUn.includes("当前目标在当前范围下暂无任务"), "切到未归属后提示应消失")
@@ -4963,18 +4983,209 @@ test("T-54（未归属可见性）: 目标菜单每个目标/未归属显示当�
     assert.ok(allScopeBtn, "必须存在全部 scope 按钮")
     allScopeBtn.props.onClick()
     for (let i = 0; i < 8; i++) await Promise.resolve()
-    const treeAll = rFresh.rerender()
-    assert.deepEqual(openMenuCounts(rFresh, treeAll), { g1: "1 条", g2: "0 条", un: "4 条" }, "scope=全部 时未归属含他人 t-13 → 4 条；计数随范围更新")
+    const treeAll = rMenu.rerender()
+    assert.deepEqual(openMenuCounts(rMenu, treeAll), { all: "5 条", g1: "1 条", g2: "0 条", un: "4 条" }, "scope=全部 时全部目标 5 条、未归属含他人 t-13 → 4 条；计数随范围更新")
     // 带任务的目标不显示未归属提示（g-1 有 1 条）：从菜单点 g-1
-    const mt = rFresh.rerender()
+    const mt = rMenu.rerender()
     const g1Item = itemByTitle(mt, "旧目标（有任务）")
     assert.ok(g1Item, "菜单中应有旧目标（菜单已由 openMenuCounts 打开）")
     g1Item.props.onClick()
-    const treeG1 = rFresh.rerender()
+    const treeG1 = rMenu.rerender()
     const txtG1 = treeText(treeG1).join("\n")
     assert.ok(txtG1.includes("旧目标下的任务"), "切到 g-1 后应看到其任务")
     assert.equal(collectByClass(treeG1, "tc-unassigned-hint").length, 0, "目标自身有任务时不显示未归属提示")
   } finally { rmSync(ws, { recursive: true, force: true }) }
 })
 
-// ═══════════════ 腿部收口（34 条 = T-1…T-20 整 20 条 + T-4 拆 a/b 多出 1 条 = 21 + v3-1…v3-7 共 7 条 = 28 + T-50 口径回归 1 条 = 29 + T-51a/T-51b 目标桥接 2 条 = 31 + T-52 终态目标过滤 1 条 = 32 + T-53 行编号/在做强调/时间线排序 1 条 = 33 + T-54 未归属可见性 1 条 = 34；**T-19 未拆**；批 43 的 T-4c/T-4d/T-4e/T-4f 并入 T-4b/T-5，批 44 的 T-9d/T-9e/T-9h/T-9f/T-9g 并入 T-9，均不新增顶层 `test(`） ═══════════════
+// ═══════════════ T-55（t-55 · 默认全部目标会话视角 + 防漂移对齐 + 精简载荷/刷新）═══════════════
+
+test("T-55a（会话视角）: 默认全部目标跨目标+未归属全部可见；卡片/底栏/注入与本会话防漂移目标对齐；compact 载荷去掉重复旧面", async () => {
+  const ws = freshWs()
+  const prevHome = process.env.DSH_HOME
+  try {
+    const sA = "session-aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"
+    const sB = "session-bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb"
+    const goal = (id, title, sid, hostId, updatedAt) => ({
+      id, title, description: "", status: "进行中", source: "agent", createdBy: sid,
+      sessionGoalId: hostId, sessionId: sid, createdAt: updatedAt, updatedAt,
+    })
+    mkdirSync(join(ws, ".thincoder"), { recursive: true })
+    writeFileSync(join(ws, ".thincoder", "tasks.json"), JSON.stringify({
+      version: 2, rev: 55,
+      goals: [
+        goal("g-4", "B 旧目标（全局可靠性）", sB, "host-old-B", "2026-12-19T18:20:50.570Z"),
+        goal("g-5", "B 当前后续目标", sB, "host-B", "2026-12-20T15:10:51.863Z"),
+        goal("g-6", "A 当前目标（全局最新）", sA, "host-A", "2026-12-20T15:16:15.566Z"),
+        goal("g-2", "旧会话遗留目标", "session-old", "host-old", "2026-12-19T17:05:13.128Z"),
+      ],
+      tasks: [
+        task("t-482", { title: "B-g4待办1", goalId: "g-4", status: "待办", owner: sB, createdBy: sB, priority: 3, updatedAt: "2026-12-20T14:00:00.000Z" }),
+        task("t-483", { title: "B-g4待办2", goalId: "g-4", status: "待办", owner: sB, createdBy: sB, priority: 2, updatedAt: "2026-12-20T14:01:00.000Z" }),
+        task("t-487", { title: "B-g5在做", goalId: "g-5", status: "在做", owner: sB, createdBy: sB, priority: 10, updatedAt: "2026-12-20T15:20:00.000Z" }),
+        task("t-488", { title: "B-g5在做2", goalId: "g-5", status: "在做", owner: sB, createdBy: sB, priority: 9, updatedAt: "2026-12-20T15:19:00.000Z" }),
+        task("t-489", { title: "B-g5待办", goalId: "g-5", status: "待办", owner: sB, createdBy: sB, priority: 8, updatedAt: "2026-12-20T15:18:00.000Z" }),
+        task("t-900", { title: "B-未归属在做", goalId: null, status: "在做", owner: sB, createdBy: sB, updatedAt: "2026-12-20T15:18:30.000Z" }),
+        task("t-464", { title: "B-g2已完成", goalId: "g-2", status: "完成", owner: sB, createdBy: sB, updatedAt: "2026-12-19T20:00:00.000Z", doneAt: "2026-12-19T20:00:00.000Z", evidence: "ok" }),
+        task("t-470", { title: "A-g6待办", goalId: "g-6", status: "待办", owner: sA, createdBy: sA, priority: 60, updatedAt: "2026-12-20T15:17:00.000Z" }),
+        task("t-486", { title: "A-g6在做", goalId: "g-6", status: "在做", owner: sA, createdBy: sA, priority: 70, updatedAt: "2026-12-20T15:18:00.000Z" }),
+        task("t-901", { title: "他人-未归属待办", goalId: null, status: "待办", owner: "s-other", createdBy: "s-other", updatedAt: "2026-12-20T15:01:00.000Z" }),
+      ],
+      events: [],
+    }, null, 2) + "\n", "utf8")
+    const driftB = { goal: { id: "host-B", objective: "B 会话执行目标" }, criteria: null, debts: [], pushback: 0 }
+    const driftA = { goal: { id: "host-A", objective: "A 会话执行目标" }, criteria: null, debts: [], pushback: 0 }
+    const pB = buildTasksBoardPayload({ ws, sessionId: sB, config: {}, drift: driftB, compact: true })
+    assert.equal(pB.goals.find((g) => g.id === "g-5").sessionGoalId, "host-B", "goalRows 必须暴露 sessionGoalId 供客户端对齐")
+    assert.equal(pB.goals.find((g) => g.id === "g-5").sessionId, sB, "goalRows 必须暴露 sessionId 供客户端归属过滤")
+    const rB = await renderClientBoard(pB, { sessionId: sB })
+    const txtB = rB.defaultText
+    assert.ok(txtB.includes("目标：全部目标"), "默认目标视图：全部目标")
+    assert.ok(txtB.includes("B 当前后续目标"), "卡片必须取与防漂移 host-B 配对的台账目标 g-5（即使 g-6 全局更新更晚）")
+    assert.ok(!txtB.includes("A 当前目标（全局最新）"), "卡片不得被其他会话全局更新的 g-6 抢占")
+    assert.ok(txtB.includes("与防漂移状态区对齐") && txtB.includes("g-5"), "默认视图说明卡片与防漂移对齐：" + txtB.slice(0, 900))
+    // 默认卡片 g-5；列表包含 g-4、g-5 与未归属；行内显示所属目标
+    const rowsB = collectByClass(rB.tree, "tc-tasks-row")
+    const idsB = rowsB.map((x) => x.props["data-task-id"])
+    for (const id of ["t-487", "t-488", "t-489", "t-482", "t-483", "t-900"]) assert.ok(idsB.includes(id), "默认全部目标视图必须显示本会话跨目标/未归属任务 " + id + "：" + JSON.stringify(idsB))
+    assert.ok(!idsB.includes("t-470") && !idsB.includes("t-486") && !idsB.includes("t-901"), "本会话 scope 不混入其他会话未完成项")
+    assert.ok(txtB.includes("在办 6（待办 3·已接手 0·在做 3）"), "在办明细跨目标+未归属累计：" + txtB.slice(0, 1200))
+    assert.equal(treeText(collectByClass(rowById(rB.tree, "t-482"), "tc-tasks-goal")[0]).join(""), "g-4", "行内目标徽标 g-4")
+    assert.equal(treeText(collectByClass(rowById(rB.tree, "t-487"), "tc-tasks-goal")[0]).join(""), "g-5", "行内目标徽标 g-5")
+    assert.equal(treeText(collectByClass(rowById(rB.tree, "t-900"), "tc-tasks-goal")[0]).join(""), "未归属", "行内目标徽标 未归属")
+    // 已完成组同样跨目标：筛选完成可见 g-2 下的 t-464
+    const doneChipB = collectByClass(rB.tree, "tc-filter-btn").find((b) => treeText(b).join("") === "完成（1）")
+    assert.ok(doneChipB, "本会话已完成 chip 计数 1（t-464）")
+    doneChipB.props.onClick()
+    const treeBdone = rB.rerender()
+    const doneRow = rowById(treeBdone, "t-464")
+    assert.ok(doneRow, "已完成组跨目标可见旧 g-2 的 t-464")
+    assert.equal(treeText(collectByClass(doneRow, "tc-tasks-goal")[0]).join(""), "g-2")
+    // 底栏只投影本会话目标：B 含 g-5/g-4，不含 A 的 g-6
+    assert.ok(txtB.includes("工作台账目标：g-5「B 当前后续目标」进行中；g-4「B 旧目标（全局可靠性）」进行中"), "B 底栏只列本会话进行中目标：" + txtB.slice(-600))
+    assert.ok(!txtB.includes("g-6「A 当前目标"), "B 底栏不得混入 A 的 g-6")
+
+    // 待接手 scope：不切目标，也能看到其他会话跨目标/未归属未完成项
+    const rClaim = await renderClientBoard(pB, { sessionId: sB })
+    const claimBtnScope = collectByClass(rClaim.tree, "tc-scope-btn").find((b) => treeText(b).join("").startsWith("待接手"))
+    assert.ok(claimBtnScope, "存在待接手 scope")
+    claimBtnScope.props.onClick()
+    for (let i = 0; i < 8; i++) await Promise.resolve()
+    const treeClaim = rClaim.rerender()
+    const txtClaim = treeText(treeClaim).join("\n")
+    assert.ok(txtClaim.includes("A-g6在做") && txtClaim.includes("A-g6待办") && txtClaim.includes("他人-未归属待办"), "待接手视图无需切目标即可看到其他会话跨目标+未归属未完成项：\n" + txtClaim.slice(0, 1400))
+    // 目标聚焦仍可用：选 g-5 只显示 g-5 三件
+    const rFocus = await renderClientBoard(pB, { sessionId: sB })
+    collectByClass(rFocus.tree, "tc-goalpick-btn")[0].props.onClick()
+    let mtFocus = rFocus.rerender()
+    const pickItem = (tree, title) => collectByClass(tree, "tc-goalitem").find((b) => treeText(collectByClass(b, "tc-goalitem-title")[0] || []).join("") === title)
+    pickItem(mtFocus, "B 当前后续目标").props.onClick()
+    const treeFocus = rFocus.rerender()
+    assert.deepEqual(collectByClass(treeFocus, "tc-tasks-row").map((x) => x.props["data-task-id"]).sort(), ["t-487", "t-488", "t-489"], "目标聚焦 g-5 只显示 g-5 未完成任务")
+    assert.ok(!treeText(treeFocus).join("\n").includes("全部目标视图"), "目标聚焦时不显示全部目标说明")
+    const fRows = collectByClass(treeFocus, "tc-tasks-row")
+    assert.equal(collectByClass(fRows[0], "tc-tasks-goal").length, 0, "单目标聚焦时行内省略冗余目标徽标")
+
+    // 会话 A：卡片取 host-A 配对 g-6；底栏只列 A 的 g-6；不混入 B 的 g-5/g-4
+    const pA = buildTasksBoardPayload({ ws, sessionId: sA, config: {}, drift: driftA, compact: true })
+    const rA = await renderClientBoard(pA, { sessionId: sA })
+    assert.ok(rA.defaultText.includes("A 当前目标（全局最新）"), "A 卡片取 g-6")
+    assert.ok(!rA.defaultText.includes("B 当前后续目标」进行中") || rA.defaultText.includes("卡片显示与防漂移状态区对齐的当前会话执行目标（g-6）"), "A 卡片为 g-6")
+    assert.ok(rA.defaultText.includes("工作台账目标：g-6「A 当前目标（全局最新）」进行中"), "A 底栏只列 own g-6：" + rA.defaultText.slice(-500))
+    assert.ok(!rA.defaultText.includes("g-5「B 当前后续目标」进行中") && !rA.defaultText.includes("g-4「B 旧目标"), "A 底栏不混入 B 目标")
+
+    // 服务端注入投影：同 view 按 sessionId 过滤（B 只投 g-5/g-4；A 只投 g-6）
+    const view = readTasksView(ws)
+    const lineB = renderLedgerGoalsLine(view, { sessionId: sB })
+    assert.ok(lineB.includes("g-5「B 当前后续目标」进行中") && lineB.includes("g-4「B 旧目标（全局可靠性）」进行中"), "B 注入投影只列本会话进行中目标：" + lineB)
+    assert.ok(!lineB.includes("g-6"), "B 注入投影不得含 A 的 g-6")
+    const lineA = renderLedgerGoalsLine(view, { sessionId: sA })
+    assert.ok(lineA.includes("g-6「A 当前目标（全局最新）」进行中") && !lineA.includes("g-5") && !lineA.includes("g-4"), "A 注入投影只列 own g-6：" + lineA)
+    // 真实 applyPlugin context 注入走同一过滤（B 会话）
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    process.env.DSH_HOME = ws
+    const captured = []
+    const tools = { register() { return () => {} }, get() { return undefined; }, getAll() { return [] } }
+    const ctx = {
+      on() { return () => {} }, effect(fn) { fn(); return () => {} },
+      systemPrompt: { section: () => () => {}, context(o) { captured.push(o); return () => {} } }, tools,
+      get(n) { return n === "tools" ? tools : n === "goals" ? { get: () => ({ id: "host-B", objective: "B 会话执行目标" }) } : n === "agents" ? { get: (id) => (id === sB ? { session: { id: sB, header: { cwd: ws } } } : null) } : null },
+    }
+    applyPlugin(ctx, {})
+    const injected = captured[0].text({ agent: { session: { id: sB, header: { cwd: ws } } } })
+    assert.ok(injected.includes("工作台账目标：g-5「B 当前后续目标」进行中") && !injected.includes("g-6「A 当前目标"), "真实注入只投影 B 自己的台账目标：" + injected.slice(0, 1000))
+
+    // compact 载荷：保留新版所需字段，去掉 ledger/views/sections 重复旧面；旧调用默认仍完整
+    const full = buildTasksBoardPayload({ ws, sessionId: sA, config: {}, drift: null })
+    const lean = buildTasksBoardPayload({ ws, sessionId: sA, config: {}, drift: null, compact: true })
+    assert.equal(lean.ledger, undefined, "compact 不含旧 ledger 大对象")
+    assert.equal(lean.views, undefined, "compact 不含旧 views 三份重复行")
+    assert.equal(lean.sections, undefined, "compact 不含旧 sections")
+    assert.deepEqual(lean.scopes, full.scopes, "compact scopes 计数与完整载荷一致")
+    assert.equal(lean.defaultScope, full.defaultScope)
+    assert.deepEqual(lean.tasks.map((t) => t.id), full.tasks.map((t) => t.id), "compact tasks 同序同量")
+    assert.ok(lean.goals.length === full.goals.length && lean.goals.every((g) => "sessionGoalId" in g && "sessionId" in g), "compact goals 含关联键字段")
+    assert.ok(JSON.stringify(lean).length * 2 < JSON.stringify(full).length, "compact 体积必须显著小于完整旧载荷（实测 lean=" + JSON.stringify(lean).length + " full=" + JSON.stringify(full).length + "）")
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = prevHome
+    rmSync(ws, { recursive: true, force: true })
+  }
+})
+
+test("T-55b（刷新）: 看板请求走 compact + no-store；刷新按钮立即发起新请求、显示刷新中并应用最新 rev；过期慢响应不覆盖新响应", async () => {
+  const ws = freshWs()
+  try {
+    seedLedger(ws, [task("t-1", { status: "待办", owner: "s-1", createdBy: "s-1", title: "刷新测试任务" })], 0)
+    const baseP = buildTasksBoardPayload({ ws, sessionId: "s-1", config: {}, drift: null, compact: true })
+    const calls = []
+    // 各请求捕获自己的 seq，用于返回对应 rev 并模拟乱序返回
+    const makeResp = (seq) => Promise.resolve({ status: 200, json: () => Promise.resolve({ ...baseP, rev: 100 + seq }) })
+    const fetchQueue = []
+    const fetchImpl2 = (url, init) => {
+      const seq = calls.length + 1
+      calls.push({ url: String(url), init: init || {} })
+      let resolve
+      const p = new Promise((res) => { resolve = res })
+      fetchQueue.push({ resolve, seq })
+      return p.then(() => makeResp(seq))
+    }
+    let pollFn = null
+    const r = await renderClientBoard(baseP, { sessionId: "s-1", fetchImpl: fetchImpl2, setInterval: (fn) => { pollFn = fn; return 1; }, clearInterval: () => {} })
+    for (let i = 0; i < 30; i++) await Promise.resolve()
+    assert.equal(calls.length, 1, "挂载时发起一次 /tasks 请求")
+    assert.equal(calls[0].url, "/thincoder-suite/api/tasks?sessionId=s-1&compact=1", "GET /tasks 必须带 compact=1：" + calls[0].url)
+    assert.equal(calls[0].init.method, "GET")
+    assert.equal(calls[0].init.cache, "no-store", "GET 必须显式 no-store 绕过 HTTP 缓存")
+    fetchQueue.shift().resolve()
+    for (let i = 0; i < 30; i++) await Promise.resolve()
+    let tree = r.rerender()
+    assert.ok(treeText(tree).join("\n").includes("rev 101"), "首屏加载 rev 101：" + treeText(tree).join("\n").slice(0, 120))
+    const refreshBtn = findButton(tree, "刷新")
+    assert.ok(refreshBtn, "首屏加载完成后刷新按钮文案为「刷新」")
+    refreshBtn.props.onClick()
+    assert.equal(calls.length, 2, "点击刷新必须立即发起第二次请求（不等 15s 轮询/不依赖重开面板）")
+    assert.equal(calls[1].url, "/thincoder-suite/api/tasks?sessionId=s-1&compact=1")
+    tree = r.rerender()
+    const busyBtn = findButton(tree, "刷新中…")
+    assert.ok(busyBtn, "刷新进行中按钮必须显示「刷新中…」反馈")
+    assert.equal(busyBtn.props.disabled, true, "刷新中按钮禁用，防重复点击")
+    // 刷新请求（seq2）未回时，模拟 15s 轮询触发 seq3；让 seq3 先返回、seq2 后返回（乱序）⇒ 只应用 seq3 的 rev 103
+    assert.equal(typeof pollFn, "function", "挂载后应注册轮询函数")
+    pollFn()
+    assert.equal(calls.length, 3, "轮询触发第三次请求")
+    const q3 = fetchQueue.find((x) => x.seq === 3); const q2 = fetchQueue.find((x) => x.seq === 2)
+    assert.ok(q2 && q3, "seq2 与 seq3 两个在飞请求都在队列")
+    q3.resolve()
+    for (let i = 0; i < 30; i++) await Promise.resolve()
+    tree = r.rerender()
+    assert.ok(treeText(tree).join("\n").includes("rev 103"), "新的 seq3 响应先到 ⇒ 显示 rev 103：" + treeText(tree).join("\n").slice(0, 150))
+    assert.ok(findButton(tree, "刷新"), "刷新完成后按钮恢复为「刷新」")
+    q2.resolve()
+    for (let i = 0; i < 30; i++) await Promise.resolve()
+    tree = r.rerender()
+    const txtAfter = treeText(tree).join("\n")
+    assert.ok(txtAfter.includes("rev 103") && !txtAfter.includes("rev 102"), "过期慢响应 seq2 必须被丢弃，不得回退/覆盖 rev103：" + txtAfter.slice(0, 150))
+    assert.equal(findButton(tree, "刷新").props.disabled, false, "刷新完成后按钮恢复可点")
+  } finally { rmSync(ws, { recursive: true, force: true }) }
+})
+
+// ═══════════════ 腿部收口（36 条 = T-1…T-20 整 20 条 + T-4 拆 a/b 多出 1 条 = 21 + v3-1…v3-7 共 7 条 = 28 + T-50 口径回归 1 条 = 29 + T-51a/T-51b 目标桥接 2 条 = 31 + T-52 终态目标过滤 1 条 = 32 + T-53 行编号/在做强调/时间线排序 1 条 = 33 + T-54 未归属可见性 1 条 = 34 + T-55a/T-55b 会话视角/刷新 2 条 = 36；**T-19 未拆**；批 43 的 T-4c/T-4d/T-4e/T-4f 并入 T-4b/T-5，批 44 的 T-9d/T-9e/T-9h/T-9f/T-9g 并入 T-9，均不新增顶层 `test(`） ═══════════════
